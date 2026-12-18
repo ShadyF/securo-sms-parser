@@ -1,0 +1,76 @@
+"""Securo MCP client: JSON-RPC tools/call over HTTP with a bearer token.
+
+The tool contract (names, argument and result shapes) is verified against a stub
+server in tests; the real Securo endpoint is never contacted from this repo.
+"""
+
+import json
+
+import httpx
+
+# Short enough that a hung MCP call fails the attempt instead of stalling the
+# worker; tests lower it further.
+MCP_TIMEOUT = 10.0
+
+
+class McpError(Exception):
+    """The MCP server answered with an error (retryable)."""
+
+
+class McpAuthError(McpError):
+    """HTTP 401: the bearer JWT is expired. Retries cannot fix it."""
+
+
+class McpTimeoutError(McpError):
+    """The call timed out: the write outcome is unknown."""
+
+
+class McpClient:
+    def __init__(self, url: str, token: str, timeout: float = MCP_TIMEOUT):
+        self._url = url
+        self._headers = {"Authorization": f"Bearer {token}"}
+        self._timeout = timeout
+
+    def call_tool(self, name: str, arguments: dict) -> dict:
+        # JSON-RPC 2.0 envelope; Securo MCP serves tools/call over plain HTTP.
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        try:
+            response = httpx.post(
+                self._url, json=payload, headers=self._headers, timeout=self._timeout
+            )
+        except httpx.TimeoutException as exc:
+            raise McpTimeoutError(f"{name}: timed out") from exc
+        except httpx.HTTPError as exc:
+            raise McpError(f"{name}: transport error: {exc}") from exc
+
+        if response.status_code == 401:
+            raise McpAuthError(f"{name}: MCP auth failed (401), token expired")
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise McpError(f"{name}: HTTP {response.status_code}") from exc
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise McpError(f"{name}: invalid JSON response") from exc
+        if "error" in body:
+            raise McpError(f"{name}: {body['error']}")
+
+        result = body.get("result") or {}
+        text = ""
+        for content in result.get("content") or []:
+            if content.get("type") == "text":
+                text = content.get("text", "")
+                break
+        if result.get("isError"):
+            raise McpError(f"{name}: tool error: {text}")
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            # Plain-text tool result: hand it over as-is.
+            return {"text": text}

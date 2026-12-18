@@ -1,8 +1,11 @@
-"""Web process: FastAPI app. Later tickets add the ingest API and frontend."""
+"""Web process: FastAPI app — health endpoint and the ingest API."""
 
 from fastapi import FastAPI
 
+from app.ingest import router as ingest_router
+
 app = FastAPI(title="securo-sms-parser")
+app.include_router(ingest_router)
 
 
 @app.get("/health")

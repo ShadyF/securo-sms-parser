@@ -52,6 +52,8 @@ def redis_url() -> str:
 @pytest.fixture(scope="session")
 def engine(database_url):
     """Engine on the compose dev database with migrations applied (the entrypoint path)."""
+    # App code reads DATABASE_URL from the env; point it at the same database.
+    os.environ["DATABASE_URL"] = database_url
     subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=REPO_ROOT,
