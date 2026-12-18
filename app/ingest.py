@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import text
 
 import app.config as config
 from app.db import db_session
@@ -27,14 +28,26 @@ class SmsForward(BaseModel):
 
 @router.post("/sms-transaction", status_code=202)
 def ingest_sms(forward: SmsForward) -> dict:
-    # Constant-time comparison; wrong or missing token is refused with 401.
+    # Constant-time comparison on bytes so any Unicode token input is safe;
+    # wrong or missing token is refused with 401.
     token = config.ingest_token()
-    if forward.api_key is None or not hmac.compare_digest(forward.api_key, token):
+    if not hmac.compare_digest(
+        (forward.api_key or "").encode("utf-8"), token.encode("utf-8")
+    ):
         raise HTTPException(status_code=401)
 
     # An exact-forward Duplicate is stored too, but never reprocessed.
     cutoff = datetime.now(timezone.utc) - DEDUPE_WINDOW
     with db_session() as session:
+        # Serialize concurrent identical forwards: the advisory xact lock is
+        # released at commit, so the check-then-insert cannot race.
+        session.execute(
+            text(
+                "SELECT pg_advisory_xact_lock(hashtext(:sender), hashtext(:body))"
+            ),
+            {"sender": forward.sms_sender, "body": forward.sms},
+        )
+
         recent = (
             session.query(Message)
             .filter(
@@ -51,6 +64,13 @@ def ingest_sms(forward: SmsForward) -> dict:
         message_id = message.id
 
     if status == "accepted":
-        enqueue_parse(message_id)
+        try:
+            enqueue_parse(message_id)
+        except Exception:
+            # Enqueue failed (e.g. Redis down): drop the row so a resend is
+            # processed instead of hitting the duplicate window unprocessed.
+            with db_session() as session:
+                session.query(Message).filter(Message.id == message_id).delete()
+            raise
 
     return {"message_id": message_id, "status": status}

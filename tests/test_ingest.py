@@ -7,6 +7,7 @@ import redis
 from fastapi.testclient import TestClient
 from rq import Queue
 
+from app.config import queue_name
 from app.main import app
 
 TOKEN = "synthetic-test-token"
@@ -21,9 +22,9 @@ def client(monkeypatch, db_session):
 
 @pytest.fixture
 def queue(redis_url, monkeypatch):
-    # Jobs land in the default queue; the test owns that env too.
+    # Jobs land in the per-run test queue; the test owns the Redis env too.
     monkeypatch.setenv("REDIS_URL", redis_url)
-    q = Queue("default", connection=redis.Redis.from_url(redis_url))
+    q = Queue(queue_name(), connection=redis.Redis.from_url(redis_url))
     q.empty()
     yield q
     q.empty()
@@ -64,3 +65,52 @@ def test_correct_token_and_sms_accepted(client, db_session, queue):
 
     # An accepted SMS is handed to the worker for parsing.
     assert queue.count == 1
+
+
+def test_duplicate_forward_is_stored_and_never_reprocessed(client, db_session, queue):
+    # The first forward is accepted and enqueued.
+    first = post_sms(client)
+    assert first.json()["status"] == "accepted"
+
+    # The exact forward inside the window is stored as a Duplicate.
+    second = post_sms(client)
+    assert second.status_code == 202
+    assert second.json()["status"] == "duplicate"
+
+    from app.models import Message
+
+    stored = db_session.query(Message).order_by(Message.id).all()
+    assert [message.status for message in stored] == ["accepted", "duplicate"]
+
+    # No second job: the duplicate is never reprocessed.
+    assert queue.count == 1
+
+
+def test_non_ascii_token_is_401(client):
+    # compare_digest must not crash on non-ASCII input; it is a wrong token.
+    response = post_sms(client, api_key="synthetic-tōken-✓")
+
+    assert response.status_code == 401
+
+
+def test_enqueue_failure_drops_the_row_so_a_resend_reprocesses(
+    client, db_session, queue, monkeypatch
+):
+    # Redis down at enqueue time: the row must not stay accepted forever.
+    def boom(message_id):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr("app.ingest.enqueue_parse", boom)
+
+    # The failure surfaces as a server error to the sender.
+    with pytest.raises(ConnectionError):
+        post_sms(client)
+
+    from app.models import Message
+
+    assert db_session.query(Message).count() == 0
+
+    # A resend is processed as new instead of hitting the duplicate window.
+    monkeypatch.setattr("app.ingest.enqueue_parse", lambda message_id: None)
+    retry = post_sms(client)
+    assert retry.json()["status"] == "accepted"

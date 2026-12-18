@@ -16,6 +16,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATABASE_URL = "postgresql+psycopg://securo:securo@localhost:5432/securo"
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
+# Keep test jobs off any running worker's queue: one queue name per pytest run.
+os.environ["QUEUE"] = f"test-{os.getpid()}"
+
 
 def _reachable(url: str) -> bool:
     """True when the URL's host:port accepts a TCP connection."""

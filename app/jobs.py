@@ -5,6 +5,8 @@ stored payload. Enqueueing happens after commit so the worker never sees an
 uncommitted row.
 """
 
+from typing import Optional
+
 import redis
 from rq import Queue, Retry
 
@@ -12,7 +14,7 @@ import app.config as config
 from app.db import db_session
 from app.models import Message, Rule, Write
 from app.rules_engine import find_transaction
-from app.securo_mcp import McpAuthError, McpClient, McpError, McpTimeoutError
+from app.securo_mcp import McpAuthError, McpClient
 
 # Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
 # gives one initial attempt plus three retries; the fourth failure marks the
@@ -21,9 +23,6 @@ RETRY_COUNT = 3
 MAX_WRITE_ATTEMPTS = RETRY_COUNT + 1
 # Seconds between retries; tests lower this to 0 so burst runs stay fast.
 JOB_RETRY_BACKOFF = 10
-# Prefix marking a write row whose last attempt timed out: the outcome is
-# unknown, so the next attempt adopts an existing transaction first.
-TIMEOUT_ERROR_PREFIX = "timeout: "
 
 
 def redis_connection():
@@ -83,8 +82,9 @@ def write_message(message_id: int) -> None:
         # Count the attempt before the MCP call so a crash mid-call is visible.
         write.attempts += 1
         attempts = write.attempts
-        # A timed-out previous attempt means the write outcome is unknown.
-        outcome_unknown = (write.last_error or "").startswith(TIMEOUT_ERROR_PREFIX)
+        # Any prior attempt leaves its outcome unknown: the next attempt looks
+        # for an existing transaction first, so retries never duplicate.
+        check_existing = attempts > 1
         session.commit()
 
         transaction = _find_transaction(session, message)
@@ -93,21 +93,18 @@ def write_message(message_id: int) -> None:
         # Parse enqueued this message with a matching rule; nothing to write.
         return
 
-    payload = _create_payload(transaction)
-    client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
-
     try:
-        txn_id = _deliver(client, transaction, payload, outcome_unknown)
+        client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
+        txn_id = _deliver(client, transaction, _create_payload(transaction), check_existing)
     except McpAuthError as exc:
         # An expired JWT cannot be fixed by retrying: dead-letter at once.
         # The token-expired notification lands in a later ticket.
         _record_failure(message_id, str(exc), dead=True)
         return
-    except McpError as exc:
-        # A timeout leaves the outcome unknown; prefix it so the next attempt
-        # adopts the transaction instead of creating a duplicate.
-        prefix = TIMEOUT_ERROR_PREFIX if isinstance(exc, McpTimeoutError) else ""
-        _record_failure(message_id, prefix + str(exc), dead=attempts >= MAX_WRITE_ATTEMPTS)
+    except Exception as exc:
+        # Any failure retries; once the attempts are exhausted the row goes
+        # dead. The dead-letter notification lands in a later ticket.
+        _record_failure(message_id, str(exc), dead=attempts >= MAX_WRITE_ATTEMPTS)
         raise
 
     _record_success(message_id, txn_id)
@@ -131,11 +128,12 @@ def _create_payload(transaction) -> dict:
     return payload
 
 
-def _deliver(client: McpClient, transaction, payload: dict, outcome_unknown: bool) -> str:
-    if outcome_unknown:
-        # The previous attempt timed out and may have created the row. Look for
-        # an existing transaction with the same account, date and amount and
-        # adopt it instead of creating a duplicate (spec #11 idempotency).
+def _deliver(client: McpClient, transaction, payload: dict, check_existing: bool) -> str:
+    if check_existing:
+        # A prior attempt may have created the row (timeout, crash, or a later
+        # step failing). Look for an existing transaction with the same
+        # account, date and amount and adopt it instead of duplicating
+        # (spec #11 idempotency).
         found = (
             client.call_tool(
                 "list_transactions",
@@ -148,30 +146,33 @@ def _deliver(client: McpClient, transaction, payload: dict, outcome_unknown: boo
             or []
         )
         if found:
-            return str(found[0]["id"])
+            txn_id = str(found[0]["id"])
+            _link_payee(client, txn_id, transaction.payee)
+            return txn_id
 
     txn_id = str(client.call_tool("propose_create_transaction", payload)["id"])
-
-    # Payee: check list_payees, create when missing, link after creation.
-    if transaction.payee:
-        payees = client.call_tool("list_payees", {}).get("payees") or []
-        payee_id = next(
-            (
-                payee["id"]
-                for payee in payees
-                if str(payee.get("name", "")).lower() == transaction.payee.lower()
-            ),
-            None,
-        )
-        if payee_id is None:
-            payee_id = str(
-                client.call_tool("propose_create_payee", {"name": transaction.payee})["id"]
-            )
-        client.call_tool(
-            "propose_update_transaction", {"transaction_id": txn_id, "payee": payee_id}
-        )
-
+    _link_payee(client, txn_id, transaction.payee)
     return txn_id
+
+
+def _link_payee(client: McpClient, txn_id: str, payee: Optional[str]) -> None:
+    # Payee: check list_payees, create when missing, link after creation.
+    if not payee:
+        return
+    payees = client.call_tool("list_payees", {}).get("payees") or []
+    payee_id = next(
+        (
+            existing["id"]
+            for existing in payees
+            if str(existing.get("name", "")).lower() == payee.lower()
+        ),
+        None,
+    )
+    if payee_id is None:
+        payee_id = str(client.call_tool("propose_create_payee", {"name": payee})["id"])
+    client.call_tool(
+        "propose_update_transaction", {"transaction_id": txn_id, "payee": payee_id}
+    )
 
 
 def _record_failure(message_id: int, error: str, dead: bool) -> None:

@@ -13,6 +13,7 @@ from rq import Queue, Worker
 
 import app.jobs
 import app.securo_mcp
+from app.config import queue_name
 from app.main import app as fastapi_app
 from app.models import Message, Rule, Write
 from stub_mcp import StubState, make_stub_app
@@ -56,7 +57,7 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
     """Ingest client, a drained queue, and one rule for ALERTS-BANK."""
     monkeypatch.setenv("INGEST_API_TOKEN", TOKEN)
     monkeypatch.setenv("REDIS_URL", redis_url)
-    q = Queue("default", connection=redis.Redis.from_url(redis_url))
+    q = Queue(queue_name(), connection=redis.Redis.from_url(redis_url))
     q.empty()
     db_session.add(
         Rule(
@@ -75,7 +76,9 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
 def run_one_job_cycle(redis_url: str) -> None:
     """One worker burst: processes every job currently queued, retries included."""
     connection = redis.Redis.from_url(redis_url)
-    Worker([Queue("default", connection=connection)], connection=connection).work(burst=True)
+    Worker([Queue(queue_name(), connection=connection)], connection=connection).work(
+        burst=True
+    )
 
 
 def forward_sms(client: TestClient, body: str = BODY):
@@ -191,3 +194,40 @@ def test_timed_out_write_adopts_existing_transaction(
     assert write.status == "succeeded"
     assert write.securo_transaction_id == "txn-1"
     assert write.attempts == 2
+    # The adopted row still gets its payee link.
+    assert stub_mcp.calls_named("propose_update_transaction") == [
+        {"transaction_id": "txn-1", "payee": "payee-1"}
+    ]
+
+
+def test_unexpected_mcp_shape_retries_then_dead_letters(
+    pipeline, redis_url, db_session, stub_mcp
+):
+    client, _ = pipeline
+    # Create answers without an id: the client cannot record the outcome.
+    stub_mcp.malformed_create = True
+
+    forward_sms(client)
+    run_one_job_cycle(redis_url)
+
+    write = db_session.query(Write).one()
+    assert write.status == "dead"
+    assert write.attempts == 4
+
+
+def test_failure_after_create_adopts_instead_of_duplicating(
+    pipeline, redis_url, db_session, stub_mcp
+):
+    client, _ = pipeline
+    # The payee link fails after the transaction was created.
+    stub_mcp.fail_update_times = 1
+
+    forward_sms(client)
+    run_one_job_cycle(redis_url)
+
+    # The retry adopted the existing row instead of creating a duplicate.
+    assert len(stub_mcp.calls_named("propose_create_transaction")) == 1
+    assert len(stub_mcp.transactions) == 1
+    write = db_session.query(Write).one()
+    assert write.status == "succeeded"
+    assert write.securo_transaction_id == "txn-1"

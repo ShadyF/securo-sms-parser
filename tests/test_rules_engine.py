@@ -82,7 +82,7 @@ def test_fx_fee_is_added_to_written_amount_and_notes_carry_original():
 
     assert txn.amount == -550.0
     # Notes carry the original currency and amount, appended to any notes group.
-    assert "500 USD" in txn.notes
+    assert "500.00 USD" in txn.notes
 
 
 def test_notes_group_is_kept_with_fx_suffix():
@@ -90,7 +90,7 @@ def test_notes_group_is_kept_with_fx_suffix():
     txn = find_transaction([rule(1, regex=regex, fx_fee_percent=0.05)], "charged 100 note TRIP on 01-01-26 fx EUR", RECEIVED)
 
     assert txn.amount == -105.0
-    assert txn.notes == "TRIP - 100 EUR"
+    assert txn.notes == "TRIP - 100.00 EUR"
 
 
 def test_rule_without_amount_group_is_skipped():

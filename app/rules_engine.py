@@ -88,7 +88,7 @@ def find_transaction(
         notes = groups.get("notes")
         if currency and rule.fx_fee_percent is not None:
             # Securo's FX convention: notes carry the original amount+currency.
-            suffix = f"{amount:g} {currency}"
+            suffix = f"{amount:.2f} {currency}"
             notes = f"{notes} - {suffix}" if notes else suffix
 
         payee = groups.get("payee_name") or groups.get("payee")

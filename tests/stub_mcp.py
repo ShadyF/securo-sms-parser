@@ -29,6 +29,10 @@ class StubState:
         self.timeout_sleep = 1.5
         # When true every call answers 401 (expired JWT).
         self.auth_fail = False
+        # When true, create answers a result without the transaction id.
+        self.malformed_create = False
+        # First N update calls answer HTTP 500 (failure after a create).
+        self.fail_update_times = 0
         self.payees: list[dict] = []
         self.transactions: list[dict] = []
         self._txn_seq = 0
@@ -58,13 +62,15 @@ def make_stub_app(state: StubState) -> FastAPI:
         if name == "propose_create_transaction" and state.fail_create_times > 0:
             state.fail_create_times -= 1
             return JSONResponse({"error": "simulated server error"}, status_code=500)
+        if name == "propose_update_transaction" and state.fail_update_times > 0:
+            state.fail_update_times -= 1
+            return JSONResponse({"error": "simulated server error"}, status_code=500)
         if name == "propose_create_transaction" and state.timeout_create_times > 0:
             state.timeout_create_times -= 1
             # The row is created server-side before the client gives up.
             # asyncio.sleep keeps the loop free so retries get served.
             _create(state, arguments)
             await asyncio.sleep(state.timeout_sleep)
-
         result = _dispatch(state, name, arguments)
         return {
             "jsonrpc": "2.0",
@@ -84,6 +90,8 @@ def _create(state: StubState, arguments: dict) -> str:
 
 def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
     if name == "propose_create_transaction":
+        if state.malformed_create:
+            return {}
         return {"id": _create(state, arguments)}
     if name == "list_transactions":
         matched = [

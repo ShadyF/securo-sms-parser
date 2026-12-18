@@ -16,6 +16,10 @@ case "$role" in
     # Web owns migrations; two concurrent `alembic upgrade head` runs can race,
     # so the worker waits for the web to apply them before serving jobs.
     head=$(/app/.venv/bin/alembic heads 2>/dev/null | awk '{print $1}')
+    if [ -z "$head" ]; then
+      echo "worker: cannot read migration heads" >&2
+      exit 1
+    fi
     deadline=$(( $(date +%s) + 120 ))
     while [ "$(date +%s)" -lt "$deadline" ]; do
       current=$(/app/.venv/bin/alembic current 2>/dev/null | awk '{print $1}')
