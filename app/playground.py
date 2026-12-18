@@ -328,6 +328,7 @@ def save(
     rule_type: str = Form(default=""),
     category_id: str = Form(default=""),
     llm_kind: str = Form(default=""),
+    proposal: str = Form(default=""),
 ):
     """Save through the rule manager: the same validation, account mapping,
     and append-at-end placement as #14 (user decisions on #17)."""
@@ -371,6 +372,7 @@ def save(
             ctx = _context(
                 request, session,
                 sender_value=sender.strip(), body_value=body, regex_value=regex,
+                proposal_value=proposal,
                 llm_kind_value=llm_kind,
                 account_value=account_id, type_value=rule_type,
                 cat_value=category_id, error=str(exc), hint=exc.hint,
