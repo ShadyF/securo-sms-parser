@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}Settings — Securo SMS{% endblock %}
+{% block body %}
+<section class="pane-list" aria-label="Settings sections">
+  <header class="lh"><h1>Settings</h1></header>
+  <p class="lh-sub">Effective configuration · read-only</p>
+  <ul class="rows">
+    {% for row in index %}
+    <li><a class="ix" href="#{{ row.anchor }}">
+      <span class="s {{ row.tone }}"></span>
+      <span class="nm">{{ row.name }}</span>
+      <span class="sum {{ row.tone if row.tone != 'ok' else '' }}">{{ row.summary }}</span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  <div class="src">
+    <span>Values come from <b>environment variables</b>.</span>
+    <span>Change them in the homelab repo's SOPS secrets, then restart web and worker.</span>
+  </div>
+</section>
+<section class="pane-det" aria-label="Settings">
+  <header class="dh">
+    <h2>Settings</h2>
+    <div class="meta">
+      <span class="badge {{ header.tone }}">{{ header.text }}</span>
+      <span>{{ header.meta }}</span>
+    </div>
+  </header>
+  <div class="db">
+    <section id="llm">
+      <div class="sec"><h3>LLM providers</h3><span>First configured provider wins. Order is fixed by the spec.</span></div>
+      {% if llm_note %}
+      <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>No LLM provider is configured.</strong>
+      <p>SMS that match no rule become <b>Unparsed SMS</b> at once: no suggestion, no retry. Set every variable of one provider below, then restart.</p></div>
+      {% endif %}
+      <ol class="chain">
+        {% for p in providers %}
+        <li class="pv {{ p.card_class }}">
+          <div class="pv-h">
+            <span class="n">{{ loop.index }}</span>
+            <div><b>{{ p.label }}</b><small>{{ p.role }}</small></div>
+            {% if p.state == 'active' %}
+            <span class="badge ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Active</span>
+            {% elif p.state == 'standby' %}
+            <span class="badge mut">Configured · not used</span>
+            {% else %}
+            <span class="badge mut">Not configured</span>
+            {% endif %}
+          </div>
+          <ul class="kv">
+            {% for row in p.rows %}
+            <li>
+              <span class="var">{{ row.name }}</span>
+              {% if row.none %}
+              <span class="val none">not set</span><span class="why bad">missing</span>
+              {% else %}
+              <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    <section id="notify">
+      <div class="sec"><h3>Notifications</h3><span>apprise → ntfy{% if targets %} · {{ targets|length }} target{{ 's' if targets|length != 1 }}{% endif %}</span></div>
+      <ul class="kv">
+        {% for row in notify_rows %}
+        <li>
+          <span class="var">{{ row.name }}</span>
+          {% if row.none %}
+          <span class="val none">not set</span><span class="why bad">missing</span>
+          {% else %}
+          <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% if not targets %}
+      <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>Notifications are off.</strong>
+      <p>Events still reach the Needs-you page, but nothing pings your phone. Set <code>APPRISE_URLS</code> to the ntfy topic URL, then restart.</p></div>
+      {% endif %}
+      <form method="post" action="/settings/notify-test">
+        <div class="nt">
+          <p>{% if targets %}Sends <b>"Test from Securo SMS"</b> to every target, with a link back to this page. No SMS content.{% else %}A test needs at least one apprise target.{% endif %}</p>
+          <button type="submit" id="nt-btn" class="btn pri" hx-post="/settings/notify-test" hx-target="#nt-result" hx-disabled-elt="this"{% if not targets %} disabled{% endif %}>
+            <svg class="i" aria-hidden="true"><use href="#i-send"/></svg>Send test notification
+          </button>
+        </div>
+      </form>
+      <div id="nt-result">{% include "_settings_nt_result.html" %}</div>
+      <ul class="ev" aria-label="Events and ntfy priority">
+        <li><b>Suggestion waiting</b><em class="hi">HIGH</em></li><li><b>Dead letter</b><em class="hi">HIGH</em></li><li><b>Token expired</b><em class="hi">HIGH</em></li>
+        <li><b>Unparsed SMS</b><em>normal</em></li><li><b>Format variation</b><em>normal</em></li></ul>
+    </section>
+    <section id="securo">
+      <div class="sec"><h3>Securo MCP</h3><span>Writes and the account and category lists</span></div>
+      <ul class="kv">
+        {% for row in securo_rows %}
+        <li>
+          <span class="var">{{ row.name }}</span>
+          {% if row.none %}
+          <span class="val none">not set</span><span class="why bad">missing</span>
+          {% else %}
+          <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section id="ingest">
+      <div class="sec"><h3>Ingest API</h3><span>What Tasker posts to</span></div>
+      <ul class="kv">
+        {% for row in ingest_rows %}
+        <li>
+          <span class="var">{{ row.name }}</span>
+          {% if row.none %}
+          <span class="val none">not set</span><span class="why bad">missing</span>
+          {% else %}
+          <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section id="storage">
+      <div class="sec"><h3>Storage and queue</h3><span>Passwords inside URLs are masked</span></div>
+      <ul class="kv">
+        {% for row in storage_rows %}
+        <li>
+          <span class="var">{{ row.name }}</span>
+          {% if row.none %}
+          <span class="val none">not set</span><span class="why bad">missing</span>
+          {% else %}
+          <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+</section>
+<script>
+/* Sending state: while the test request is in flight the button disables
+   itself (hx-disabled-elt) and the result slot shows the spinner. The
+   response replaces the slot, so there is nothing to clean up. */
+document.body.addEventListener("htmx:beforeRequest", function (event) {
+  if (event.detail.elt && event.detail.elt.id === "nt-btn") {
+    document.getElementById("nt-result").innerHTML =
+      '<div class="res" role="status"><span class="spin" aria-hidden="true"></span>' +
+      '<div><p>Sending the test through apprise…</p>' +
+      '<small>The button stays off until apprise answers (timeout 10 s).</small></div></div>';
+  }
+});
+</script>
+{% endblock %}

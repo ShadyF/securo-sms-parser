@@ -35,22 +35,75 @@ def reason_class(error) -> str:
     return "other error"
 
 
-def push(title: str, body: str, priority: str, click) -> None:
-    """One apprise send to every APPRISE_URLS target at one priority.
+def targets() -> list:
+    """The configured APPRISE_URLS targets, blanks dropped."""
+    return [u.strip() for u in os.environ.get("APPRISE_URLS", "").split(",") if u.strip()]
 
-    The ntfy URL sets priority and click per URL, so each target is added
-    with the event's parameters. No targets configured: nothing is sent.
-    """
-    urls = [u.strip() for u in os.environ.get("APPRISE_URLS", "").split(",") if u.strip()]
-    if not urls:
-        return
-    ap = Apprise()
+
+def _add_targets(ap, urls: list, priority: str, click) -> None:
+    # The ntfy URL sets priority and click per URL, so each target is added
+    # with the event's parameters.
     for url in urls:
         target = f"{url}{'&' if '?' in url else '?'}priority={priority}"
         if click:
             target += f"&click={quote(click, safe='')}"
         ap.add(target)
+
+
+def push(title: str, body: str, priority: str, click) -> None:
+    """One apprise send to every APPRISE_URLS target at one priority.
+
+    No targets configured: nothing is sent.
+    """
+    urls = targets()
+    if not urls:
+        return
+    ap = Apprise()
+    _add_targets(ap, urls, priority, click)
     ap.notify(body=body, title=title, timeout=5)
+
+
+# The settings test notification (#20): normal priority, a 10 s timeout, and
+# a fixed payload that never carries SMS content (owner decision).
+TEST_TIMEOUT = 10.0
+TEST_TITLE = "Test from Securo SMS"
+TEST_BODY = "Settings test from the Securo SMS parser."
+
+
+def _failure_reasons(services: list, result) -> list:
+    """One short reason per failed service: the service name plus the first
+    ERROR log apprise captured, or the service list when logs do not explain
+    a single failure."""
+    failed = [s for s in services if not s]
+    if not failed:
+        return []
+    messages = [e.message for e in result.logs() if getattr(e, "level", "") == "ERROR"]
+    if len(failed) == 1 and messages:
+        return [f"{failed[0].name}: {messages[0]}"]
+    return [f"failed: {', '.join(s.name for s in failed)}"]
+
+
+def send_test() -> dict:
+    """The settings test notification: one send to every target at normal
+    priority with the 10 s timeout. Returns {"targets", "sent", "ok",
+    "errors"}; errors carries the reason text the failed block shows. Never
+    contacts anything when no target is configured."""
+    urls = targets()
+    if not urls:
+        return {"targets": 0, "sent": 0, "ok": False, "errors": []}
+    base = config.public_base_url()
+    click = f"{base}/settings" if base else None
+    ap = Apprise()
+    _add_targets(ap, urls, NORMAL, click)
+    result = ap.notify(body=TEST_BODY, title=TEST_TITLE, timeout=TEST_TIMEOUT)
+    services = list(result.results)
+    sent = sum(1 for s in services if s)
+    return {
+        "targets": len(urls),
+        "sent": sent,
+        "ok": sent == len(urls),
+        "errors": _failure_reasons(services, result),
+    }
 
 
 def _send(title: str, body: str, priority: str, click) -> None:

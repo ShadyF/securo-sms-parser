@@ -1,0 +1,11 @@
+{# The notification-test result (#20), rendered in place: sent, failed with
+   the apprise reason, or the no-target case. Empty until a test runs. #}
+{% if result %}
+  {% if result.targets == 0 %}
+<div class="res bad" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><div><p><strong>Not sent.</strong> No apprise target is configured.</p></div></div>
+  {% elif result.state == 'sent' %}
+<div class="res ok" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><div><p><strong>Sent.</strong> apprise accepted the test for {{ result.targets }} target{{ 's' if result.targets != 1 }}.</p><small>{{ now }} · check ntfy topic securo-sms on your phone</small></div></div>
+  {% else %}
+<div class="res bad" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><div><p><strong>Not sent.</strong> apprise reported a failure{% if result.targets %} for {{ result.targets - result.sent }} of {{ result.targets }} targets{% endif %}.</p><small>{{ now }}{% if result.errors and result.errors[0] %} · <code>{{ result.errors[0] }}</code>{% endif %} · check the topic access token in APPRISE_URLS</small></div></div>
+  {% endif %}
+{% endif %}
