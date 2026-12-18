@@ -311,15 +311,17 @@ def live_test(
     body: str = Form(default=""),
     regex: str = Form(default=""),
     proposal: str = Form(default=""),
+    account_id: str = Form(default=""),
 ):
     """Re-run the regex against the pasted SMS and swap section 3; the groups
     line, the regex header, and the bar follow out of band. The hidden
-    proposal input rides along so the header can tell edited from proposal."""
+    proposal input rides along so the header can tell edited from proposal,
+    and the picked account so the bar's save gate keeps its state."""
     with db_session() as session:
         ctx = _context(
             request, session,
             sender_value=sender.strip(), body_value=body, regex_value=regex,
-            proposal_value=proposal,
+            proposal_value=proposal, account_value=account_id,
         )
     return templates.TemplateResponse(request, "_playground_test_response.html", ctx)
 

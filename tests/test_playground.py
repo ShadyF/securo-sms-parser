@@ -317,6 +317,20 @@ def test_test_endpoint_empty_regex_shows_help(client):
     assert "Paste an SMS and add a regex" in body
 
 
+def test_test_endpoint_keeps_save_gate_state(client, db_session):
+    # The bar swaps with the live test; the picked account rides along in the
+    # form so save stays enabled after an edit.
+    _seed_rules(db_session, count=1)
+    body = client.post(
+        "/rules/playground/test",
+        data={
+            "sender": "ALERTS-BANK", "body": BODY, "regex": REGEX,
+            "account_id": "acct-1",
+        },
+    ).text
+    assert 'form="pg-form" disabled' not in body
+
+
 def test_shadow_warning_names_the_earlier_rule(client, db_session):
     # Decision: when an earlier rule of the sender already matches the SMS,
     # warn and name that rule, as a visible amber block near the live test.
