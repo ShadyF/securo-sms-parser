@@ -5,10 +5,8 @@ against a stub server (issue #13) and never touch the real Securo endpoint.
 Argument and result shapes mirror Securo's real MCP tools (securo-finance/
 securo backend/mcp_server/tools: propose_create_transaction,
 propose_update_transaction, propose_create_payee, list_payees,
-list_transactions), including the validation errors the real tools return.
-The category and account tools (list_categories, list_accounts) are assumed
-shapes (#15): verify the real names and arguments against the Securo MCP
-server before deploy.
+list_transactions, list_accounts), including the validation errors the real
+tools return.
 """
 
 import asyncio
@@ -36,6 +34,10 @@ class StubState:
         self.malformed_create = False
         # First N update calls answer HTTP 500 (failure after a create).
         self.fail_update_times = 0
+        # First N list_accounts calls answer HTTP 500 (retryable server error).
+        self.fail_accounts_times = 0
+        # When true, list_accounts answers a malformed result body.
+        self.malformed_accounts = False
         self.payees: list[dict] = []
         self.transactions: list[dict] = []
         # Securo reference lists the LLM fallback classifies against (#15).
@@ -77,6 +79,9 @@ def make_stub_app(state: StubState) -> FastAPI:
             # asyncio.sleep keeps the loop free so retries get served.
             _create(state, arguments)
             await asyncio.sleep(state.timeout_sleep)
+        if name == "list_accounts" and state.fail_accounts_times > 0:
+            state.fail_accounts_times -= 1
+            return JSONResponse({"error": "simulated server error"}, status_code=500)
         result = _dispatch(state, name, arguments)
         return {
             "jsonrpc": "2.0",
@@ -189,5 +194,7 @@ def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
     if name == "list_categories":
         return {"items": state.categories}
     if name == "list_accounts":
-        return {"items": state.accounts}
+        if state.malformed_accounts:
+            return {"accounts": "not-a-list"}
+        return {"accounts": state.accounts}
     return {"error": f"unknown tool {name}"}
