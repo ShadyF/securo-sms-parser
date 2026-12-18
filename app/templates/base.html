@@ -1,11 +1,70 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Securo SMS{% endblock %}</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+/* Resolve the theme before first paint: stored choice wins, else the OS
+   preference. The toggle in the rail cycles system / light / dark. */
+(function () {
+  var KEY = "securo-theme";
+  function resolved(stored) {
+    if (stored === "light" || stored === "dark") return stored;
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+  document.documentElement.setAttribute("data-theme", resolved(localStorage.getItem(KEY)));
+  window.__theme = { key: KEY, resolved: resolved };
+})();
+</script>
+<title>{% block title %}Securo SMS{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
 </head>
 <body>
-{% block content %}{% endblock %}
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6H3v-6z"/></symbol><symbol id="i-msg" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol><symbol id="i-braces" viewBox="0 0 24 24"><path d="M9 4C7 4 6.5 5 6.5 7v2c0 1.6-.9 3-2.5 3 1.6 0 2.5 1.4 2.5 3v2c0 2 .5 3 2.5 3M15 4c2 0 2.5 1 2.5 3v2c0 1.6.9 3 2.5 3-1.6 0-2.5 1.4-2.5 3v2c0 2-.5 3-2.5 3"/></symbol><symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol><symbol id="i-sys" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M12 16.5v3M8.5 19.5h7"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol></svg>
+
+<div class="app">
+  <nav class="rail" aria-label="Main">
+    <div class="logo">S</div>
+    <a href="/" title="Needs you" aria-label="Needs you"><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg><i class="dotc"></i></a>
+    <a href="/sms" class="on" title="SMS" aria-label="SMS" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-msg"/></svg></a>
+    <a href="/rules" title="SMS rules" aria-label="SMS rules"><svg class="i" aria-hidden="true"><use href="#i-braces"/></svg></a>
+    <span class="sp"></span>
+    <a href="/settings" title="Settings" aria-label="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg></a>
+    <button type="button" id="theme-toggle" aria-label="Theme: system">
+      <svg class="i" aria-hidden="true"><use id="theme-icon" href="#i-sys"/></svg>
+    </button>
+  </nav>
+  {% block body %}{% endblock %}
+</div>
+<script>
+/* Theme toggle: cycle system -> light -> dark, persist the choice, repaint. */
+(function () {
+  var icons = { system: "#i-sys", light: "#i-sun", dark: "#i-moon" };
+  var btn = document.getElementById("theme-toggle");
+  var icon = document.getElementById("theme-icon");
+  var query = window.matchMedia("(prefers-color-scheme: light)");
+  function stored() { return localStorage.getItem(window.__theme.key); }
+  function paint() {
+    var choice = stored() || "system";
+    var resolved = window.__theme.resolved(choice);
+    document.documentElement.setAttribute("data-theme", resolved);
+    icon.setAttribute("href", icons[choice]);
+    btn.setAttribute("aria-label", "Theme: " + choice + " (click to change)");
+    btn.title = "Theme: " + choice;
+  }
+  btn.addEventListener("click", function () {
+    var next = { system: "light", light: "dark", dark: "system" }[stored() || "system"];
+    localStorage.setItem(window.__theme.key, next);
+    paint();
+  });
+  query.addEventListener("change", function () { if (!stored()) paint(); });
+  paint();
+  // Filter selects submit the form on change; HTMX swaps the list pane.
+  document.querySelectorAll(".filters select").forEach(function (sel) {
+    sel.addEventListener("change", function () { sel.form.requestSubmit(); });
+  });
+})();
+</script>
 </body>
 </html>

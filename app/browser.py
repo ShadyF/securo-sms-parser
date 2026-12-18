@@ -6,10 +6,12 @@ state.
 """
 
 from pathlib import Path
+import re
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
@@ -22,6 +24,50 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 # Display cap for the list pane; the header reports the true total.
 LIST_LIMIT = 200
+
+# Message status vocabulary (spec #11 data model); drives the filter select.
+STATUSES = [
+    "accepted", "parsed", "written", "duplicate",
+    "unparsed", "suggestion", "rejected", "skipped_declined",
+]
+# Status -> CSS tone class for dots, badges and status words.
+TONES = {
+    "accepted": "amb", "parsed": "blu", "written": "ok", "duplicate": "mut",
+    "unparsed": "pur", "suggestion": "amb", "rejected": "bad",
+    "skipped_declined": "mut",
+}
+WRITE_TONES = {"succeeded": "ok", "pending": "amb", "dead": "bad"}
+
+# One named group per palette slot, cycled in pattern order; the legend keeps
+# the same index so regex colour and legend swatch always agree.
+GROUP_SPAN = re.compile(r"\(\?P<(\w+)>([^()]*(?:\([^()]*\))*)\)")
+
+
+def highlight_regex(regex: str) -> Markup:
+    """The rule regex with each named group wrapped in its palette colour."""
+    out = []
+    last = 0
+    for index, match in enumerate(GROUP_SPAN.finditer(regex)):
+        out.append(escape(regex[last:match.start()]))
+        out.append('<span class="rg%d">%s</span>' % ((index % 5) + 1, escape(match.group(0))))
+        last = match.end()
+    out.append(escape(regex[last:]))
+    return Markup("".join(out))
+
+
+def regex_legend(regex: str, body: str) -> list:
+    """Captured values of the rule's named groups, in pattern order."""
+    match = re.search(regex, body, re.IGNORECASE)
+    if match is None:
+        return []
+    return [
+        (name, value, "rg%d" % (index % 5 + 1))
+        for index, (name, value) in enumerate(match.groupdict().items())
+        if value
+    ]
+
+
+templates.env.filters["highlight"] = highlight_regex
 
 
 def list_messages(session: Session, sender: str | None, status: str | None) -> list:
@@ -58,7 +104,7 @@ def matched_rule(session: Session, message: Message) -> Optional[Rule]:
         return None
     rules = session.query(Rule).filter(Rule.sender == message.sender).all()
     for rule in sorted(rules, key=lambda item: item.position):
-        if find_transaction([rule], message.body, message.received_at) is not None:
+        if find_transaction([rule], message.body) is not None:
             return rule
     return None
 
@@ -110,6 +156,7 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
             else None
         ),
         "llm": llm_parse_info(session, message_id),
+        "legend": regex_legend(rule.regex, message.body) if rule else [],
         "write": (
             {
                 "securo_transaction_id": write.securo_transaction_id,
@@ -141,6 +188,11 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
             "status": status,
             "total": total,
             "detail": detail,
+            "selected": selected_id,
+            "legend": detail["legend"] if detail else [],
+            "statuses": STATUSES,
+            "tones": TONES,
+            "write_tones": WRITE_TONES,
         },
     )
 

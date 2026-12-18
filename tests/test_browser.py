@@ -82,9 +82,9 @@ def seed_rule(session, sender, regex, position=1):
     return rule
 
 
-# Current engine shape: amount plus day/month/year groups. The rule model is
-# being redesigned upstream; this regex adapts at the rebase, not the views.
-RULE_REGEX = r"pay (?P<amount>[\d,.]+) to (?P<payee_name>\w+) on (?P<day>\d{2})/(?P<month>\d{2})/(?P<year>\d{2})"
+# Securo-shaped group set (ec8e7c6): description, amount, currency,
+# day/month/year, payee.
+RULE_REGEX = r"pay (?P<amount>[\d,.]+) (?P<description>.+?) on (?P<day>\d{2})/(?P<month>\d{2})/(?P<year>\d{2})"
 
 
 def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
@@ -113,6 +113,11 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     assert "pay 120.00 to CAFETERIA on 17/12/26" in response.text
     # The matched rule, shown verbatim (HTML-escaped).
     assert "(?P&lt;amount&gt;" in response.text
+    # Named groups are coloured in the regex and echoed in the legend.
+    assert 'class="rg' in response.text
+    assert "<li><i style=\"background:var(--rg1)\"></i>amount" in response.text
+    # The theme toggle lives in the shell.
+    assert 'id="theme-toggle"' in response.text
     # The Securo transaction id and delivery status.
     assert "SX-4471" in response.text
     assert "succeeded" in response.text

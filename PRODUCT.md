@@ -37,6 +37,7 @@ Rules handle the routine, the LLM handles the new, and the human only approves. 
 - Terminology is fixed in GLOSSARY.md: SMS rule, Duplicate, Format variation, Unparsed SMS.
 - Single user; no multi-tenant assumptions. Generic: no owner-specific hardcoding (banks, accounts, senders) — anyone forwarding SMS can use it.
 - Visual direction: Triage variant of the design prototype chosen 2026-12-18 — dark mail-client split pane (exception queue left, detail with regex history test right, sticky approve bar). Prototype set: branch `prototype/frontend-designs`.
+- Light and dark themes ship together: all colors are CSS custom properties with a dark and a light set; the OS preference is the default; a shell toggle (system/light/dark) stores the choice in localStorage and applies before first paint; the light set keeps the Triage layout and status colors tuned for WCAG AA.
 
 ## Evidence on Hand
 
