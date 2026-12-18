@@ -1,0 +1,176 @@
+{# The detail pane for one suggestion: the review form, or the outcome panel
+   after a decision. A decision response also re-swaps the queue out of band. #}
+{% if done %}
+<section class="pane-det" id="pane-det" aria-label="{{ 'Approved' if done.status == 'approved' else done.status.title() }}">
+  <div class="done" role="status">
+    <h3 class="{{ 'ok' if done.status == 'approved' else 'bad' }}">
+      <svg class="i" aria-hidden="true"><use href="{{ '#i-check' if done.status == 'approved' else '#i-x' }}"/></svg>{{ done.headline }}</h3>
+    <p>{{ done.story }}</p>
+    {% if done.rerun_extra %}
+    <p>{{ done.rerun_extra }} other {{ 'message' if done.rerun_extra == 1 else 'messages' }} from this sender matched the new rule and re-ran to Securo too.</p>
+    {% endif %}
+    <dl class="tpl">
+      <div><dt>Message</dt><dd><span class="st {{ 'ok' if done.message_status == 'written' else 'amb' }}">{{ done.message_status }}</span></dd></div>
+      <div><dt>Securo delivery</dt><dd><span class="st {{ done.delivery_tone }}">{{ done.delivery }}</span></dd></div>
+      <div><dt>Account</dt><dd>{{ done.account_name }}</dd></div>
+    </dl>
+    {% if done.status == 'approved' %}
+    <p>The message turns written when Securo confirms. A failed write retries, then dead-letters like any other write.</p>
+    {% elif done.status == 'rejected' %}
+    <p>To parse messages like this one, add a rule by hand on the SMS rules page.</p>
+    {% endif %}
+    <div class="next">
+      <a class="btn" href="/sms?sms={{ done.message_id }}">Open SMS</a>
+      <a class="btn" href="/rules?sender={{ done.sender }}">Open SMS rules</a>
+      {% if done.next %}
+      <a class="btn pri" href="/?item=s{{ done.next.id }}">Next: {{ done.next.sender }}</a>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% elif d %}
+<section class="pane-det" id="pane-det" aria-label="Suggestion for {{ d.sender }}">
+  {# One form carries both decisions: Approve posts here; Reject redirects the
+     post with formaction, which HTMX and the browser both honour. #}
+  <form action="/suggestions/{{ d.id }}/approve" method="post"
+        hx-post="/suggestions/{{ d.id }}/approve" hx-target=".pane-det" hx-swap="outerHTML">
+    <header class="dh">
+      <h2>{{ d.sender }} <small class="rcv">received {{ d.received }}</small></h2>
+      <div class="meta">
+        <span class="badge pur"><svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>LLM · {{ d.provider }}</span>
+        <span class="badge {{ d.verdict_tone }} verdict">{{ d.verdict_label }}</span>
+        <span class="why">{{ d.why }}</span>
+      </div>
+    </header>
+    <div class="db">
+      <div class="sec"><h3>Incoming SMS</h3></div>
+      <p class="box">{{ d.body_html }}</p>
+      {% if d.legend %}
+      <ul class="leg">{% for name, value, slot in d.legend %}<li><i style="background:var(--{{ slot }})"></i>{{ name }} <b>{{ value }}</b></li>{% endfor %}</ul>
+      {% endif %}
+      {% if not d.valid %}
+      <p class="why">Not highlighted: the proposed regex did not pass validation, so it was not run.</p>
+      {% endif %}
+
+      <div class="sec"><h3>Proposed SMS rule</h3>{% if d.valid %}<span class="okline"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Compiles · within the complexity cap</span>{% endif %}</div>
+      <label class="fld"><span>Regex (Python syntax, named groups)</span>
+        <textarea class="inp{% if not d.valid %} bad{% endif %}" name="regex" rows="2"
+          {% if not d.valid %}aria-invalid="true" aria-describedby="prop-error"{% endif %}>{{ d.regex }}</textarea>
+      </label>
+      {% if d.error %}
+      <div class="verr" id="prop-error" role="alert">
+        <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+        <strong>{{ d.error }}</strong>
+        {% if d.hint %}<p class="hint">{{ d.hint }}</p>{% endif %}
+        <p>Every rule must compile, stay under {{ d.max_len }} characters and {{ d.max_groups }} capture groups, and have no repeated group that repeats inside.</p>
+      </div>
+      {% endif %}
+      {% if d.groups %}
+      <ul class="groups" aria-label="Named groups and the Securo fields they fill">
+        {% for names, target in d.groups %}
+        <li>{% for n in names %}<b>{{ n }}</b> {% endfor %} → {{ target }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
+      {# Editable before approving (#18 decision): the type and category picks,
+         in the SMS rules page's own controls. #}
+      <div class="trio">
+        <div class="fld"><span>Type</span>
+          <div class="seg" role="radiogroup">
+            <label class="{{ 'on' if d.type_value == 'outflow' else '' }}">
+              <input type="radio" name="rule_type" value="outflow" {% if d.type_value == 'outflow' %}checked{% endif %}>
+              <svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Outflow</label>
+            <label class="{{ 'on' if d.type_value == 'inflow' else '' }}">
+              <input type="radio" name="rule_type" value="inflow" {% if d.type_value == 'inflow' %}checked{% endif %}>
+              <svg class="i" aria-hidden="true"><use href="#i-in"/></svg>Inflow</label>
+          </div>
+        </div>
+        <label class="fld"><span>Category</span>
+          {% if d.cat_ok %}
+          <select class="inp" name="category_id">
+            <option value="">None</option>
+            {% for c in d.categories %}
+            <option value="{{ c['id'] }}" {% if c['id'] == d.category_value %}selected{% endif %}>{{ c['name'] }}</option>
+            {% endfor %}
+          </select>
+          <span class="hint">Live from Securo · sent on every write</span>
+          {% else %}
+          {# Unavailable: keep the effective category instead of dropping it. #}
+          {% if d.category_value %}<input type="hidden" name="category_id" value="{{ d.category_value }}">{% endif %}
+          <select class="inp" disabled></select>
+          <span class="hint">Categories could not be loaded</span>
+          {% endif %}
+          {% if d.new_name %}
+          <label class="chk"><input type="checkbox" name="create_category" value="1"> Create “{{ d.new_name }}” as a new category</label>
+          {% endif %}
+        </label>
+      </div>
+
+      <div class="sec"><h3>Approval writes this to Securo</h3></div>
+      {% if d.write_html %}
+      <dl class="tpl write">{{ d.write_html }}</dl>
+      {% else %}
+      <p class="why">The proposed regex does not match this SMS, so approval has nothing to write.</p>
+      {% endif %}
+
+      {% if d.valid %}
+      <div class="sec"><h3>Test run · last {{ d.test_window }} days from {{ d.sender }}</h3></div>
+      <div class="tally">
+        <span><b>{{ d.matched }}</b> of {{ d.total }} {{ 'message' if d.total == 1 else 'messages' }} match</span>
+        <span><b>{{ d.written_matched }}</b> match and are already written</span>
+        <span><b>{{ d.total - d.matched }}</b> no match</span>
+      </div>
+      <ol class="ht">
+        {% for row in d.test_rows %}
+        <li class="{{ 'this' if row.this else '' }}">
+          <span class="when">{{ row.date }}</span>
+          <span class="hb">{{ row.excerpt }}</span>
+          {{ row.res }}
+          <span class="now">{{ row.now }}{% if row.this %}<span class="tag">THIS SMS</span>{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <div class="sec"><h3>Test run · last {{ d.test_window }} days from {{ d.sender }}</h3><span>Not run</span></div>
+      <p class="why">The test runs only on a regex that passes validation.</p>
+      {% endif %}
+    </div>
+    <footer class="bar">
+      <p>{{ d.bar }}</p>
+      <label class="fld pick"><span>Securo account <span class="req">*</span></span>
+        {% if d.acc_ok %}
+        <select class="inp" name="account_id" required>
+          <option value="" {% if not d.account_value %}selected{% endif %}>Choose an account…</option>
+          {% for a in d.accounts %}
+          <option value="{{ a['id'] }}" {% if a['id'] == d.account_value %}selected{% endif %}>{{ a['name'] }}{% if a['id'] == d.suggested_account_id %} (suggested){% endif %}</option>
+          {% endfor %}
+        </select>
+        {% else %}
+        <select class="inp" disabled></select>
+        {% endif %}
+      </label>
+      {# Reject must work without a pick (decision #5): formnovalidate lets it
+         past the account select's required rule. #}
+      <button class="btn rej" type="submit" formaction="/suggestions/{{ d.id }}/reject" formnovalidate><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Reject</button>
+      <button class="btn pri" type="submit" {% if d.approve_disabled %}disabled{% endif %}{% if d.approve_locked %} data-locked="1"{% endif %}><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Approve and write SMS</button>
+    </footer>
+  </form>
+  <script>
+  /* Approve turns on once a pick exists; a failing regex keeps it off (#18). */
+  (function () {
+    var pane = document.querySelector(".pane-det");
+    var select = pane && pane.querySelector("select[name=account_id]");
+    var button = pane && pane.querySelector("button.btn.pri");
+    if (!select || !button || button.dataset.locked) return;
+    function sync() { button.disabled = !select.value; }
+    select.addEventListener("change", sync);
+    sync();
+  })();
+  </script>
+{% else %}
+<section class="pane-det" id="pane-det" aria-label="Suggestion">
+  <div class="db"><p class="why">Nothing needs you.</p></div>
+</section>
+{% endif %}
+{% if queue_oob %}{% include "_suggestion_queue.html" %}{% endif %}

@@ -1,0 +1,9 @@
+{# The "Needs you" inbox (#18): the queue pane and the detail pane of one
+   pending suggestion. Selection arrives as ?item=s{id}; the default is the
+   newest pending row. #}
+{% extends "base.html" %}
+{% block title %}Needs you · Securo SMS{% endblock %}
+{% block body %}
+{% include "_suggestion_queue.html" %}
+{% include "_suggestion_detail.html" %}
+{% endblock %}

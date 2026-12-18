@@ -5,8 +5,8 @@ against a stub server (issue #13) and never touch the real Securo endpoint.
 Argument and result shapes mirror Securo's real MCP tools (securo-finance/
 securo backend/mcp_server/tools: propose_create_transaction,
 propose_update_transaction, propose_create_payee, list_payees,
-list_transactions, list_accounts), including the validation errors the real
-tools return.
+list_transactions, list_accounts, list_categories, propose_create_category),
+including the validation errors the real tools return.
 """
 
 import asyncio
@@ -45,6 +45,7 @@ class StubState:
         self.accounts: list[dict] = []
         self._txn_seq = 0
         self._payee_seq = 0
+        self._cat_seq = 0
 
     def calls_named(self, name: str) -> list[dict]:
         return [arguments for called, arguments in self.calls if called == name]
@@ -195,6 +196,33 @@ def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
         }
     if name == "list_categories":
         return {"items": state.categories}
+    if name == "propose_create_category":
+        # The approval flow creates a proposed category on confirm (#18).
+        cat_name = arguments.get("name", "")
+        if not cat_name:
+            return {"error": "category name cannot be empty"}
+        existing = next(
+            (c for c in state.categories if c["name"].lower() == cat_name.lower()),
+            None,
+        )
+        if existing is not None:
+            # The real tool refuses duplicates on apply and shows the match.
+            return {
+                "kind": "create_category",
+                "existing": existing,
+                "applied": False,
+                "error": "duplicate_category_name",
+            }
+        state._cat_seq += 1
+        category = {"id": f"cat-{state._cat_seq}", "name": cat_name}
+        state.categories.append(category)
+        return {
+            "kind": "create_category",
+            "proposed": {"name": cat_name},
+            "applied": True,
+            "id": category["id"],
+            "name": cat_name,
+        }
     if name == "list_accounts":
         if state.malformed_accounts:
             return {"items": "not-a-list"}

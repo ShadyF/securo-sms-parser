@@ -1,0 +1,23 @@
+{# Left pane: pending suggestions, newest first. A decision response re-swaps
+   it out of band, so the decided row leaves and the count updates in the same
+   hit. Rows are ready for #19's other kinds in the same list. #}
+<section class="pane-list" id="queue-pane" aria-label="Needs you"{% if queue_oob %} hx-swap-oob="true"{% endif %}>
+  <header class="lh"><h1>Needs you</h1><span class="count">{{ queue | length }}</span></header>
+  <p class="lh-sub">Newest first · waiting for your decision</p>
+  <ul class="rows">
+    {% for item in queue %}
+    <li class="{{ 'sel' if item.id == selected else '' }}">
+      <a class="q" href="/?item=s{{ item.id }}"
+         hx-get="/suggestions/{{ item.id }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="true"
+         {% if item.id == selected %}aria-current="true"{% endif %}>
+        <span class="s amb"></span>
+        <span class="nm">{{ item.sender }}</span>
+        <span class="when"><span class="kind">SUGGESTION</span> · {{ item.age }}</span>
+        <span class="sum">{{ item.summary }}</span>
+      </a>
+    </li>
+    {% else %}
+    <li class="empty">Nothing needs you.</li>
+    {% endfor %}
+  </ul>
+</section>

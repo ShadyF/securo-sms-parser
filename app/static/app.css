@@ -193,3 +193,64 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .bar { display: flex; align-items: center; gap: .6rem; padding: .7rem 1.5rem; border-top: 1px solid var(--line); background: var(--pan); }
 .bar p { flex: 1; color: var(--mut); font-size: .8125rem; }
 .bar p b { color: var(--tx); font-weight: 500; }
+
+/* ===== Suggestion inbox (#18), from the approved design ===== */
+
+/* Queue rows: status dot, sender, age, then the kind and a one-line summary. */
+.lh-sub { padding: 0 1rem .6rem; color: var(--mut); font-size: .75rem; }
+.q { display: grid; grid-template-columns: .6rem minmax(0, 1fr) auto; gap: .15rem .6rem; align-items: center; padding: .6rem 1rem; }
+.q .nm { font-weight: 500; }
+.q .sum { grid-column: 2 / 4; display: flex; gap: .4rem; align-items: baseline; color: var(--mut); font-size: .8125rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kind { font-size: .6875rem; font-weight: 600; letter-spacing: .02em; color: var(--amb); }
+
+/* Detail header: sender plus the facts that decide the review. */
+.dh .meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin-top: .35rem; color: var(--mut); font-size: .8125rem; }
+.verdict { font-weight: 600; }
+.dh .rcv { font-size: .8125rem; font-weight: 400; color: var(--mut); margin-left: .5rem; }
+.why { color: var(--mut); font-size: .8125rem; }
+
+/* Section titles carry a short right-aligned fact. */
+.sec { display: flex; align-items: baseline; gap: .6rem; margin-top: .9rem; }
+.sec:first-child { margin-top: 0; }
+.sec h3 { margin: 0 !important; }
+.sec span { color: var(--mut); font-size: .75rem; }
+.okline { display: inline-flex; align-items: center; gap: .35rem; color: var(--ok); font-size: .8125rem; }
+
+/* What the approval writes: the signed amount leads. */
+.tpl.write dd { font-weight: 500; }
+.tpl.write .big dd { font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tpl.write .sub { display: block; font-size: .75rem; color: var(--mut); font-weight: 400; }
+.newcat { display: inline-flex; align-items: center; gap: .3rem; border: 1px dashed var(--line); border-radius: .3rem; padding: 0 .4rem; font-weight: 500; }
+
+/* 30-day test run: one row per message, newest first. */
+.ht { border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); overflow: hidden; }
+.ht li { display: grid; grid-template-columns: 3.6rem minmax(0, 1fr) 9.5rem 7.5rem; gap: .8rem; align-items: center; padding: .45rem .8rem; font-size: .8125rem; }
+.ht li + li { border-top: 1px solid var(--line); }
+.ht li.this { background: color-mix(in srgb, var(--amb) 7%, var(--pan)); }
+.ht .hb { font: .78rem/1.5 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ht .res { display: inline-flex; align-items: center; gap: .3rem; font-variant-numeric: tabular-nums; }
+.ht .res.ok { color: var(--ok); } .ht .res.no { color: var(--mut); }
+.ht .now { color: var(--mut); font-size: .75rem; text-align: right; }
+.tag { font-size: .6875rem; color: var(--amb); font-weight: 600; margin-left: .35rem; }
+.tally { display: flex; gap: 1.25rem; font-size: .8125rem; color: var(--mut); flex-wrap: wrap; }
+.tally b { color: var(--tx); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Approve bar: the required account pick sits next to the two decisions. */
+/* The form is the pane: it must carry the flex column so the bar stays put. */
+.pane-det > form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.bar form { display: contents; }
+.bar .pick { display: flex; align-items: center; gap: .6rem; }
+.bar .pick select { width: 13rem; }
+.btn.rej { color: var(--bad); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.req { color: var(--amb); }
+/* Confirm a proposed new category (#18): checkbox under the category pick. */
+.chk { display: flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--mut); }
+.chk input { accent-color: var(--amb); }
+
+/* Outcome panel after a decision, swapped into the detail pane. */
+.done { margin: 1.5rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); padding: 1rem 1.1rem; display: grid; gap: .6rem; }
+.done h3 { display: flex; align-items: center; gap: .45rem; font-size: .9375rem; font-weight: 600; color: var(--tx) !important; margin: 0 !important; }
+.done h3.ok .i { color: var(--ok); } .done h3.bad .i { color: var(--bad); }
+.done p { color: var(--mut); font-size: .8125rem; }
+.done .next { display: flex; gap: .5rem; margin-top: .2rem; flex-wrap: wrap; }
