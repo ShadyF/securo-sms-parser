@@ -528,6 +528,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "rq" },
     { name = "sqlalchemy" },
@@ -545,6 +546,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "rq", specifier = ">=2.0" },
     { name = "sqlalchemy", specifier = ">=2.0" },

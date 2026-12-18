@@ -2,9 +2,15 @@
 
 import os
 import socket
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Same defaults as compose.yaml, so "services up -> tests run" works with no env.
 DEFAULT_DATABASE_URL = "postgresql+psycopg://securo:securo@localhost:5432/securo"
@@ -41,3 +47,38 @@ def redis_url() -> str:
     if not _reachable(url):
         pytest.skip("Redis down: start the compose services (or set REDIS_URL)")
     return url
+
+
+@pytest.fixture(scope="session")
+def engine(database_url):
+    """Engine on the compose dev database with migrations applied (the entrypoint path)."""
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=REPO_ROOT,
+        env={**os.environ, "DATABASE_URL": database_url},
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
+    engine = create_engine(database_url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db_session(engine):
+    """Clean session per test: pipeline tables truncated before and after."""
+    from sqlalchemy.orm import Session
+
+    # Truncate so tests never see rows from earlier tests or earlier runs.
+    with engine.connect() as conn:
+        conn.execute(text("TRUNCATE writes, messages, rules CASCADE"))
+        conn.commit()
+
+    session = Session(engine)
+    yield session
+    session.close()
+
+    with engine.connect() as conn:
+        conn.execute(text("TRUNCATE writes, messages, rules CASCADE"))
+        conn.commit()
