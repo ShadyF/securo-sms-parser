@@ -31,7 +31,7 @@ Rules handle the routine, the LLM handles the new, and the human only approves. 
 
 ## Capabilities and Constraints
 
-- Pages: Needs-you home (suggestions inbox, dead letters, failures, token expiry), SMS browser with Securo delivery status, SMS rule manager, settings.
+- Pages: Inbox home (suggestions, dead letters, failures, token expiry), SMS browser with Securo delivery status, SMS rule manager, settings.
 - No auth of its own for now; it sits behind the cluster reverse proxy.
 - Regex rules validate on save (compile + complexity cap); LLM suggestions get the same check and need approval before going live.
 - Terminology is fixed in GLOSSARY.md: SMS rule, Duplicate, Format variation, Unparsed SMS.

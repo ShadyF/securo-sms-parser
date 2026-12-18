@@ -1,7 +1,7 @@
 """Token-expired state (#19): one shared flag between web and worker.
 
 Securo refused the MCP token (401): the process that sees it marks the
-episode; the web shows the pinned Needs-you row while the flag stands. Any
+episode; the web shows the pinned Inbox row while the flag stands. Any
 successful MCP call clears it, so the warning lifts by itself when the token
 works again. Redis is the shared store; if Redis is unreachable the flag is
 simply unknown — pipeline behaviour never depends on it.

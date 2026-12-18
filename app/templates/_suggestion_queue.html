@@ -2,8 +2,8 @@
    token condition pinned on top while it stands. A decision or row action
    re-swaps it out of band, so the acted row leaves and the counts update in
    the same hit. #}
-<section class="pane-list" id="queue-pane" aria-label="Needs you"{% if queue_oob %} hx-swap-oob="true"{% endif %}>
-  <header class="lh"><h1>Needs you</h1><span class="count">{{ queue_count }}</span></header>
+<section class="pane-list" id="queue-pane" aria-label="Inbox"{% if queue_oob %} hx-swap-oob="true"{% endif %}>
+  <header class="lh"><h1>Inbox</h1><span class="count">{{ queue_count }}</span></header>
   {% if tallies %}
   <p class="tallies">{% for label, n in tallies %}<span><b>{{ n }}</b> {{ label }}</span>{% endfor %}</p>
   {% endif %}
@@ -33,7 +33,7 @@
     </li>
     {% else %}
     {% if not token %}
-    <li class="empty">Nothing needs you.</li>
+    <li class="empty">Inbox empty.</li>
     {% endif %}
     {% endfor %}
   </ul>

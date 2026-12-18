@@ -100,7 +100,7 @@ def reset_parse_for_retry(session, message_id: int) -> bool:
 
 
 def discard_write(session, message_id: int) -> bool:
-    """Discard marks a dead-lettered write: it leaves the Needs-you list.
+    """Discard marks a dead-lettered write: it leaves the Inbox list.
 
     The message status stays untouched (owner decision).
     """
@@ -112,7 +112,7 @@ def discard_write(session, message_id: int) -> bool:
 
 
 def discard_parse(session, message_id: int) -> bool:
-    """Discard marks a dead-lettered parse: it leaves the Needs-you list.
+    """Discard marks a dead-lettered parse: it leaves the Inbox list.
 
     The message status stays untouched (owner decision).
     """
@@ -124,7 +124,7 @@ def discard_parse(session, message_id: int) -> bool:
 
 
 def dismiss_parse(session, message_id: int) -> bool:
-    """Dismiss removes an Unparsed SMS from the Needs-you list.
+    """Dismiss removes an Unparsed SMS from the Inbox list.
 
     The message status stays untouched (owner decision).
     """

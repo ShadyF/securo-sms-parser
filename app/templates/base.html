@@ -33,7 +33,7 @@
 <div class="app">
   <nav class="rail" aria-label="Main">
     <div class="logo">S</div>
-    <a href="/" class="{{ 'on' if nav_active == 'home' else '' }}" title="Needs you" aria-label="Needs you" {{ 'aria-current="page"' if nav_active == 'home' else '' }}><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg>{% if queue_count %}<i class="dotc"></i>{% endif %}</a>
+    <a href="/" class="{{ 'on' if nav_active == 'home' else '' }}" title="Inbox" aria-label="Inbox" {{ 'aria-current="page"' if nav_active == 'home' else '' }}><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg>{% if queue_count %}<i class="dotc"></i>{% endif %}</a>
     <a href="/sms" class="{{ 'on' if nav_active == 'sms' else '' }}" title="SMS" aria-label="SMS" {{ 'aria-current="page"' if nav_active == 'sms' else '' }}><svg class="i" aria-hidden="true"><use href="#i-msg"/></svg></a>
     <a href="/rules" class="{{ 'on' if nav_active == 'rules' else '' }}" title="SMS rules" aria-label="SMS rules" {{ 'aria-current="page"' if nav_active == 'rules' else '' }}><svg class="i" aria-hidden="true"><use href="#i-braces"/></svg></a>
     <span class="sp"></span>

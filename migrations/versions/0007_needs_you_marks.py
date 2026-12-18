@@ -1,7 +1,7 @@
 """Owner marks on the parse row (#19): Discard and Dismiss.
 
 Discard marks a dead-lettered parse "discarded" and Dismiss marks an
-Unparsed SMS "dismissed"; both leave the Needs-you queue without touching
+Unparsed SMS "dismissed"; both leave the Inbox queue without touching
 the message status (owner decision). The column is free text like the rest.
 """
 from typing import Sequence, Union

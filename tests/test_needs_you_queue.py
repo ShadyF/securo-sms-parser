@@ -1,4 +1,4 @@
-"""Needs-you queue (#19): every exception kind in one list, the deep links,
+"""Inbox queue (#19): every exception kind in one list, the deep links,
 and the retry/discard/dismiss/retry-all actions. TestClient pattern; the job
 queue is stubbed, no Securo endpoint is contacted.
 

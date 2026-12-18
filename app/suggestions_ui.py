@@ -1,4 +1,4 @@
-"""Suggestion inbox and Needs-you queue (#18, extended by #19): every
+"""Suggestion inbox and queue (#18, extended by #19): every
 exception kind waiting on the owner, the decision UI, and the row actions.
 
 Server-rendered HTMX over the approval service (app.approval) and the job
@@ -1196,7 +1196,7 @@ def dismiss_unparsed_route(request: Request, message_id: int):
                 icon="#i-check",
                 headline="Dismissed · the SMS stays stored",
                 story=(
-                    "The SMS leaves the Needs-you list and still shows in the SMS "
+                    "The SMS leaves the Inbox and still shows in the SMS "
                     "browser as unparsed."
                 ),
                 message_id=message_id,

@@ -260,7 +260,7 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .done p { color: var(--mut); font-size: .8125rem; }
 .done .next { display: flex; gap: .5rem; margin-top: .2rem; flex-wrap: wrap; }
 
-/* ===== Needs you (#19; appended after the #18 inbox block) ===== */
+/* ===== Inbox (#19; appended after the #18 inbox block) ===== */
 
 /* Kind labels: each exception kind keeps one tone across row, badge and dot. */
 .kind.bad { color: var(--bad); }

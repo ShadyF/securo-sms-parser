@@ -100,7 +100,7 @@ def test_home_lists_the_queue_newest_first(client, db_session):
 
 def test_empty_queue(client):
     body = client.get("/").text
-    assert body.count("Nothing needs you.") == 2  # queue pane and detail pane
+    assert body.count("Inbox empty.") == 2  # queue pane and detail pane
 
 
 def test_item_selects_a_row(client, db_session):
@@ -147,7 +147,7 @@ def test_approve_creates_the_rule_and_reports(client, db_session, writes):
     assert "re-ran through the rule engine" in resp.text
     # The queue row leaves in the same response, out of band.
     assert 'hx-swap-oob="true"' in resp.text
-    assert "Nothing needs you." in resp.text
+    assert "Inbox empty." in resp.text
     # The write is queued after the commit, for the originating message.
     assert writes == [mid]
     assert db_session.query(Rule).count() == 1
@@ -253,7 +253,7 @@ def test_reject_reports_and_is_final(client, db_session, writes):
     )
     assert resp.status_code == 200
     assert "Rejected · no rule created" in resp.text
-    assert "Nothing needs you." in resp.text
+    assert "Inbox empty." in resp.text
     assert writes == []  # rejection never writes
     db_session.expire_all()  # the decision committed in the route's own session
     assert db_session.get(Message, mid).status == "rejected"

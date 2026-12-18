@@ -111,7 +111,7 @@ def send_test() -> dict:
 
 def _send(title: str, body: str, priority: str, click) -> None:
     # A failed notification never breaks the pipeline: the item still waits
-    # in the Needs-you queue.
+    # in the Inbox queue.
     try:
         push(title, body, priority, click)
     except Exception:
