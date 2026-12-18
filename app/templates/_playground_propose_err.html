@@ -1,0 +1,7 @@
+{# Propose failed: the form keeps its values; the action row reports why and
+   the bar stays as it was. #}
+{% include "_playground_lower.html" %}
+{% import "_playground_act.html" as pg_act %}
+{% import "_playground_bar.html" as pg_bar %}
+{{ pg_act.act(provider, body_value, proposal_value, sender_value, rule_count, act_note, ' hx-swap-oob="true"') }}
+{{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, test.shadow, llm_kind_value == 'declined', ' hx-swap-oob="true"') }}

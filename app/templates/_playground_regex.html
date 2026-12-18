@@ -1,0 +1,30 @@
+{# Section 2: the regex field. The badge names where it came from; the reset
+   ghost button restores the LLM proposal; the test request re-runs on every
+   edit (design note). #}
+<section class="sec">
+  <div class="sec-h">
+    <span class="n">2</span><h3>Regex</h3>
+    {% set source = 'proposal' if proposal_value and regex_value == proposal_value else ('edited' if proposal_value and regex_value else ('hand' if regex_value else none)) %}
+    {% if source == 'proposal' %}<span class="badge blu">LLM proposal</span>
+    {% elif source == 'edited' %}<span class="badge">Edited</span><span class="sp"></span>
+    <button class="btn ghost" type="button" id="pg-reset"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg>Reset to proposal</button>
+    {% elif source == 'hand' %}<span class="badge">Written by hand</span>{% endif %}
+  </div>
+  <textarea class="inp{% if error %} bad{% endif %}" id="pg-regex" name="regex" rows="2"
+    data-proposal="{{ proposal_value }}"
+    placeholder="The proposal appears here. You can also write a regex by hand."
+    hx-post="/rules/playground/test" hx-include="#pg-form" hx-target="#pg-live" hx-swap="outerHTML"
+    hx-trigger="keyup changed delay:400ms, change"
+    {% if error %}aria-invalid="true" aria-describedby="pg-error"{% endif %}>{{ regex_value }}</textarea>
+  {% if error %}
+  <div class="verr" id="pg-error" role="alert">
+    <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+    <strong>Not saved. {{ error }}</strong>
+    {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+    <p>Every rule must compile, stay under {{ max_len }} characters and {{ max_groups }} capture groups, and have no repeated group that repeats inside.</p>
+  </div>
+  {% else %}
+  {% import "_playground_groups.html" as pg_groups %}
+  {% if groups %}{{ pg_groups.groups(groups) }}{% endif %}
+  {% endif %}
+</section>

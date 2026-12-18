@@ -1,0 +1,53 @@
+{# The playground detail pane: header, then sections 1-4 as one form, then the
+   action bar. Sections 2-4 swap together from propose and save responses;
+   the live-test section swaps on its own from the test endpoint. #}
+<section class="pane-det" id="pane-det" aria-label="Regex playground">
+  <header class="dh split">
+    <div>
+      <h2>Regex playground</h2>
+      <p>Paste an SMS, get a proposed regex, test it live, save it as an SMS rule.</p>
+    </div>
+    {% if provider %}
+    <span class="badge blu" title="First configured provider in the chain">LLM · {{ provider }}</span>
+    {% else %}
+    <span class="badge bad">No LLM provider</span>
+    {% endif %}
+  </header>
+  <form class="db" id="pg-form"
+        hx-post="/rules/playground/save"
+        hx-target="#pg-lower" hx-swap="outerHTML">
+    <div class="pg">
+      {% if not provider %}
+      <div class="verr warn" role="status">
+        <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+        <strong>No LLM provider is configured, so the playground cannot propose a regex.</strong>
+        <p>Set <code>LLM_OPENROUTER_API_KEY</code> and <code>LLM_OPENROUTER_MODEL</code>, or the <code>LLM_OPENAI_*</code> or <code>LLM_SECURO_*</code> set, then restart the app. You can still write a regex by hand: the live test and save work without an LLM.</p>
+      </div>
+      {% endif %}
+      {% include "_playground_sms.html" %}
+      {% include "_playground_lower.html" %}
+    </div>
+  </form>
+  {% import "_playground_bar.html" as pg_bar %}
+  {{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, test.shadow, llm_kind_value == 'declined') }}
+</section>
+<script>
+/* Propose progress (design note): spinner in the button while the request
+   runs; the response swaps the note and the lower sections. */
+(function () {
+  var btn = document.getElementById("pg-propose");
+  if (!btn) return;
+  var original = btn.innerHTML;
+  btn.addEventListener("htmx:beforeRequest", function () {
+    btn.innerHTML = '<span class="spin" aria-hidden="true"></span>Proposing…';
+  });
+  btn.addEventListener("htmx:afterRequest", function () { btn.innerHTML = original; });
+  /* Reset to proposal restores the stored proposal and re-runs the test. */
+  var reset = document.getElementById("pg-reset");
+  if (reset) reset.addEventListener("click", function () {
+    var rx = document.getElementById("pg-regex");
+    rx.value = rx.dataset.proposal;
+    rx.dispatchEvent(new Event("change"));
+  });
+})();
+</script>

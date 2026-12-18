@@ -1,0 +1,19 @@
+{# The propose action row under section 1. The propose-ok and propose-err
+   responses swap it out of band: the label flips to "Propose again" and the
+   note reports the proposal source or the error. #}
+{% macro act(provider, has_body, has_proposal, sender, rule_count, note, oob="") -%}
+<div class="act" id="pg-act"{{ oob | safe }}>
+  {%- if provider %}
+  <button class="btn" type="button" id="pg-propose" {% if not has_body %}disabled{% endif %}
+          hx-post="/rules/playground/propose"
+          hx-include="#pg-form" hx-target="#pg-lower" hx-swap="outerHTML"
+          hx-disabled-elt="this">
+    <svg class="i" aria-hidden="true"><use href="#i-reset"/></svg>{{ 'Propose again' if has_proposal else 'Propose regex' }}
+  </button>
+  <p id="pg-act-note">{{ note }}</p>
+  {%- else %}
+  <button class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-braces"/></svg>Propose regex</button>
+  <p>Unavailable: no LLM provider is configured.</p>
+  {%- endif %}
+</div>
+{%- endmacro %}

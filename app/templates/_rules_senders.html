@@ -7,6 +7,15 @@
     <button class="btn" type="button" hx-get="/rules/new" hx-target="#rl" hx-swap="outerHTML"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New rule</button>
   </header>
   <ul class="rows">
+    <li class="{{ 'sel' if playground_active else '' }}">
+      <a class="pin" href="/rules/playground" {% if playground_active %}aria-current="page"{% endif %}>
+        <svg class="i" aria-hidden="true"><use href="#i-flask"/></svg>
+        <span class="nm">Regex playground</span>
+      </a>
+    </li>
+  </ul>
+  <p class="lsub">Senders</p>
+  <ul class="rows">
     {% for s in senders %}
     <li class="{{ 'sel' if s['sender'] == sender else '' }}">
       <a class="srow" href="/rules?sender={{ s['sender'] }}"

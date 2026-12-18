@@ -30,6 +30,11 @@
   <p class="empty">Duplicate — stored, not reprocessed.</p>
   {% else %}
   <p class="empty">No SMS rule matched.</p>
+  {% if detail.status == "unparsed" %}
+  <a class="btn" href="/rules/playground?sender={{ detail.sender | urlencode }}&body={{ detail.body | urlencode }}">
+    <svg class="i" aria-hidden="true"><use href="#i-flask"/></svg>Open in playground
+  </a>
+  {% endif %}
   {% endif %}
 
   <h3>Securo delivery</h3>

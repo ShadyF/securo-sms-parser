@@ -1,0 +1,59 @@
+{# Section 4: save as SMS rule. The account, category, and type fields carry
+   the LLM's suggestions as preselected values (#18 category field included).
+   A declined answer shows why it cannot become a rule (user decision). #}
+<section class="sec">
+  <div class="sec-h"><span class="n">4</span><h3>Save as SMS rule</h3></div>
+  {% if llm_kind_value == 'declined' %}
+  <div class="verr warn" role="status">
+    <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+    <strong>The LLM classified this SMS as a declined-transaction notice.</strong>
+    <p>A declined notice is not a transaction, so it cannot become an SMS rule. Paste a different SMS, or write a regex for one that is.</p>
+  </div>
+  {% endif %}
+  <input type="hidden" name="llm_kind" value="{{ llm_kind_value }}">
+  <div class="trio">
+    <label class="fld"><span>Securo account</span>
+      {% if acc_ok %}
+      <select class="inp" name="account_id">
+        {% for a in accounts %}
+        <option value="{{ a['id'] }}" {% if a['id'] == account_value %}selected{% endif %}>{{ a['name'] }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">{% if acct_suggested %}Suggested by the LLM · {% endif %}live from Securo</span>
+      {% else %}
+      <select class="inp" disabled></select>
+      <div class="verr" role="alert">
+        <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+        <strong>Securo accounts could not be loaded.</strong>
+        <p>Retry.</p>
+      </div>
+      {% endif %}
+    </label>
+    <label class="fld"><span>Category</span>
+      {% if cat_ok %}
+      <select class="inp" name="category_id">
+        <option value="">None</option>
+        {% for c in categories %}
+        <option value="{{ c['id'] }}" {% if c['id'] == cat_value %}selected{% endif %}>{{ c['name'] }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">{% if cat_suggested %}Suggested by the LLM · {% endif %}live from Securo</span>
+      {% else %}
+      {# Unavailable: keep the suggested category instead of dropping it. #}
+      {% if cat_value %}<input type="hidden" name="category_id" value="{{ cat_value }}">{% endif %}
+      <select class="inp" disabled></select>
+      <span class="hint">Categories could not be loaded</span>
+      {% endif %}
+    </label>
+    <div class="fld"><span>Type</span>
+      <div class="seg" role="radiogroup">
+        <label class="{{ 'on' if type_value == 'outflow' else '' }}">
+          <input type="radio" name="rule_type" value="outflow" {% if type_value == 'outflow' %}checked{% endif %}>
+          <svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Outflow</label>
+        <label class="{{ 'on' if type_value == 'inflow' else '' }}">
+          <input type="radio" name="rule_type" value="inflow" {% if type_value == 'inflow' %}checked{% endif %}>
+          <svg class="i" aria-hidden="true"><use href="#i-in"/></svg>Inflow</label>
+      </div>
+    </div>
+  </div>
+</section>

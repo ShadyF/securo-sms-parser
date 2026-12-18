@@ -305,3 +305,51 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 @media (max-width: 44rem) {
   .trio { grid-template-columns: minmax(0, 1fr); }
 }
+/* ===== 3. Regex playground (append to app.css after the rule-manager block) ===== */
+
+/* Form controls inherit the shell font (the #14 block assumes this too). */
+input, textarea { font: inherit; color: inherit; }
+
+/* List pane: the playground sits pinned above the sender list. */
+.pin { display: flex; align-items: center; gap: .6rem; padding: .55rem 1rem; }
+.pin .i { color: var(--mut); }
+.rows li.sel .pin .i { color: var(--amb); }
+.lsub { padding: .9rem 1rem .3rem; font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--mut); border-top: 1px solid var(--line); margin-top: .35rem; }
+
+/* Playground body: four numbered sections down one column. */
+.pg { display: grid; gap: 1.1rem; max-width: 62rem; }
+.sec { display: grid; gap: .5rem; }
+.sec-h { display: flex; align-items: center; gap: .55rem; min-height: 1.6rem; }
+.sec-h h3 { margin: 0 !important; font-size: .8125rem; font-weight: 600; color: var(--mut); }
+.sec-h .sp { flex: 1; }
+.sec-h .n { width: 1.15rem; height: 1.15rem; border-radius: 50%; display: grid; place-items: center; font-size: .6875rem; font-weight: 600; background: var(--rai); color: var(--mut); font-variant-numeric: tabular-nums; }
+.duo { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: .9rem; align-items: start; }
+.act { display: flex; align-items: center; gap: .75rem; }
+.act p { color: var(--mut); font-size: .8125rem; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.pri:disabled { background: var(--rai); border-color: var(--line); color: var(--mut); opacity: 1; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--mut); padding: .2rem .45rem; }
+.btn.ghost:hover { color: var(--tx); background: var(--rai); }
+.inp::placeholder { color: var(--mut); opacity: .8; }
+
+/* Waiting for the LLM: spinner in the button, placeholder bars in the regex field. */
+.spin { width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--mut) 40%, transparent); border-top-color: var(--tx); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.wait { border: 1px dashed var(--line); border-radius: .4rem; padding: .7rem .75rem; display: grid; gap: .45rem; background: var(--pan); }
+.wait i { display: block; height: .6rem; border-radius: .3rem; background: var(--rai); animation: pulse 1.4s ease-in-out infinite; }
+.wait i:nth-child(2) { width: 72%; animation-delay: .2s; }
+.wait p { color: var(--mut); font-size: .75rem; }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .spin, .wait i { animation: none; } }
+
+/* Live test: the pasted SMS with the regex's captures marked, or why it did not run. */
+.box.dim { color: var(--mut); }
+.tnote { color: var(--mut); font-size: .8125rem; }
+.tnote b { color: var(--tx); font-weight: 500; }
+
+/* Notice block: same shape as the validator error, amber for setup problems. */
+.verr.warn { border-color: color-mix(in srgb, var(--amb) 45%, var(--line)); background: color-mix(in srgb, var(--amb) 8%, var(--pan)); }
+.verr.warn .i, .verr.warn strong { color: var(--amb); }
+
+/* Action bar: a warning line when the regex no longer matches the pasted SMS. */
+.bar p .w { color: var(--amb); }
