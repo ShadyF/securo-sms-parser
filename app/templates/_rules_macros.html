@@ -1,0 +1,19 @@
+{# The sticky action bar, shown only while a rule is open. `oob` marks it as an
+   out-of-band swap so an edit/new response can update the bar without moving
+   the whole pane. #}
+{% macro bar(open, is_new, sender, pos, total, error, oob) -%}
+{%- if open -%}
+<footer class="bar" id="bar"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if is_new -%}
+  <p>New rule for <b>{{ sender }}</b>{% if error %} · fix the regex to save{% endif %}</p>
+  <button class="btn" type="button" hx-get="/rules?sender={{ sender }}" hx-target="#pane-det" hx-swap="outerHTML">Discard</button>
+  {%- else -%}
+  <p>Editing <b>rule {{ pos }} of {{ total }}</b> for {{ sender }}</p>
+  <button class="btn" type="button" hx-get="/rules?sender={{ sender }}" hx-target="#pane-det" hx-swap="outerHTML">Cancel</button>
+  {%- endif -%}
+  <button class="btn pri" type="submit" form="rule-form"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Save rule</button>
+</footer>
+{%- else -%}
+<footer class="bar" id="bar"{% if oob %} hx-swap-oob="true"{% endif %} hidden></footer>
+{%- endif -%}
+{%- endmacro %}

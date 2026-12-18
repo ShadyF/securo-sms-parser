@@ -34,7 +34,7 @@ def get_accounts(client: McpClient, now: float | None = None) -> list[dict]:
 
 def _fetch(client: McpClient) -> list[dict]:
     result = client.call_tool("list_accounts", {})
-    accounts = result.get("accounts") if isinstance(result, dict) else None
+    accounts = result.get("items") if isinstance(result, dict) else None
     # Trust boundary: the picker must not render a malformed list.
     if not isinstance(accounts, list) or not all(
         isinstance(account, dict) and account.get("id") and account.get("name")

@@ -195,6 +195,6 @@ def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
         return {"items": state.categories}
     if name == "list_accounts":
         if state.malformed_accounts:
-            return {"accounts": "not-a-list"}
-        return {"accounts": state.accounts}
+            return {"items": "not-a-list"}
+        return {"items": state.accounts}
     return {"error": f"unknown tool {name}"}

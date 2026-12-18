@@ -1,0 +1,20 @@
+{# Left pane: one row per sender with its rule count. The selected sender gets
+   the amber edge; selecting re-renders the detail pane only. #}
+<section class="pane-list" id="pane-list" aria-label="Senders"{% if senders_oob %} hx-swap-oob="true"{% endif %}>
+  <header class="lh">
+    <h1>SMS rules</h1>
+    <span class="count" id="rule-count">{{ total }}</span>
+    <button class="btn" type="button" hx-get="/rules/new" hx-target="#rl" hx-swap="beforeend"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New rule</button>
+  </header>
+  <ul class="rows">
+    {% for s in senders %}
+    <li class="{{ 'sel' if s['sender'] == sender else '' }}">
+      <a class="srow" href="/rules?sender={{ s['sender'] }}"
+         hx-get="/rules?sender={{ s['sender'] }}" hx-target="#pane-det" hx-swap="outerHTML" hx-push-url="true">
+        <span class="nm">{{ s['sender'] }}</span>
+        <small>{{ s['count'] }} {{ 'rule' if s['count'] == 1 else 'rules' }}</small>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>

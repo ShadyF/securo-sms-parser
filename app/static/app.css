@@ -120,4 +120,76 @@ mark { color: inherit; border-radius: .2em; padding: 0 .12em; }
   .rail a.on::before { display: none; }
   .rail .sp { flex: 1; }
   .pane-list { border-right: 0; overflow: visible; }
-}
+}/* ===== 2. Rule manager (append to app.css) ===== */
+
+/* List pane: one row per sender, rule count on the right. */
+.srow { display: flex; align-items: center; gap: .6rem; padding: .55rem 1rem; }
+.srow .nm { flex: 1; }
+.srow small { color: var(--mut); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.lh .btn { margin-left: auto; }
+
+/* Buttons: amber primary matches the selection and focus accent. */
+.btn { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line); background: var(--pan); border-radius: .45rem; padding: .3rem .7rem; font-size: .8125rem; font-weight: 500; }
+.btn:hover { background: var(--hover); }
+.btn.pri { background: var(--amb); border-color: var(--amb); color: var(--bg); }
+.btn.pri:hover { background: color-mix(in srgb, var(--amb) 88%, var(--tx)); }
+.ib { width: 1.75rem; height: 1.75rem; display: grid; place-items: center; border-radius: .4rem; border: 1px solid transparent; background: transparent; color: var(--mut); }
+.ib:hover { background: var(--rai); color: var(--tx); }
+.ib:disabled { opacity: .35; cursor: default; background: transparent; }
+
+/* Detail header: sender, rule count, the order rule, and the add action. */
+.dh.split { display: flex; align-items: center; gap: 1rem; }
+.dh.split > div { flex: 1; }
+
+/* Ordered rule list: position, regex, account, type, controls. */
+.rl { list-style: none; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); overflow: hidden; }
+.rl > li + li { border-top: 1px solid var(--line); }
+.rr { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) 9rem 5.5rem auto; gap: .9rem; align-items: center; padding: .55rem .5rem .55rem .9rem; }
+.rr:hover { background: var(--hover); }
+.pos { color: var(--mut); font-variant-numeric: tabular-nums; font-size: .8125rem; }
+.rx { font: .8125rem/1.5 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.acct { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ctl { display: flex; gap: .15rem; }
+.ty { display: inline-flex; align-items: center; gap: .3rem; font-size: .8125rem; }
+.ty.out { color: var(--tx); } .ty.in { color: var(--ok); }
+.ty .i { color: var(--mut); }
+.ty.in .i { color: var(--ok); }
+.cols { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) 9rem 5.5rem 5.6rem; gap: .9rem; padding: 0 .5rem 0 .9rem; font-size: .75rem; color: var(--mut); }
+
+/* The open row: the editor takes the rule's place in the order. */
+.rl > li.open { background: var(--bg); box-shadow: inset 0 0 0 1px var(--amb); border-radius: .5rem; }
+.rl > li.open + li { border-top-color: transparent; }
+.ed { padding: .9rem .9rem 1rem; display: grid; gap: .9rem; }
+.ed-top { display: flex; align-items: baseline; gap: .6rem; }
+.ed-top b { font-weight: 600; }
+.ed-top span { color: var(--mut); font-size: .8125rem; }
+.fld { display: flex; flex-direction: column; gap: .3rem; font-size: .75rem; color: var(--mut); min-width: 0; }
+.fld > span { color: var(--mut); }
+.inp { width: 100%; padding: .45rem .6rem; border-radius: .4rem; border: 1px solid var(--line); background: var(--pan); color: var(--tx); font-size: .875rem; }
+textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; resize: vertical; min-height: 3.6rem; }
+.inp:focus { outline: 2px solid var(--amb); outline-offset: -1px; border-color: transparent; }
+.fld .hint { color: var(--mut); font-size: .75rem; }
+.trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: .9rem; align-items: start; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: .4rem; background: var(--pan); padding: .15rem; gap: .15rem; }
+.seg label { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: .3rem; color: var(--mut); font-size: .8125rem; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label.on { background: var(--rai); color: var(--tx); }
+
+/* Named groups found in the regex and what each one fills on the Securo write. */
+.groups { display: flex; flex-wrap: wrap; gap: .35rem 1rem; font-size: .8125rem; color: var(--mut); }
+.groups li { display: inline-flex; align-items: center; gap: .35rem; }
+.groups b { font-weight: 500; color: var(--tx); background: var(--rai); border-radius: .25rem; padding: 0 .3rem; font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; font-size: .78rem; }
+
+/* Validation error: the field border and a message block that names the problem and the fix. */
+.inp.bad { border-color: var(--bad); }
+.verr { display: grid; grid-template-columns: auto 1fr; gap: .2rem .55rem; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--pan)); border-radius: .45rem; padding: .6rem .75rem; font-size: .8125rem; }
+.verr .i { color: var(--bad); margin-top: .15rem; }
+.verr strong { color: var(--bad); font-weight: 600; }
+.verr p { grid-column: 2; color: var(--tx); }
+.verr code { font: .78rem "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; background: var(--rai); border-radius: .25rem; padding: .05rem .3rem; }
+.limits { color: var(--mut); font-size: .75rem; }
+
+/* Sticky action bar at the foot of the detail pane while a rule is open. */
+.bar { display: flex; align-items: center; gap: .6rem; padding: .7rem 1.5rem; border-top: 1px solid var(--line); background: var(--pan); }
+.bar p { flex: 1; color: var(--mut); font-size: .8125rem; }
+.bar p b { color: var(--tx); font-weight: 500; }

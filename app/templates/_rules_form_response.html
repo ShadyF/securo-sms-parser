@@ -1,0 +1,5 @@
+{# Response for opening the editor: the open <li> plus the action bar as an
+   out-of-band swap. Appended to the list (new) or replaces the row (edit). #}
+{% include "_rules_editor.html" %}
+{% import "_rules_macros.html" as bar %}
+{{ bar.bar(true, is_new, sender, rule_pos, rules | length, error, true) }}

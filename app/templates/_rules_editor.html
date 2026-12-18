@@ -1,0 +1,69 @@
+{# The open editor, in the rule's own place in the order. New rules open at the
+   end at the position they will get. On a RuleError the regex field turns red
+   and the alert repeats the validator message word for word. #}
+<li class="open">
+  <form class="ed" id="rule-form"
+        hx-post="{{ '/rules/' ~ open_id if not is_new else '/rules' }}"
+        hx-target="#rl" hx-swap="outerHTML">
+    <div class="ed-top">
+      {% if is_new %}
+      <b>New rule</b><span>Joins at position {{ join_position }} when saved</span>
+      {% else %}
+      <b>Rule {{ rule_pos }}</b><span>Editing · position stays {{ rule_pos }} unless you move it</span>
+      {% endif %}
+    </div>
+
+    <label class="fld"><span>Regex (Python syntax, named groups)</span>
+      <textarea class="inp{% if error %} bad{% endif %}" name="regex" rows="2"
+        {% if error %}aria-invalid="true" aria-describedby="rule-error"{% endif %}>{{ regex_value }}</textarea>
+    </label>
+
+    {% if error %}
+    <div class="verr" id="rule-error" role="alert">
+      <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+      <strong>Not saved. {{ error }}</strong>
+      <p>Every rule must compile, stay under 500 characters and 12 capture groups, and have no repeated group that repeats inside.</p>
+    </div>
+    {% elif groups %}
+    <ul class="groups" aria-label="Named groups and the Securo fields they fill">
+      {% for names, target in groups %}
+      <li>{% for n in names %}<b>{{ n }}</b> {% endfor %} → {{ target }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <div class="trio">
+      <label class="fld"><span>Sender</span>
+        <input class="inp" name="sender" value="{{ sender_value }}">
+        <span class="hint">Changing the sender moves the rule to the end of that sender's list.</span>
+      </label>
+      <label class="fld"><span>Securo account</span>
+        {% if acc_ok %}
+        <select class="inp" name="account_id">
+          {% for a in accounts %}
+          <option value="{{ a['id'] }}" {% if a['id'] == account_value %}selected{% endif %}>{{ a['name'] }}</option>
+          {% endfor %}
+        </select>
+        <span class="hint">Live from Securo</span>
+        {% else %}
+        <select class="inp" disabled></select>
+        <div class="verr" role="alert">
+          <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+          <strong>Securo accounts could not be loaded.</strong>
+          <p>Retry.</p>
+        </div>
+        {% endif %}
+      </label>
+      <div class="fld"><span>Type</span>
+        <div class="seg" role="radiogroup">
+          <label class="{{ 'on' if type_value == 'outflow' else '' }}">
+            <input type="radio" name="rule_type" value="outflow" {% if type_value == 'outflow' %}checked{% endif %}>
+            <svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Outflow</label>
+          <label class="{{ 'on' if type_value == 'inflow' else '' }}">
+            <input type="radio" name="rule_type" value="inflow" {% if type_value == 'inflow' %}checked{% endif %}>
+            <svg class="i" aria-hidden="true"><use href="#i-in"/></svg>Inflow</label>
+        </div>
+      </div>
+    </div>
+  </form>
+</li>
