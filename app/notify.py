@@ -72,14 +72,17 @@ TEST_BODY = "Settings test from the Securo SMS parser."
 
 def _failure_reasons(services: list, result) -> list:
     """One short reason per failed service: the service name plus the first
-    ERROR log apprise captured, or the service list when logs do not explain
-    a single failure."""
+    explanation apprise captured. ntfy logs HTTP send failures at WARNING and
+    dispatch at ERROR, so both levels count, ERROR first. Falls back to the
+    failed service list when no log line explains the failure."""
     failed = [s for s in services if not s]
     if not failed:
         return []
-    messages = [e.message for e in result.logs() if getattr(e, "level", "") == "ERROR"]
+    errors = [e.message for e in result.logs() if getattr(e, "level", "") == "ERROR"]
+    warnings = [e.message for e in result.logs() if getattr(e, "level", "") == "WARNING"]
+    messages = (errors + warnings)[:1]
     if len(failed) == 1 and messages:
-        return [f"{failed[0].name}: {messages[0]}"]
+        return [f"{failed[0].name}: {messages[0]}"[:200]]
     return [f"failed: {', '.join(s.name for s in failed)}"]
 
 

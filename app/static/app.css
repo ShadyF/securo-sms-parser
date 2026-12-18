@@ -367,7 +367,7 @@ input, textarea { font: inherit; color: inherit; }
 /* Section heads in the scrolled detail: a little more air above than below.
    Scoped to the settings page so the playground's .sec grid stays untouched. */
 .db section + section { margin-top: 1.1rem; }
-.db section > .sec { display: flex; align-items: baseline; gap: .6rem; margin: 0 0 .5rem; }
+.db section > .sec { margin: 0 0 .5rem; }
 .db section > .sec h3 { font-size: .875rem; color: var(--tx); }
 
 /* Key/value config table: variable name, effective value, and its state. */
@@ -409,6 +409,8 @@ input, textarea { font: inherit; color: inherit; }
 .res.ok .i, .res.ok strong { color: var(--ok); }
 .res.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--pan)); }
 .res.bad .i, .res.bad strong { color: var(--bad); }
+/* The settings spinner reuses the playground .spin; the design tints its track. */
+.res .spin { border: 2px solid color-mix(in srgb, var(--tx) 25%, transparent); border-top-color: var(--tx); }
 .res code, .note code { font: .78rem "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; background: var(--rai); border-radius: .25rem; padding: .05rem .3rem; }
 
 /* Event table: what fires, at which ntfy priority. */

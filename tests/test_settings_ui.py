@@ -129,10 +129,20 @@ def apprise_stub(monkeypatch):
 # --- secrets never reach the browser ---
 
 
-def test_secrets_are_masked_server_side(client_text):
+def test_secrets_are_masked_server_side(client_text, monkeypatch):
+    token = fake_jwt(30)
+    monkeypatch.setenv("SECURO_MCP_TOKEN", token)
     text = client_text("/settings")
-    for secret in SECRET_VALUES:
+    for secret in SECRET_VALUES + [token]:
         assert secret not in text, f"secret leaked: {secret}"
+    assert "••••••••" in text
+
+
+def test_url_without_scheme_is_fully_masked(client_text, monkeypatch):
+    # Fail closed: a URL the server cannot parse never renders raw.
+    monkeypatch.setenv("APPRISE_URLS", "not-a-url")
+    text = client_text("/settings")
+    assert "not-a-url" not in text
     assert "••••••••" in text
 
 
@@ -263,7 +273,7 @@ def test_notify_test_sends_normal_priority_10s_timeout_and_deep_link(
     assert response.status_code == 200
     call = apprise_stub["notify"]
     assert call["title"] == "Test from Securo SMS"
-    assert "SMS" not in call["body"] or "test" in call["body"].lower()
+    assert call["body"] == "Settings test from the Securo SMS parser."
     assert call["timeout"] == 10
     assert "priority=default" in apprise_stub["added"][0]
     assert "click=https%3A%2F%2Fsms.example.internal%2Fsettings" in apprise_stub["added"][0]
@@ -275,7 +285,7 @@ def test_notify_test_sends_normal_priority_10s_timeout_and_deep_link(
 def test_notify_test_reports_apprise_failure_with_reason(client, apprise_stub):
     apprise_stub["result"] = FakeResult(
         [FakeService("ntfy", False, status="FAILURE")],
-        logs=[FakeLog("ERROR", "HTTP 403 Forbidden")],
+        logs=[FakeLog("WARNING", "HTTP 403 Forbidden")],
     )
     response = client.post("/settings/notify-test", headers=HTMX)
     assert response.status_code == 200
@@ -306,7 +316,7 @@ def test_notify_test_without_js_redirects_to_the_page(client, apprise_stub):
 def test_notify_test_failure_redirect_carries_the_reason(client, apprise_stub):
     apprise_stub["result"] = FakeResult(
         [FakeService("ntfy", False, status="FAILURE")],
-        logs=[FakeLog("ERROR", "HTTP 403 Forbidden")],
+        logs=[FakeLog("WARNING", "HTTP 403 Forbidden")],
     )
     response = client.post("/settings/notify-test", follow_redirects=False)
     assert response.status_code == 303

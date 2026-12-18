@@ -84,7 +84,7 @@
       <form method="post" action="/settings/notify-test">
         <div class="nt">
           <p>{% if targets %}Sends <b>"Test from Securo SMS"</b> to every target, with a link back to this page. No SMS content.{% else %}A test needs at least one apprise target.{% endif %}</p>
-          <button type="submit" id="nt-btn" class="btn pri" hx-post="/settings/notify-test" hx-target="#nt-result" hx-disabled-elt="this"{% if not targets %} disabled{% endif %}>
+          <button type="submit" id="nt-btn" class="{{ 'btn pri' if targets else 'btn' }}" hx-post="/settings/notify-test" hx-target="#nt-result" hx-disabled-elt="this"{% if not targets %} disabled{% endif %}>
             <svg class="i" aria-hidden="true"><use href="#i-send"/></svg>Send test notification
           </button>
         </div>

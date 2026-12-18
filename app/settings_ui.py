@@ -102,10 +102,10 @@ def _mask_one(url: str) -> Markup:
     userinfo, _, hostinfo = authority.rpartition("@")
     if ":" in userinfo:
         # user:password — keep the user name, mask the password.
-        masked = Markup(escape(userinfo.partition(":")[0])) + ":" + URL_MASK_HTML
+        masked = Markup(escape(userinfo.partition(":")[0])) + ":" + URL_MASK_HTML + escape("@")
     else:
         # A bare userinfo is the credential itself (the ntfy token): mask all.
-        masked = SECRET_MASK_HTML
+        masked = SECRET_MASK_HTML + escape("@")
     return Markup(escape(head)) + "://" + masked + escape(hostinfo) + escape(rest)
 
 
@@ -156,7 +156,9 @@ def token_expiry(token: str) -> Optional[dict]:
 def _provider_cards() -> list:
     """The chain as cards. The first configured provider is active (jobs.py
     uses providers[0]); the others are standby; an unconfigured card names
-    what is missing."""
+    what is missing. Configured state comes from config.llm_providers() so
+    the page and the worker agree; the variable list only feeds the rows."""
+    configured_names = {p["name"] for p in config.llm_providers()}
     cards = []
     active_found = False
     for spec in PROVIDERS:
@@ -177,7 +179,7 @@ def _provider_cards() -> list:
             else:
                 missing.append(name)
                 rows.append({"name": name, "none": True})
-        configured = not missing
+        configured = spec["name"] in configured_names
         if configured and spec["name"] == "openrouter":
             # OpenRouter's base URL is fixed in code, not an env var.
             rows.append(
@@ -288,9 +290,8 @@ def build_view(test: Optional[str] = None, reason: Optional[str] = None) -> dict
     elif expiry and expiry["days"] < 0:
         index.append(("securo", "Securo MCP", "bad", "token expired"))
     elif expiry and expiry["days"] < TOKEN_WARN_DAYS:
-        index.append(
-            ("securo", "Securo MCP", "amb", f"token expires in {expiry['days']} days")
-        )
+        when = "today" if expiry["days"] == 0 else f"in {expiry['days']} days"
+        index.append(("securo", "Securo MCP", "amb", f"token expires {when}"))
     else:
         index.append(("securo", "Securo MCP", "ok", "URL and token set"))
     if not ingest_token:
@@ -466,5 +467,5 @@ def notify_test(request: Request):
         )
     location = f"/settings?test={result['state']}"
     if result["state"] == "failed" and result["errors"]:
-        location += f"&reason={quote(result['errors'][0][:200])}"
+        location += f"&reason={quote(result['errors'][0])}"
     return RedirectResponse(location, status_code=303)
