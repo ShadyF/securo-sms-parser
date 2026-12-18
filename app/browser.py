@@ -40,9 +40,9 @@ TONES = {
 }
 WRITE_TONES = {"succeeded": "ok", "pending": "amb", "dead": "bad"}
 
-# One palette slot per named group, cycled in pattern order: the body mark,
-# the legend swatch and the regex colour all take the same index, so they
-# agree. m* tints carry the body marks and legend swatches; rg* the regex.
+# One palette slot per named group, cycled in pattern order: body mark and
+# legend swatch share the slot, rg* solid for swatch and regex, m* pale tint
+# for the body highlight.
 GROUP_SPAN = re.compile(r"\(\?P<(\w+)>([^()]*(?:\([^()]*\))*)\)")
 
 
@@ -91,7 +91,7 @@ def regex_legend(regex: str, body: str) -> list:
     if match is None:
         return []
     return [
-        (name, value, "m%d" % (index % 5 + 1))
+        (name, value, "rg%d" % (index % 5 + 1))
         for index, (name, value) in enumerate(match.groupdict().items())
         if value
     ]

@@ -119,7 +119,7 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     assert "(?P&lt;amount&gt;" in response.text
     # Named groups are coloured in the regex and echoed in the legend.
     assert 'class="rg' in response.text
-    assert '<li><i style="background:var(--m1)"></i>amount' in response.text
+    assert '<li><i style="background:var(--rg1)"></i>amount' in response.text
     # The body carries the same colours as the legend on captured spans.
     assert '<mark class="m1">120.00</mark>' in response.text
     # The theme toggle lives in the shell.
