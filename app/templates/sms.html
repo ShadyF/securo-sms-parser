@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block title %}SMS — Securo SMS{% endblock %}
 {% block body %}
+<div id="panes">
 <section class="pane-list" aria-label="Messages">
   <header class="lh"><h1>SMS</h1><span class="count">{{ total }}</span></header>
-  <form class="filters" method="get" action="/sms" hx-get="/sms" hx-target=".pane-list" hx-push-url="true">
+  <form class="filters" method="get" action="/sms" hx-get="/sms" hx-target="#panes" hx-select="#panes" hx-swap="outerHTML" hx-push-url="true">
     <label>Sender
       <select name="sender">
         <option value="">All senders</option>
@@ -35,4 +36,5 @@
 <section class="pane-det" aria-label="Message detail">
   {% include "_sms_detail.html" %}
 </section>
+</div>
 {% endblock %}

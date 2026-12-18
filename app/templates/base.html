@@ -5,15 +5,22 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>
 /* Resolve the theme before first paint: stored choice wins, else the OS
-   preference. The toggle in the rail cycles system / light / dark. */
+   preference. The toggle in the rail cycles system / light / dark.
+   Storage can be blocked; fall back to the OS preference, never throw. */
 (function () {
   var KEY = "securo-theme";
-  function resolved(stored) {
-    if (stored === "light" || stored === "dark") return stored;
+  function stored() {
+    try { return localStorage.getItem(KEY); } catch (err) { return null; }
+  }
+  function store(value) {
+    try { localStorage.setItem(KEY, value); } catch (err) { /* session-only */ }
+  }
+  function resolved(choice) {
+    if (choice === "light" || choice === "dark") return choice;
     return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
-  document.documentElement.setAttribute("data-theme", resolved(localStorage.getItem(KEY)));
-  window.__theme = { key: KEY, resolved: resolved };
+  document.documentElement.setAttribute("data-theme", resolved(stored()));
+  window.__theme = { stored: stored, store: store, resolved: resolved };
 })();
 </script>
 <title>{% block title %}Securo SMS{% endblock %}</title>
@@ -26,6 +33,7 @@
 <div class="app">
   <nav class="rail" aria-label="Main">
     <div class="logo">S</div>
+    <!-- / and /settings arrive with sibling tickets; 404 until they land. -->
     <a href="/" title="Needs you" aria-label="Needs you"><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg><i class="dotc"></i></a>
     <a href="/sms" class="on" title="SMS" aria-label="SMS" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-msg"/></svg></a>
     <a href="/rules" title="SMS rules" aria-label="SMS rules"><svg class="i" aria-hidden="true"><use href="#i-braces"/></svg></a>
@@ -38,15 +46,15 @@
   {% block body %}{% endblock %}
 </div>
 <script>
-/* Theme toggle: cycle system -> light -> dark, persist the choice, repaint. */
+/* Theme toggle: cycle system -> light -> dark, persist the choice, repaint.
+   Document-level delegation keeps auto-submit alive across HTMX swaps. */
 (function () {
   var icons = { system: "#i-sys", light: "#i-sun", dark: "#i-moon" };
   var btn = document.getElementById("theme-toggle");
   var icon = document.getElementById("theme-icon");
   var query = window.matchMedia("(prefers-color-scheme: light)");
-  function stored() { return localStorage.getItem(window.__theme.key); }
   function paint() {
-    var choice = stored() || "system";
+    var choice = window.__theme.stored() || "system";
     var resolved = window.__theme.resolved(choice);
     document.documentElement.setAttribute("data-theme", resolved);
     icon.setAttribute("href", icons[choice]);
@@ -54,16 +62,16 @@
     btn.title = "Theme: " + choice;
   }
   btn.addEventListener("click", function () {
-    var next = { system: "light", light: "dark", dark: "system" }[stored() || "system"];
-    localStorage.setItem(window.__theme.key, next);
+    var next = { system: "light", light: "dark", dark: "system" }[window.__theme.stored() || "system"];
+    window.__theme.store(next);
     paint();
   });
-  query.addEventListener("change", function () { if (!stored()) paint(); });
-  paint();
-  // Filter selects submit the form on change; HTMX swaps the list pane.
-  document.querySelectorAll(".filters select").forEach(function (sel) {
-    sel.addEventListener("change", function () { sel.form.requestSubmit(); });
+  query.addEventListener("change", function () { if (!window.__theme.stored()) paint(); });
+  document.addEventListener("change", function (event) {
+    var select = event.target.closest(".filters select");
+    if (select) select.form.requestSubmit();
   });
+  paint();
 })();
 </script>
 </body>

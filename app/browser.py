@@ -12,11 +12,10 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
-from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.db import db_session
-from app.models import Message, Rule, Write
+from app.models import LlmParse, Message, Rule, Write
 from app.rules_engine import find_transaction
 
 router = APIRouter()
@@ -43,6 +42,8 @@ WRITE_TONES = {"succeeded": "ok", "pending": "amb", "dead": "bad"}
 # One palette slot per named group, cycled in pattern order: body mark and
 # legend swatch share the slot, rg* solid for swatch and regex, m* pale tint
 # for the body highlight.
+# shortcut: flat named groups only; upgrade both parsers if rules ever nest
+# groups or put parens inside character classes.
 GROUP_SPAN = re.compile(r"\(\?P<(\w+)>([^()]*(?:\([^()]*\))*)\)")
 
 
@@ -118,17 +119,21 @@ def list_messages(session: Session, sender: str | None, status: str | None) -> l
         if rows
         else {}
     )
-    return [
-        {
-            "id": row.id,
-            "sender": row.sender,
-            "received_at": row.received_at,
-            "status": row.status,
-            "display": display_status(row.status, writes.get(row.id)),
-            "tone": TONES[display_status(row.status, writes.get(row.id))],
-        }
-        for row in rows
-    ]
+    result = []
+    for row in rows:
+        display = display_status(row.status, writes.get(row.id))
+        result.append(
+            {
+                "id": row.id,
+                "sender": row.sender,
+                "received_at": row.received_at,
+                "status": row.status,
+                "display": display,
+                # Unknown future statuses fall back to muted, never a 500.
+                "tone": TONES.get(display, "mut"),
+            }
+        )
+    return result
 
 
 def matched_rule(session: Session, message: Message) -> Optional[Rule]:
@@ -148,22 +153,15 @@ def matched_rule(session: Session, message: Message) -> Optional[Rule]:
 
 
 def llm_parse_info(session: Session, message_id: int) -> Optional[dict]:
-    """LLM parse info for one message, once the llm_parses table exists.
-
-    Issue #15 landed the table; the guard keeps older databases working.
-    """
-    if not inspect(session.get_bind()).has_table("llm_parses"):
-        return None
-    row = session.execute(
-        text(
-            "SELECT provider, verdict, last_error FROM llm_parses "
-            "WHERE message_id = :mid ORDER BY id DESC LIMIT 1"
-        ),
-        {"mid": message_id},
-    ).first()
+    """The LLM parse row for one message, or None when there is no row."""
+    row = (
+        session.query(LlmParse)
+        .filter(LlmParse.message_id == message_id)
+        .one_or_none()
+    )
     if row is None:
         return None
-    return {"provider": row[0], "verdict": row[1], "last_error": row[2]}
+    return {"provider": row.provider, "verdict": row.verdict, "last_error": row.last_error}
 
 
 def message_detail(session: Session, message_id: int) -> Optional[dict]:
@@ -212,7 +210,13 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
     with db_session() as session:
         messages = list_messages(session, sender, status)
         senders = sorted({s for (s,) in session.query(Message.sender).distinct()})
-        total = session.query(Message).count()
+        # The header count follows the filters, so it never overstates the list.
+        count_query = session.query(Message)
+        if sender:
+            count_query = count_query.filter(Message.sender == sender)
+        if status:
+            count_query = count_query.filter(Message.status == status)
+        total = count_query.count()
         detail = message_detail(session, selected_id) if selected_id else None
         if selected_id and detail is None:
             raise HTTPException(status_code=404)

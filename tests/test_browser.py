@@ -21,11 +21,11 @@ def seed_message(session, sender, body, status, received_at):
 def test_sms_page_lists_every_message_with_sender_time_status(db_session):
     client = TestClient(app)
     cib = seed_message(
-        db_session, "CIB", "synthetic one", "parsed",
+        db_session, "ALERTS-BANK", "synthetic one", "parsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
     hsbc = seed_message(
-        db_session, "HSBC", "synthetic two", "written",
+        db_session, "RETAIL-BANK", "synthetic two", "written",
         datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc),
     )
     db_session.commit()
@@ -33,8 +33,8 @@ def test_sms_page_lists_every_message_with_sender_time_status(db_session):
     response = client.get("/sms")
 
     assert response.status_code == 200
-    assert "CIB" in response.text
-    assert "HSBC" in response.text
+    assert "ALERTS-BANK" in response.text
+    assert "RETAIL-BANK" in response.text
     assert "parsed" in response.text
     assert "written" in response.text
     # Newest first.
@@ -46,16 +46,16 @@ def test_sms_page_lists_every_message_with_sender_time_status(db_session):
 def test_sms_page_filters_by_sender_and_status(db_session):
     client = TestClient(app)
     cib = seed_message(
-        db_session, "CIB", "synthetic one", "parsed",
+        db_session, "ALERTS-BANK", "synthetic one", "parsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
     hsbc = seed_message(
-        db_session, "HSBC", "synthetic two", "written",
+        db_session, "RETAIL-BANK", "synthetic two", "written",
         datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc),
     )
     db_session.commit()
 
-    by_sender = client.get("/sms", params={"sender": "CIB"})
+    by_sender = client.get("/sms", params={"sender": "ALERTS-BANK"})
     assert by_sender.status_code == 200
     # Rows carry data-id markers; the filtered-out row is absent.
     assert f'data-id="{cib.id}"' in by_sender.text
@@ -91,9 +91,9 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     from app.models import Write
 
     client = TestClient(app)
-    seed_rule(db_session, "CIB", RULE_REGEX)
+    seed_rule(db_session, "ALERTS-BANK", RULE_REGEX)
     message = seed_message(
-        db_session, "CIB", "pay 120.00 to CAFETERIA on 17/12/26", "parsed",
+        db_session, "ALERTS-BANK", "pay 120.00 to CAFETERIA on 17/12/26", "parsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
     db_session.add(
@@ -131,13 +131,13 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
 
 def test_sms_page_defaults_detail_to_newest_message(db_session):
     client = TestClient(app)
-    seed_rule(db_session, "CIB", RULE_REGEX)
+    seed_rule(db_session, "ALERTS-BANK", RULE_REGEX)
     seed_message(
-        db_session, "CIB", "pay 50.00 to BAKER on 16/12/26", "parsed",
+        db_session, "ALERTS-BANK", "pay 50.00 to BAKER on 16/12/26", "parsed",
         datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc),
     )
     newest = seed_message(
-        db_session, "CIB", "pay 75.25 to GROCER on 17/12/26", "parsed",
+        db_session, "ALERTS-BANK", "pay 75.25 to GROCER on 17/12/26", "parsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
     db_session.commit()
@@ -153,13 +153,13 @@ def test_detail_shows_llm_parse_when_no_rule_matches(db_session):
     from app.models import LlmParse
 
     client = TestClient(app)
-    seed_rule(db_session, "OTHER", RULE_REGEX)
+    seed_rule(db_session, "UNRELATED", RULE_REGEX)
     parsed = seed_message(
-        db_session, "CIB", "pay 10.00 to CAFE on 17/12/26", "unparsed",
+        db_session, "ALERTS-BANK", "pay 10.00 to CAFE on 17/12/26", "unparsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
     failed = seed_message(
-        db_session, "CIB", "pay 20.00 to TEA on 16/12/26", "unparsed",
+        db_session, "ALERTS-BANK", "pay 20.00 to TEA on 16/12/26", "unparsed",
         datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc),
     )
     db_session.add_all([
@@ -185,9 +185,9 @@ def test_dead_write_reads_dead_with_error_tone(db_session):
     from app.models import Write
 
     client = TestClient(app)
-    seed_rule(db_session, "CIB", RULE_REGEX)
+    seed_rule(db_session, "ALERTS-BANK", RULE_REGEX)
     message = seed_message(
-        db_session, "CIB", "pay 88.00 to FUEL on 15/12/26", "written",
+        db_session, "ALERTS-BANK", "pay 88.00 to FUEL on 15/12/26", "written",
         datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc),
     )
     db_session.add(

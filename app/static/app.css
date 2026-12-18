@@ -39,6 +39,8 @@ ul { list-style: none; }
 :focus-visible { outline: 2px solid var(--amb); outline-offset: 2px; }
 
 .app { display: grid; grid-template-columns: 3.5rem 17.5rem 1fr; height: 100vh; }
+/* The panes wrapper is an HTMX swap target only; it must not own layout. */
+#panes { display: contents; }
 
 /* Rail */
 .rail { display: flex; flex-direction: column; align-items: center; gap: .375rem; padding: .875rem 0; border-right: 1px solid var(--line); }

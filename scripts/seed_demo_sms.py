@@ -16,25 +16,30 @@ REGEX = (
 
 # (sender, body, status, hours before now, write tuple or None)
 ROWS = [
-    ("38388", "pay 120.00 to CAFETERIA on 17/12/26", "written", 0,
+    ("ALERTS-BANK", "pay 120.00 to CAFETERIA on 17/12/26", "written", 0,
      ("SX-4471", "succeeded", 1, None)),
-    ("38388", "pay 45.90 to GROCERY on 16/12/26", "written", 3,
+    ("ALERTS-BANK", "pay 45.90 to GROCERY on 16/12/26", "written", 3,
      ("SX-4472", "pending", 1, None)),
-    ("38388", "pay 88.00 to FUEL on 15/12/26", "dead", 6,
+    ("ALERTS-BANK", "pay 88.00 to FUEL on 15/12/26", "written", 6,
      ("SX-4473", "dead", 3, "Securo 502: bad gateway")),
-    ("55001", "pay 12.50 to COFFEE on 18/12/26", "accepted", 1, None),
-    ("55001", "hello there", "unparsed", 2, None),
-    ("38388", "pay 120.00 to CAFETERIA on 17/12/26", "duplicate", 12, None),
+    ("RETAIL-BANK", "pay 12.50 to COFFEE on 18/12/26", "accepted", 1, None),
+    ("RETAIL-BANK", "hello there", "unparsed", 2, None),
+    ("ALERTS-BANK", "pay 120.00 to CAFETERIA on 17/12/26", "duplicate", 12, None),
 ]
 
 
 def main() -> None:
     now = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
     with db_session() as session:
+        # Demo seed owns these tables; re-running replaces the last run.
+        session.query(Write).delete()
+        session.query(Message).delete()
+        session.query(Rule).delete()
+    with db_session() as session:
         if session.query(Rule).count() == 0:
             session.add(
                 Rule(
-                    sender="38388",
+                    sender="ALERTS-BANK",
                     position=1,
                     account_id="1",
                     type="outflow",
