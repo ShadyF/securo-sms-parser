@@ -64,3 +64,12 @@ def test_invalid_regex_returns_422_with_message(client):
     )
     assert resp.status_code == 422
     assert "Nested quantifiers" in resp.text
+
+
+def test_dead_account_id_is_rejected(client):
+    # The picker list is live; an id not in it must not save.
+    resp = client.post(
+        "/rules",
+        data={"sender": "38388", "regex": VALID, "account_id": "acct-99", "rule_type": "outflow"},
+    )
+    assert resp.status_code == 422

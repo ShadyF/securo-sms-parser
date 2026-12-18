@@ -190,6 +190,9 @@ def save_new_rule(
         ctx = _base_context(request, session, sender)
         # Validate and save; a RuleError re-renders the open form with the message.
         try:
+            # A stale or deleted account id must not save; the picker list is live.
+            if ctx["acc_ok"] and account_id not in {a["id"] for a in ctx["accounts"]}:
+                raise RuleError("Securo account is required.")
             create_rule(
                 session,
                 sender=sender,
@@ -239,6 +242,9 @@ def save_edit_rule(
         ctx = _base_context(request, session, rule.sender)
         # Validate and save; a RuleError re-renders the open form with the message.
         try:
+            # A stale or deleted account id must not save; the picker list is live.
+            if ctx["acc_ok"] and account_id not in {a["id"] for a in ctx["accounts"]}:
+                raise RuleError("Securo account is required.")
             edit_rule(
                 session,
                 rule_id,

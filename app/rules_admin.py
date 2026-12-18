@@ -28,6 +28,7 @@ def create_rule(
     rule_type: str,
 ) -> Rule:
     """Add a rule at the end of its sender's order."""
+    sender = sender.strip()
     # Reject invalid input before it can reach the table.
     _validate_inputs(sender, regex, account_id, rule_type)
     rule = Rule(
@@ -53,6 +54,7 @@ def edit_rule(
     rule_type: str,
 ) -> Rule:
     """Update a rule's fields; its position within the sender stays put."""
+    sender = sender.strip()
     _validate_inputs(sender, regex, account_id, rule_type)
     rule = session.get(Rule, rule_id)
     if rule is None:

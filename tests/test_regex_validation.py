@@ -44,6 +44,12 @@ def test_quantifier_characters_inside_class_or_escaped_are_literals():
     assert validate_regex(r"(\*)+") is None
 
 
+def test_group_prefix_question_mark_is_not_a_quantifier():
+    # (?i:...) and (?:...) are group prefixes, so a following quantifier is fine.
+    assert validate_regex(r"(?i:ab)+") is None
+    assert validate_regex(r"(?:ab)+") is None
+
+
 def test_too_many_capture_groups_is_rejected():
     # 13 nested-free capture groups; the cap is 12.
     regex = "(a)" * 13

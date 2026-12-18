@@ -113,7 +113,12 @@ def _quantified_group_span(pattern: str) -> str | None:
 def _quantifier_end(pattern: str, i: int) -> int | None:
     """Index just past the quantifier starting at i, or None if not one."""
     ch = pattern[i]
-    if ch in "+*?":
+    if ch == "?":
+        # A ? right after ( is a group prefix (?:, ?i, ?P<), not a quantifier.
+        if i > 0 and pattern[i - 1] == "(":
+            return None
+        return i + 1
+    if ch in "+*":
         return i + 1
     if ch == "{":
         # Only the digit forms {n}, {n,} and {n,m}; anything else is literal.
