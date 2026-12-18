@@ -128,12 +128,20 @@ def _llm_fallback(session, message, rules) -> None:
         session.commit()
         raise
 
+    # An answer without a valid transaction kind cannot become a suggestion.
+    kind = result.get("kind")
+    if kind not in ("outflow", "inflow", "refund", "declined"):
+        kind = None
+
     # Refunds are written as negative amounts: the sign is enforced here so a
     # positive amount in the answer cannot produce a positive write (#15).
-    kind = result.get("kind")
-    amount = result.get("amount")
-    if kind == "refund" and isinstance(amount, (int, float)) and amount > 0:
-        result["amount"] = -amount
+    if kind == "refund":
+        try:
+            amount = float(result.get("amount"))
+        except (TypeError, ValueError):
+            amount = None
+        if amount is not None and amount > 0:
+            result["amount"] = -amount
 
     # Only the two transaction verdicts are verdicts; other outcomes record
     # the LLM output but leave the verdict column empty.
@@ -141,6 +149,7 @@ def _llm_fallback(session, message, rules) -> None:
     if verdict not in ("format_variation", "new"):
         verdict = None
 
+    # Record the successful answer: provider, output, and verdict.
     parse.provider = provider["name"]
     parse.parsed = result
     parse.verdict = verdict
@@ -150,7 +159,7 @@ def _llm_fallback(session, message, rules) -> None:
         # Declined-transaction notice: labeled, no write, no rule, no
         # notification (#15). The parse row keeps the LLM output for tracing.
         message.status = "skipped_declined"
-    elif verdict is None:
+    elif verdict is None or kind is None:
         # The LLM could not parse the message (verdict unparseable, or no
         # transaction kind): stored and never written (spec #11 flow step 5).
         message.status = "unparsed"
@@ -162,6 +171,7 @@ def _llm_fallback(session, message, rules) -> None:
         account_ids = {
             item.get("name"): item.get("id") for item in accounts if item.get("name")
         }
+        # The pending suggestion waits for approval; nothing is written yet.
         session.add(
             Suggestion(
                 parse_id=parse.id,

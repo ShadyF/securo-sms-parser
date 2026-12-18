@@ -65,6 +65,7 @@ class Write(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
 
+
 class LlmParse(Base):
     __tablename__ = "llm_parses"
 

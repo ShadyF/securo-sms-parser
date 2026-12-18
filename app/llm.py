@@ -36,11 +36,11 @@ class LlmError(Exception):
 
 def build_messages(message, rules, categories: list, accounts: list) -> list:
     """The prompt payload: the SMS, the sender's rules, and Securo's lists."""
-    rule_lines = (
-        [f"{rule.regex} | {rule.type}" for rule in rules] or ["(none)"]
-    )
+    rule_lines = [f"{rule.regex} | {rule.type}" for rule in rules] or ["(none)"]
     category_names = [c.get("name") for c in categories if c.get("name")]
     account_names = [a.get("name") for a in accounts if a.get("name")]
+    # One user turn carries the message, its receive date, and the lists the
+    # answer must classify against.
     user = (
         f"Receive date: {message.received_at:%Y-%m-%d}\n"
         f"SMS sender: {message.sender}\n"
@@ -57,6 +57,7 @@ def build_messages(message, rules, categories: list, accounts: list) -> list:
 
 def chat(provider: dict, messages: list) -> str:
     """One chat-completions call; returns the assistant text."""
+    # Every provider in the chain serves the OpenAI-compatible route.
     url = provider["base_url"].rstrip("/") + "/chat/completions"
     try:
         response = httpx.post(
@@ -70,8 +71,10 @@ def chat(provider: dict, messages: list) -> str:
     except httpx.HTTPError as exc:
         raise LlmError(f"provider transport error: {exc}") from exc
 
+    # A non-200 answer is a retryable provider error.
     if response.status_code != 200:
         raise LlmError(f"provider HTTP {response.status_code}")
+    # Pull the assistant text out of the choices array.
     try:
         content = response.json()["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
@@ -84,6 +87,7 @@ def parse_answer(content: str) -> dict:
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError:
+        # Providers sometimes wrap the JSON in prose: take the outermost block.
         start, end = content.find("{"), content.rfind("}")
         if start == -1 or end <= start:
             raise LlmError("answer contains no JSON object")
@@ -91,6 +95,7 @@ def parse_answer(content: str) -> dict:
             parsed = json.loads(content[start : end + 1])
         except json.JSONDecodeError as exc:
             raise LlmError(f"answer JSON invalid: {exc}") from exc
+    # The contract promises one JSON object; anything else fails the attempt.
     if not isinstance(parsed, dict):
         raise LlmError("answer JSON is not an object")
     return parsed

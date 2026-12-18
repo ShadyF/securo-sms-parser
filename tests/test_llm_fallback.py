@@ -3,15 +3,11 @@ records the verdict, stores a pending suggestion, and never writes to Securo
 before approval. Stub LLM providers only; synthetic SMS bodies only."""
 
 import json
-import socket
-import threading
-import time
 
 import pytest
 import redis
-import uvicorn
 from fastapi.testclient import TestClient
-from rq import Queue, Worker
+from rq import Queue
 
 import app.config
 import app.jobs
@@ -19,6 +15,7 @@ import app.securo_mcp
 from app.config import queue_name
 from app.main import app as fastapi_app
 from app.models import LlmParse, Message, Suggestion, Write
+from helpers import forward_sms, run_one_job_cycle, serve_stub
 from stub_llm import StubLlmState, make_stub_llm_app
 from stub_mcp import StubState, make_stub_app
 
@@ -43,22 +40,6 @@ PARSED_JSON = json.dumps(
 )
 
 
-def _serve(app) -> tuple[threading.Thread, uvicorn.Server, int]:
-    """Run a stub app on a free loopback port; return thread, server, port."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.time() + 10
-    while not server.started and time.time() < deadline:
-        time.sleep(0.05)
-    assert server.started, "stub server did not start"
-    return thread, server, port
-
-
 @pytest.fixture
 def stub_mcp(monkeypatch):
     """Stub Securo MCP serving the category and account lists (#15 inputs)."""
@@ -71,7 +52,7 @@ def stub_mcp(monkeypatch):
         {"id": "acct-1", "name": "Main"},
         {"id": "acct-2", "name": "Savings"},
     ]
-    thread, server, port = _serve(make_stub_app(state))
+    thread, server, port = serve_stub(make_stub_app(state))
     monkeypatch.setenv("SECURO_MCP_URL", f"http://127.0.0.1:{port}/mcp")
     monkeypatch.setenv("SECURO_MCP_TOKEN", state.token)
     monkeypatch.setattr(app.jobs, "JOB_RETRY_BACKOFF", 0)
@@ -85,7 +66,7 @@ def stub_mcp(monkeypatch):
 def stub_llm(monkeypatch):
     """Stub OpenAI-compatible provider; the only LLM provider configured."""
     state = StubLlmState()
-    thread, server, port = _serve(make_stub_llm_app(state))
+    thread, server, port = serve_stub(make_stub_llm_app(state))
     monkeypatch.setenv("LLM_OPENAI_BASE_URL", f"http://127.0.0.1:{port}/v1")
     monkeypatch.setenv("LLM_OPENAI_API_KEY", "synthetic-stub-key")
     monkeypatch.setenv("LLM_OPENAI_MODEL", "stub-model")
@@ -114,27 +95,13 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
     q.empty()
 
 
-def run_one_job_cycle(redis_url: str) -> None:
-    """One worker burst: processes every job currently queued, retries included."""
-    connection = redis.Redis.from_url(redis_url)
-    Worker([Queue(queue_name(), connection=connection)], connection=connection).work(
-        burst=True
-    )
-
-
-def forward_sms(client: TestClient, body: str = BODY):
-    return client.post(
-        "/sms-transaction", json={"api_key": TOKEN, "sms_sender": "ALERTS-BANK", "sms": body}
-    )
-
-
 def test_rule_miss_stores_pending_suggestion_and_verdict(
     pipeline, redis_url, db_session, stub_mcp, stub_llm
 ):
     client, _ = pipeline
     stub_llm.responses = [PARSED_JSON]
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     # The message became a suggestion; nothing was written to Securo.
@@ -187,7 +154,7 @@ def test_declined_notice_is_skipped_without_write_or_suggestion(
         )
     ]
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     # Declined: labeled skipped, no suggestion, no rule, no Securo write.
@@ -219,7 +186,7 @@ def test_refund_is_marked_as_a_negative_amount_write(
         )
     ]
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     parse = db_session.query(LlmParse).one()
@@ -252,7 +219,7 @@ def test_no_category_fit_stores_empty_category_with_proposed_name(
         )
     ]
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     suggestion = db_session.query(Suggestion).one()
@@ -269,7 +236,7 @@ def test_unparseable_sms_is_stored_and_never_suggested(
     client, _ = pipeline
     stub_llm.responses = [json.dumps({"verdict": "unparseable", "kind": "unparseable"})]
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     assert db_session.query(Message).one().status == "unparsed"
@@ -284,9 +251,9 @@ def test_first_configured_provider_wins(
     # OpenAI-compatible one. The chain must pick the first configured.
     state_a = StubLlmState()
     state_a.responses = [PARSED_JSON]
-    thread_a, server_a, port_a = _serve(make_stub_llm_app(state_a))
+    thread_a, server_a, port_a = serve_stub(make_stub_llm_app(state_a))
     state_b = StubLlmState()
-    thread_b, server_b, port_b = _serve(make_stub_llm_app(state_b))
+    thread_b, server_b, port_b = serve_stub(make_stub_llm_app(state_b))
     try:
         # OpenRouter's base URL is fixed by spec; the test points it at the
         # stub via the module constant so no real provider is contacted.
@@ -303,7 +270,7 @@ def test_first_configured_provider_wins(
         monkeypatch.delenv("LLM_SECURO_MODEL", raising=False)
 
         client, _ = pipeline
-        forward_sms(client)
+        forward_sms(client, TOKEN, BODY)
         run_one_job_cycle(redis_url)
 
         assert db_session.query(LlmParse).one().provider == "openrouter"
@@ -323,7 +290,7 @@ def test_unconfigured_providers_are_skipped(
     # positions before it. An empty env var counts as unconfigured.
     state = StubLlmState()
     state.responses = [PARSED_JSON]
-    thread, server, port = _serve(make_stub_llm_app(state))
+    thread, server, port = serve_stub(make_stub_llm_app(state))
     try:
         monkeypatch.setenv("LLM_SECURO_BASE_URL", f"http://127.0.0.1:{port}/v1")
         monkeypatch.setenv("LLM_SECURO_API_KEY", "synthetic-key")
@@ -334,7 +301,7 @@ def test_unconfigured_providers_are_skipped(
             monkeypatch.delenv(name, raising=False)
 
         client, _ = pipeline
-        forward_sms(client)
+        forward_sms(client, TOKEN, BODY)
         run_one_job_cycle(redis_url)
 
         assert db_session.query(LlmParse).one().provider == "securo"
@@ -351,7 +318,7 @@ def test_llm_failures_retry_three_times_then_dead_letter(
     # Every attempt fails: one initial try plus three retries, then dead.
     stub_llm.fail_times = 99
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     parse = db_session.query(LlmParse).one()
@@ -370,7 +337,7 @@ def test_llm_failure_succeeds_on_a_retry(
     stub_llm.fail_times = 3
     stub_llm.responses = [PARSED_JSON]
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     parse = db_session.query(LlmParse).one()
@@ -397,7 +364,7 @@ def test_no_provider_configured_dead_letters_without_retrying(
         monkeypatch.delenv(name, raising=False)
 
     client, _ = pipeline
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     parse = db_session.query(LlmParse).one()

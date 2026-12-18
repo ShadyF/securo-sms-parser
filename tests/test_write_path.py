@@ -1,21 +1,17 @@
 """Write-path contract: Securo creation through the stub MCP, retries,
 dead-lettering, auth short-circuit, and adopt-after-timeout."""
 
-import socket
-import threading
-import time
-
 import pytest
 import redis
-import uvicorn
 from fastapi.testclient import TestClient
-from rq import Queue, Worker
+from rq import Queue
 
 import app.jobs
 import app.securo_mcp
 from app.config import queue_name
 from app.main import app as fastapi_app
 from app.models import Message, Rule, Write
+from helpers import forward_sms, run_one_job_cycle, serve_stub
 from stub_mcp import StubState, make_stub_app
 
 TOKEN = "synthetic-test-token"
@@ -29,18 +25,7 @@ BODY = "Your card ending 1234 was charged for USD 500.00 at CAFE on 15-06-26"
 def stub_mcp(monkeypatch):
     """Stub MCP server on a loopback port; the app env points at it."""
     state = StubState()
-    uvicorn_app = make_stub_app(state)
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    config = uvicorn.Config(uvicorn_app, host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.time() + 10
-    while not server.started and time.time() < deadline:
-        time.sleep(0.05)
-    assert server.started, "stub MCP did not start"
+    thread, server, port = serve_stub(make_stub_app(state))
 
     monkeypatch.setenv("SECURO_MCP_URL", f"http://127.0.0.1:{port}/mcp")
     monkeypatch.setenv("SECURO_MCP_TOKEN", state.token)
@@ -73,24 +58,10 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
     q.empty()
 
 
-def run_one_job_cycle(redis_url: str) -> None:
-    """One worker burst: processes every job currently queued, retries included."""
-    connection = redis.Redis.from_url(redis_url)
-    Worker([Queue(queue_name(), connection=connection)], connection=connection).work(
-        burst=True
-    )
-
-
-def forward_sms(client: TestClient, body: str = BODY):
-    return client.post(
-        "/sms-transaction", json={"api_key": TOKEN, "sms_sender": "ALERTS-BANK", "sms": body}
-    )
-
-
 def test_accepted_sms_is_written_through_mcp(pipeline, redis_url, db_session, stub_mcp):
     client, _ = pipeline
 
-    response = forward_sms(client)
+    response = forward_sms(client, TOKEN, BODY)
     assert response.status_code == 202
 
     run_one_job_cycle(redis_url)
@@ -126,7 +97,7 @@ def test_accepted_sms_is_written_through_mcp(pipeline, redis_url, db_session, st
 def test_no_matching_rule_writes_nothing(pipeline, redis_url, db_session, stub_mcp):
     client, _ = pipeline
 
-    forward_sms(client, body="synthetic unrelated alert")
+    forward_sms(client, TOKEN, "synthetic unrelated alert")
     run_one_job_cycle(redis_url)
 
     # Rule miss falls through to the LLM fallback (#15); with no provider
@@ -140,7 +111,7 @@ def test_write_failures_retry_three_times_then_succeed(pipeline, redis_url, db_s
     # The first three attempts hit server errors; the fourth succeeds.
     stub_mcp.fail_create_times = 3
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     write = db_session.query(Write).one()
@@ -156,7 +127,7 @@ def test_write_failure_exhausts_retries_and_marks_dead(
     # Every attempt fails: one initial try plus three retries, then dead.
     stub_mcp.fail_create_times = 99
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     write = db_session.query(Write).one()
@@ -171,7 +142,7 @@ def test_auth_failure_dead_letters_immediately(pipeline, redis_url, db_session, 
     # An expired JWT cannot be fixed by retrying: one attempt, then dead.
     stub_mcp.auth_fail = True
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     write = db_session.query(Write).one()
@@ -187,7 +158,7 @@ def test_timed_out_write_adopts_existing_transaction(
     # The first create times out client-side but the stub created the row.
     stub_mcp.timeout_create_times = 1
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     # The retry adopted the existing row instead of creating a duplicate.
@@ -219,7 +190,7 @@ def test_unexpected_mcp_shape_retries_then_dead_letters(
     # Create answers without an id: the client cannot record the outcome.
     stub_mcp.malformed_create = True
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     write = db_session.query(Write).one()
@@ -234,7 +205,7 @@ def test_failure_after_create_adopts_instead_of_duplicating(
     # The payee link fails after the transaction was created.
     stub_mcp.fail_update_times = 1
 
-    forward_sms(client)
+    forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
     # The retry adopted the existing row instead of creating a duplicate.
@@ -254,13 +225,13 @@ def test_retry_never_adopts_another_messages_transaction(
     body_one = "Card 1111 charged for USD 25.00 at CAFE on 15-06-26"
     body_two = "Card 2222 charged for USD 25.00 at CAFE on 15-06-26"
 
-    forward_sms(client, body=body_one)
+    forward_sms(client, TOKEN, body_one)
     run_one_job_cycle(redis_url)
 
     # The second message's first create fails; the retry must create a new
     # transaction, not adopt the first message's.
     stub_mcp.fail_create_times = 1
-    forward_sms(client, body=body_two)
+    forward_sms(client, TOKEN, body_two)
     run_one_job_cycle(redis_url)
 
     assert len(stub_mcp.transactions) == 2

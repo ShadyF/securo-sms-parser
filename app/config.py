@@ -51,6 +51,7 @@ def llm_providers() -> list[dict]:
     """Configured LLM providers in spec order (#11 chain); first wins."""
     providers = []
 
+    # OpenRouter: key and model only; its base URL is fixed.
     key = _configured("LLM_OPENROUTER_API_KEY")
     model = _configured("LLM_OPENROUTER_MODEL")
     if key and model:
@@ -63,6 +64,7 @@ def llm_providers() -> list[dict]:
             }
         )
 
+    # OpenAI-compatible: base URL, key, and model all required.
     base = _configured("LLM_OPENAI_BASE_URL")
     key = _configured("LLM_OPENAI_API_KEY")
     model = _configured("LLM_OPENAI_MODEL")
@@ -71,6 +73,7 @@ def llm_providers() -> list[dict]:
             {"name": "openai", "base_url": base, "api_key": key, "model": model}
         )
 
+    # Securo's own LLM endpoint: base URL, key, and model all required.
     base = _configured("LLM_SECURO_BASE_URL")
     key = _configured("LLM_SECURO_API_KEY")
     model = _configured("LLM_SECURO_MODEL")
