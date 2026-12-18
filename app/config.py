@@ -20,8 +20,11 @@ def queue_name() -> str:
 
 
 def ingest_token() -> str:
-    # Fail closed when unset: an unconfigured token must not accept anything.
-    return os.environ["INGEST_API_TOKEN"]
+    # Fail closed when unset or empty: an unconfigured token accepts nothing.
+    token = os.environ["INGEST_API_TOKEN"]
+    if not token:
+        raise KeyError("INGEST_API_TOKEN is empty")
+    return token
 
 
 def securo_mcp_url() -> str:

@@ -93,10 +93,11 @@ def test_non_ascii_token_is_401(client):
     assert response.status_code == 401
 
 
-def test_enqueue_failure_drops_the_row_so_a_resend_reprocesses(
+def test_enqueue_failure_keeps_the_row_and_a_resend_reprocesses(
     client, db_session, queue, monkeypatch
 ):
-    # Redis down at enqueue time: the row must not stay accepted forever.
+    # Redis down at enqueue time: the row must stay, unmarked, so a resend
+    # reprocesses it instead of hitting the duplicate window.
     def boom(message_id):
         raise ConnectionError("redis down")
 
@@ -108,9 +109,19 @@ def test_enqueue_failure_drops_the_row_so_a_resend_reprocesses(
 
     from app.models import Message
 
-    assert db_session.query(Message).count() == 0
+    stored = db_session.query(Message).one()
+    assert stored.status == "accepted"
+    assert stored.enqueued_at is None
 
     # A resend is processed as new instead of hitting the duplicate window.
     monkeypatch.setattr("app.ingest.enqueue_parse", lambda message_id: None)
     retry = post_sms(client)
     assert retry.json()["status"] == "accepted"
+
+
+def test_empty_configured_token_fails_closed(client, monkeypatch):
+    # An empty configured token must not accept anything, tokenless included.
+    monkeypatch.setenv("INGEST_API_TOKEN", "")
+
+    with pytest.raises(KeyError):
+        post_sms(client, api_key="")

@@ -1,4 +1,4 @@
-"""ORM models for the pipeline tables. Migration 0002 owns the schema.
+"""ORM models for the pipeline tables. Migrations 0002-0003 own the schema.
 
 Status columns are free text: later tickets add statuses without migrations.
 """
@@ -6,7 +6,7 @@ Status columns are free text: later tickets add statuses without migrations.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -26,6 +26,11 @@ class Message(Base):
     # accepted, duplicate, parsed, suggestion, rejected, unparsed,
     # skipped_declined, written (spec #11 data model).
     status: Mapped[str] = mapped_column(Text)
+    # Set while the parse job is queued; NULL means no job, so a resend may
+    # reprocess the row (dedupe counts marked rows only).
+    enqueued_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class Rule(Base):
@@ -47,6 +52,10 @@ class Rule(Base):
 
 class Write(Base):
     __tablename__ = "writes"
+    # Adoption must never claim a Securo id another message already recorded.
+    __table_args__ = (
+        Index("uq_writes_securo_transaction_id", "securo_transaction_id", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # One write row per message: the Securo delivery record for that SMS.

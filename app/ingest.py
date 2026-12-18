@@ -54,11 +54,18 @@ def ingest_sms(forward: SmsForward) -> dict:
                 Message.sender == forward.sms_sender,
                 Message.body == forward.sms,
                 Message.received_at >= cutoff,
+                # Rows whose enqueue failed have no job; a resend must be
+                # able to reprocess them instead of hitting the window.
+                Message.enqueued_at.isnot(None),
             )
             .first()
         )
         status = "duplicate" if recent is not None else "accepted"
         message = Message(sender=forward.sms_sender, body=forward.sms, status=status)
+        # Mark the row inside the locked transaction: a concurrent identical
+        # forward then sees it inside the dedupe window.
+        if status == "accepted":
+            message.enqueued_at = datetime.now(timezone.utc)
         session.add(message)
         session.flush()
         message_id = message.id
@@ -67,10 +74,12 @@ def ingest_sms(forward: SmsForward) -> dict:
         try:
             enqueue_parse(message_id)
         except Exception:
-            # Enqueue failed (e.g. Redis down): drop the row so a resend is
-            # processed instead of hitting the duplicate window unprocessed.
+            # Enqueue failed (e.g. Redis down): clear the marker so a resend
+            # is processed as new; the sender still sees a server error.
             with db_session() as session:
-                session.query(Message).filter(Message.id == message_id).delete()
+                session.query(Message).filter(Message.id == message_id).update(
+                    {Message.enqueued_at: None}
+                )
             raise
 
     return {"message_id": message_id, "status": status}

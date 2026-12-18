@@ -9,6 +9,8 @@ x-app: &app
   environment:
     DATABASE_URL: postgresql+psycopg://securo:securo@postgres:5432/securo
     REDIS_URL: redis://redis:6379/0
+    # Dev-only synthetic value; real deployments inject it via SOPS.
+    INGEST_API_TOKEN: dev-synthetic-token
   depends_on:
     postgres:
       condition: service_healthy

@@ -88,6 +88,14 @@ def write_message(message_id: int) -> None:
         session.commit()
 
         transaction = _find_transaction(session, message)
+        # Securo ids other write rows already recorded: adoption must skip
+        # them, or a retry could claim another message's transaction.
+        claimed = {
+            txn_id
+            for (txn_id,) in session.query(Write.securo_transaction_id).filter(
+                Write.securo_transaction_id.isnot(None)
+            )
+        }
 
     if transaction is None:
         # Parse enqueued this message with a matching rule; nothing to write.
@@ -95,7 +103,9 @@ def write_message(message_id: int) -> None:
 
     try:
         client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
-        txn_id = _deliver(client, transaction, _create_payload(transaction), check_existing)
+        txn_id = _deliver(
+            client, transaction, _create_payload(transaction), check_existing, claimed
+        )
     except McpAuthError as exc:
         # An expired JWT cannot be fixed by retrying: dead-letter at once.
         # The token-expired notification lands in a later ticket.
@@ -128,12 +138,19 @@ def _create_payload(transaction) -> dict:
     return payload
 
 
-def _deliver(client: McpClient, transaction, payload: dict, check_existing: bool) -> str:
+def _deliver(
+    client: McpClient,
+    transaction,
+    payload: dict,
+    check_existing: bool,
+    claimed: set,
+) -> str:
     if check_existing:
         # A prior attempt may have created the row (timeout, crash, or a later
         # step failing). Look for an existing transaction with the same
         # account, date and amount and adopt it instead of duplicating
-        # (spec #11 idempotency).
+        # (spec #11 idempotency). Ids another write row recorded belong to a
+        # different message and are never adopted.
         found = (
             client.call_tool(
                 "list_transactions",
@@ -145,8 +162,9 @@ def _deliver(client: McpClient, transaction, payload: dict, check_existing: bool
             ).get("transactions")
             or []
         )
-        if found:
-            txn_id = str(found[0]["id"])
+        unclaimed = [txn for txn in found if str(txn["id"]) not in claimed]
+        if unclaimed:
+            txn_id = str(unclaimed[0]["id"])
             _link_payee(client, txn_id, transaction.payee)
             return txn_id
 

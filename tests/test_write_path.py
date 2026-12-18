@@ -231,3 +231,26 @@ def test_failure_after_create_adopts_instead_of_duplicating(
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
     assert write.securo_transaction_id == "txn-1"
+
+
+def test_retry_never_adopts_another_messages_transaction(
+    pipeline, redis_url, db_session, stub_mcp
+):
+    client, _ = pipeline
+    # Same amount, date and account as the first message: a naive adopt
+    # would claim the first message's transaction for the second.
+    body_one = "Card 1111 charged for USD 25.00 at CAFE on 15-06-26"
+    body_two = "Card 2222 charged for USD 25.00 at CAFE on 15-06-26"
+
+    forward_sms(client, body=body_one)
+    run_one_job_cycle(redis_url)
+
+    # The second message's first create fails; the retry must create a new
+    # transaction, not adopt the first message's.
+    stub_mcp.fail_create_times = 1
+    forward_sms(client, body=body_two)
+    run_one_job_cycle(redis_url)
+
+    assert len(stub_mcp.transactions) == 2
+    writes = db_session.query(Write).order_by(Write.id).all()
+    assert [write.securo_transaction_id for write in writes] == ["txn-1", "txn-2"]
