@@ -70,7 +70,7 @@ def write_message(message_id: int) -> None:
             return
         write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
         if write is None:
-            write = Write(message_id=message_id, status="pending")
+            write = Write(message_id=message_id, status="pending", attempts=0)
             session.add(write)
         if write.status in ("succeeded", "dead"):
             return
