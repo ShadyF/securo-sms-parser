@@ -149,6 +149,32 @@ def test_sms_page_defaults_detail_to_newest_message(db_session):
     assert f'data-id="{newest.id}"' in response.text
 
 
+def test_detail_shows_llm_parse_when_no_rule_matches(db_session):
+    from app.models import LlmParse
+
+    client = TestClient(app)
+    seed_rule(db_session, "OTHER", RULE_REGEX)
+    parsed = seed_message(
+        db_session, "CIB", "pay 10.00 to CAFE on 17/12/26", "unparsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    failed = seed_message(
+        db_session, "CIB", "pay 20.00 to TEA on 16/12/26", "unparsed",
+        datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc),
+    )
+    db_session.add_all([
+        LlmParse(message_id=parsed.id, provider="gpt", verdict="new"),
+        LlmParse(message_id=failed.id, provider="gpt", verdict=None,
+                 last_error="timeout"),
+    ])
+    db_session.commit()
+
+    ok = client.get(f"/sms/{parsed.id}")
+    assert "Parsed by LLM (gpt): new" in ok.text
+    bad = client.get(f"/sms/{failed.id}")
+    assert "LLM parse failed: timeout" in bad.text
+
+
 def test_sms_detail_unknown_message_is_404():
     client = TestClient(app)
 

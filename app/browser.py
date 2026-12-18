@@ -148,24 +148,22 @@ def matched_rule(session: Session, message: Message) -> Optional[Rule]:
 
 
 def llm_parse_info(session: Session, message_id: int) -> Optional[dict]:
-    """LLM parse info, once the LLM fallback ticket's table exists.
+    """LLM parse info for one message, once the llm_parses table exists.
 
-    Hook for issue #15: llm_parses is not on main yet, so this returns None
-    until the table lands; the detail view then shows rule parse plus write
-    status only.
+    Issue #15 landed the table; the guard keeps older databases working.
     """
     if not inspect(session.get_bind()).has_table("llm_parses"):
         return None
     row = session.execute(
         text(
-            "SELECT provider, verdict FROM llm_parses "
+            "SELECT provider, verdict, last_error FROM llm_parses "
             "WHERE message_id = :mid ORDER BY id DESC LIMIT 1"
         ),
         {"mid": message_id},
     ).first()
     if row is None:
         return None
-    return {"provider": row[0], "verdict": row[1]}
+    return {"provider": row[0], "verdict": row[1], "last_error": row[2]}
 
 
 def message_detail(session: Session, message_id: int) -> Optional[dict]:

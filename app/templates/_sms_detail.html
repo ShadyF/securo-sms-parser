@@ -19,7 +19,11 @@
   </ul>
   {% endif %}
   {% elif detail.llm %}
+  {% if detail.llm.verdict %}
   <p>Parsed by LLM ({{ detail.llm.provider }}): {{ detail.llm.verdict }}</p>
+  {% else %}
+  <p class="err">LLM parse failed{% if detail.llm.last_error %}: {{ detail.llm.last_error }}{% endif %}</p>
+  {% endif %}
   {% elif detail.status == "accepted" %}
   <p class="empty">Queued for parsing.</p>
   {% elif detail.status == "duplicate" %}
