@@ -28,6 +28,16 @@ def ingest_token() -> str:
     return token
 
 
+def public_base_url() -> Optional[str]:
+    """The frontend's absolute URL, for notification click links (#19).
+
+    The worker has no request to take a host from, so the deployment sets
+    this; unset means notifications carry no click link.
+    """
+    value = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+    return value or None
+
+
 def securo_mcp_url() -> str:
     return os.environ["SECURO_MCP_URL"]
 
