@@ -5,7 +5,6 @@ server in tests; the real Securo endpoint is never contacted from this repo.
 """
 
 import json
-from typing import Optional
 
 import httpx
 
@@ -27,11 +26,11 @@ class McpTimeoutError(McpError):
 
 
 class McpClient:
-    def __init__(self, url: str, token: str, timeout: Optional[float] = None):
+    def __init__(self, url: str, token: str):
         self._url = url
         self._headers = {"Authorization": f"Bearer {token}"}
         # Read at construction so tests can lower MCP_TIMEOUT per test.
-        self._timeout = MCP_TIMEOUT if timeout is None else timeout
+        self._timeout = MCP_TIMEOUT
 
     def call_tool(self, name: str, arguments: dict) -> dict:
         # JSON-RPC 2.0 envelope; Securo MCP serves tools/call over plain HTTP.
@@ -64,6 +63,8 @@ class McpClient:
             raise McpError(f"{name}: {body['error']}")
 
         result = body.get("result") or {}
+        # Tool results arrive as a content array; the first text item carries
+        # the JSON payload (or plain text for simple results).
         text = ""
         for content in result.get("content") or []:
             if content.get("type") == "text":

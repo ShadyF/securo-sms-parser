@@ -21,6 +21,9 @@ RETRY_COUNT = 3
 MAX_WRITE_ATTEMPTS = RETRY_COUNT + 1
 # Seconds between retries; tests lower this to 0 so burst runs stay fast.
 JOB_RETRY_BACKOFF = 10
+# Prefix marking a write row whose last attempt timed out: the outcome is
+# unknown, so the next attempt adopts an existing transaction first.
+TIMEOUT_ERROR_PREFIX = "timeout: "
 
 
 def redis_connection():
@@ -29,6 +32,12 @@ def redis_connection():
 
 def queue():
     return Queue(config.queue_name(), connection=redis_connection())
+
+
+def _find_transaction(session, message):
+    # The engine considers rules in position order regardless of query order.
+    rules = session.query(Rule).filter(Rule.sender == message.sender).all()
+    return find_transaction(rules, message.body, message.received_at)
 
 
 def enqueue_parse(message_id: int) -> None:
@@ -48,13 +57,7 @@ def parse_message(message_id: int) -> None:
             # Duplicates are stored but never reprocessed.
             return
 
-        rules = (
-            session.query(Rule)
-            .filter(Rule.sender == message.sender)
-            .order_by(Rule.position)
-            .all()
-        )
-        transaction = find_transaction(rules, message.body, message.received_at)
+        transaction = _find_transaction(session, message)
         if transaction is None:
             # No rule matched. The LLM fallback is a later ticket; the message
             # stays accepted for now.
@@ -81,16 +84,10 @@ def write_message(message_id: int) -> None:
         write.attempts += 1
         attempts = write.attempts
         # A timed-out previous attempt means the write outcome is unknown.
-        outcome_unknown = (write.last_error or "").startswith("timeout")
+        outcome_unknown = (write.last_error or "").startswith(TIMEOUT_ERROR_PREFIX)
         session.commit()
 
-        rules = (
-            session.query(Rule)
-            .filter(Rule.sender == message.sender)
-            .order_by(Rule.position)
-            .all()
-        )
-        transaction = find_transaction(rules, message.body, message.received_at)
+        transaction = _find_transaction(session, message)
 
     if transaction is None:
         # Parse enqueued this message with a matching rule; nothing to write.
@@ -109,7 +106,7 @@ def write_message(message_id: int) -> None:
     except McpError as exc:
         # A timeout leaves the outcome unknown; prefix it so the next attempt
         # adopts the transaction instead of creating a duplicate.
-        prefix = "timeout: " if isinstance(exc, McpTimeoutError) else ""
+        prefix = TIMEOUT_ERROR_PREFIX if isinstance(exc, McpTimeoutError) else ""
         _record_failure(message_id, prefix + str(exc), dead=attempts >= MAX_WRITE_ATTEMPTS)
         raise
 
