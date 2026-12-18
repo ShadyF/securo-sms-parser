@@ -253,6 +253,9 @@ def _create_payload(transaction) -> dict:
     }
     if transaction.currency:
         payload["currency"] = transaction.currency
+    # The rule's optional category rides on every create (#18 decision).
+    if transaction.category_id:
+        payload["category_id"] = transaction.category_id
     return payload
 
 

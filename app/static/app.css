@@ -169,7 +169,7 @@ mark { color: inherit; border-radius: .2em; padding: 0 .12em; }
 textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; resize: vertical; min-height: 3.6rem; }
 .inp:focus { outline: 2px solid var(--amb); outline-offset: -1px; border-color: transparent; }
 .fld .hint { color: var(--mut); font-size: .75rem; }
-.trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: .9rem; align-items: start; }
+.trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) auto; gap: .9rem; align-items: start; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: .4rem; background: var(--pan); padding: .15rem; gap: .15rem; }
 .seg label { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: .3rem; color: var(--mut); font-size: .8125rem; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }

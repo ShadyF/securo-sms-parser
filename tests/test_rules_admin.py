@@ -143,3 +143,22 @@ def test_edit_sender_change_appends_to_new_sender(db_session):
     db_session.commit()
 
     assert [r.id for r in ordered(db_session, "BETA")] == [existing.id, moved.id]
+
+
+def test_category_is_stored_and_clears_when_dropped(db_session):
+    # The optional Securo category (#18) stores on create and clears on edit.
+    rule = create(db_session, category_id="cat-1")
+    db_session.commit()
+    assert rule.category_id == "cat-1"
+
+    rules_admin.edit_rule(
+        db_session,
+        rule.id,
+        sender=SENDER,
+        regex=REGEX,
+        account_id="acct-1",
+        rule_type="outflow",
+    )
+    db_session.commit()
+
+    assert rule.category_id is None

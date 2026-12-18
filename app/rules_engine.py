@@ -23,6 +23,8 @@ class Transaction:
     currency: Optional[str]
     description: str
     payee: Optional[str]
+    # The rule's optional Securo category id; sent on every create (#18).
+    category_id: Optional[str] = None
 
 
 def _build_date(groups: dict) -> Optional[str]:
@@ -73,5 +75,6 @@ def find_transaction(rules: Sequence, body: str) -> Optional[Transaction]:
             currency=groups.get("currency"),
             description=description,
             payee=payee,
+            category_id=rule.category_id,
         )
     return None

@@ -109,3 +109,11 @@ def test_rule_with_unbuildable_date_is_skipped_for_later_rules():
 
 def test_no_rules_no_transaction():
     assert find_transaction([], BODY) is None
+
+
+def test_category_id_rides_on_the_transaction():
+    # The rule's optional Securo category reaches the write path (#18).
+    txn = find_transaction([rule(1, category_id="cat-1")], BODY)
+    assert txn.category_id == "cat-1"
+    # A rule without a category writes without one.
+    assert find_transaction([rule(1)], BODY).category_id is None

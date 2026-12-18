@@ -47,6 +47,9 @@ class Rule(Base):
     to_account_id: Mapped[Optional[str]] = mapped_column(Text)
     # Informational metadata only (spec #11); not used by write logic.
     account_currency: Mapped[Optional[str]] = mapped_column(Text)
+    # Optional Securo category id (#18 decision): stored on the rule and sent
+    # on every write; null when the rule carries no category.
+    category_id: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class Write(Base):

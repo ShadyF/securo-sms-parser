@@ -29,7 +29,7 @@ def test_messages_table_fields(engine):
 def test_rules_table_fields(engine):
     # fx_fee_percent is gone: amounts are written as captured (#11 decision).
     columns = _columns(engine, "rules")
-    assert {"id", "sender", "position", "regex", "type", "account_id", "to_account_id", "account_currency"} <= columns
+    assert {"id", "sender", "position", "regex", "type", "account_id", "to_account_id", "account_currency", "category_id"} <= columns
     assert "fx_fee_percent" not in columns
 
 

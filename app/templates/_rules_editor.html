@@ -55,6 +55,22 @@
         </div>
         {% endif %}
       </label>
+      <label class="fld"><span>Category</span>
+        {% if cat_ok %}
+        <select class="inp" name="category_id">
+          <option value="">None</option>
+          {% for c in categories %}
+          <option value="{{ c['id'] }}" {% if c['id'] == cat_value %}selected{% endif %}>{{ c['name'] }}</option>
+          {% endfor %}
+        </select>
+        <span class="hint">Live from Securo · sent on every write</span>
+        {% else %}
+        {# Unavailable: keep the rule's current category instead of dropping it. #}
+        {% if cat_value %}<input type="hidden" name="category_id" value="{{ cat_value }}">{% endif %}
+        <select class="inp" disabled></select>
+        <span class="hint">Categories could not be loaded</span>
+        {% endif %}
+      </label>
       <div class="fld"><span>Type</span>
         <div class="seg" role="radiogroup">
           <label class="{{ 'on' if type_value == 'outflow' else '' }}">

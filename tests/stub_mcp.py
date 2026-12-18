@@ -106,6 +106,8 @@ def _create(state: StubState, arguments: dict) -> str:
             "account_id": arguments.get("account_id"),
             "payee_id": None,
             "notes": arguments.get("notes"),
+            # The rule's optional category rides on the create (#18 decision).
+            "category_id": arguments.get("category_id"),
         }
     )
     return txn_id

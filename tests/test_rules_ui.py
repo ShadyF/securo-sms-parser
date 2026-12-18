@@ -15,6 +15,7 @@ from app.rules_admin import create_rule
 
 # Synthetic; the repo is public, never real account names or ids.
 ACCOUNTS = [{"id": "acct-1", "name": "Everyday Card", "currency": "EGP"}]
+CATEGORIES = [{"id": "cat-1", "name": "Groceries"}]
 VALID = r"pay (?P<amount>[\d.]+) to (?P<description>.+)"
 NESTED = r"pay (?P<amount>(\d+,?)+\.\d{2})"
 
@@ -24,6 +25,7 @@ def _env(monkeypatch):
     monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
     monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
     monkeypatch.setattr(app.rules_ui, "get_accounts", lambda client, now=None: ACCOUNTS)
+    monkeypatch.setattr(app.rules_ui, "get_categories", lambda client, now=None: CATEGORIES)
 
 
 @pytest.fixture
@@ -73,3 +75,47 @@ def test_dead_account_id_is_rejected(client):
         data={"sender": "38388", "regex": VALID, "account_id": "acct-99", "rule_type": "outflow"},
     )
     assert resp.status_code == 422
+
+
+def test_editor_shows_the_live_category_list(client):
+    body = client.get(f"/rules/{_first_rule_id()}/edit").text
+    assert 'name="category_id"' in body
+    assert "Groceries" in body
+
+
+def test_save_stores_the_chosen_category(client):
+    resp = client.post(
+        "/rules",
+        data={
+            "sender": "38388",
+            "regex": VALID,
+            "account_id": "acct-1",
+            "rule_type": "outflow",
+            "category_id": "cat-1",
+        },
+    )
+    assert resp.status_code == 200
+    with db_session() as session:
+        last = (
+            session.query(Rule)
+            .filter(Rule.sender == "38388")
+            .order_by(Rule.position)
+            .all()[-1]
+        )
+        assert last.category_id == "cat-1"
+
+
+def test_stale_category_id_is_rejected(client):
+    # The category list is live; an id not in it must not save.
+    resp = client.post(
+        "/rules",
+        data={
+            "sender": "38388",
+            "regex": VALID,
+            "account_id": "acct-1",
+            "rule_type": "outflow",
+            "category_id": "cat-99",
+        },
+    )
+    assert resp.status_code == 422
+    assert "Category" in resp.text

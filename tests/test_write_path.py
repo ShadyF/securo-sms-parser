@@ -78,6 +78,8 @@ def test_accepted_sms_is_written_through_mcp(pipeline, redis_url, db_session, st
     assert payload["date"] == "2026-06-15"
     assert payload["apply"] is True
     assert payload["currency"] == "USD"
+    # The rule carries no category: the create sends none (#18).
+    assert "category_id" not in payload
 
     # Missing payee: created, then linked to the transaction.
     assert stub_mcp.calls_named("propose_create_payee") == [
@@ -237,3 +239,18 @@ def test_retry_never_adopts_another_messages_transaction(
     assert len(stub_mcp.transactions) == 2
     writes = db_session.query(Write).order_by(Write.id).all()
     assert [write.securo_transaction_id for write in writes] == ["txn-1", "txn-2"]
+
+
+def test_rule_category_rides_on_the_write(pipeline, redis_url, db_session, stub_mcp):
+    client, _ = pipeline
+    # The pipeline rule has no category; give it one (#18 decision).
+    rule = db_session.query(Rule).one()
+    rule.category_id = "cat-1"
+    db_session.commit()
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    creates = stub_mcp.calls_named("propose_create_transaction")
+    assert creates[0]["category_id"] == "cat-1"
+    assert stub_mcp.transactions[0]["category_id"] == "cat-1"

@@ -31,6 +31,7 @@ def create_rule(
     regex: str,
     account_id: str,
     rule_type: str,
+    category_id: str = "",
 ) -> Rule:
     """Add a rule at the end of its sender's order."""
     sender = sender.strip()
@@ -42,6 +43,8 @@ def create_rule(
         regex=regex,
         type=rule_type,
         account_id=account_id,
+        # Optional Securo category: empty means the rule carries none.
+        category_id=category_id or None,
     )
     # Flush so the row id exists and the order is written before the caller renders.
     session.add(rule)
@@ -57,6 +60,7 @@ def edit_rule(
     regex: str,
     account_id: str,
     rule_type: str,
+    category_id: str = "",
 ) -> Rule:
     """Update a rule's fields; its position within the sender stays put."""
     sender = sender.strip()
@@ -72,6 +76,7 @@ def edit_rule(
     rule.regex = regex
     rule.account_id = account_id
     rule.type = rule_type
+    rule.category_id = category_id or None
     session.flush()
     return rule
 

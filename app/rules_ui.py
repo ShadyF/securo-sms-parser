@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 import app.config as config
 from app.accounts import get_accounts
 from app.browser import highlight_regex
+from app.categories import get_categories
 from app.db import db_session
 from app.models import Rule
 from app.rules_admin import RuleError, create_rule, edit_rule, move_rule
@@ -34,6 +35,14 @@ def _accounts() -> tuple[list[dict], bool]:
     """The account list for the picker; (accounts, available)."""
     try:
         return get_accounts(_client()), True
+    except McpError:
+        return [], False
+
+
+def _categories() -> tuple[list[dict], bool]:
+    """The category list for the picker; (categories, available)."""
+    try:
+        return get_categories(_client()), True
     except McpError:
         return [], False
 
@@ -111,6 +120,7 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
     """The shared template contract: senders, the selected sender's rules, the
     account list, and the empty form-state keys every response re-fills."""
     accounts, available = _accounts()
+    categories, cat_ok = _categories()
     names = _account_names(accounts)
     senders = _senders(session)
     original = sender
@@ -124,6 +134,8 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "rules": _rules_for(session, sender, names),
         "accounts": accounts,
         "acc_ok": available,
+        "categories": categories,
+        "cat_ok": cat_ok,
         "total": sum(s["count"] for s in senders),
         "open_id": None,
         "is_new": False,
@@ -131,6 +143,7 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "regex_value": "",
         "sender_value": original or "",
         "account_value": "",
+        "cat_value": "",
         "type_value": "outflow",
         "groups": [],
         "join_position": 1,
@@ -173,6 +186,7 @@ def edit_rule_form(request: Request, rule_id: int):
             regex_value=rule.regex,
             sender_value=rule.sender,
             account_value=rule.account_id,
+            cat_value=rule.category_id or "",
             type_value=rule.type,
             groups=group_lines(rule.regex),
         )
@@ -186,6 +200,7 @@ def save_new_rule(
     regex: str = Form(...),
     account_id: str = Form(default=""),
     rule_type: str = Form(...),
+    category_id: str = Form(default=""),
 ):
     with db_session() as session:
         ctx = _base_context(request, session, sender)
@@ -194,12 +209,20 @@ def save_new_rule(
             # A stale or deleted account id must not save; the picker list is live.
             if ctx["acc_ok"] and account_id not in {a["id"] for a in ctx["accounts"]}:
                 raise RuleError("Securo account is required.")
+            # The category is optional, but a stale id must not save either.
+            if (
+                ctx["cat_ok"]
+                and category_id
+                and category_id not in {c["id"] for c in ctx["categories"]}
+            ):
+                raise RuleError("Category no longer exists in Securo's list.")
             create_rule(
                 session,
                 sender=sender,
                 regex=regex,
                 account_id=account_id,
                 rule_type=rule_type,
+                category_id=category_id,
             )
         except RuleError as exc:
             ctx.update(
@@ -207,6 +230,7 @@ def save_new_rule(
                 regex_value=regex,
                 sender_value=sender,
                 account_value=account_id,
+                cat_value=category_id,
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
@@ -235,6 +259,7 @@ def save_edit_rule(
     regex: str = Form(...),
     account_id: str = Form(default=""),
     rule_type: str = Form(...),
+    category_id: str = Form(default=""),
 ):
     with db_session() as session:
         rule = session.get(Rule, rule_id)
@@ -247,6 +272,13 @@ def save_edit_rule(
             # A stale or deleted account id must not save; the picker list is live.
             if ctx["acc_ok"] and account_id not in {a["id"] for a in ctx["accounts"]}:
                 raise RuleError("Securo account is required.")
+            # The category is optional, but a stale id must not save either.
+            if (
+                ctx["cat_ok"]
+                and category_id
+                and category_id not in {c["id"] for c in ctx["categories"]}
+            ):
+                raise RuleError("Category no longer exists in Securo's list.")
             edit_rule(
                 session,
                 rule_id,
@@ -254,6 +286,7 @@ def save_edit_rule(
                 regex=regex,
                 account_id=account_id,
                 rule_type=rule_type,
+                category_id=category_id,
             )
         except RuleError as exc:
             ctx.update(
@@ -262,6 +295,7 @@ def save_edit_rule(
                 regex_value=regex,
                 sender_value=sender,
                 account_value=account_id,
+                cat_value=category_id,
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
