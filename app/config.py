@@ -93,3 +93,9 @@ def llm_providers() -> list[dict]:
         )
 
     return providers
+
+# Job retry budget (spec #11): one attempt plus three retries with backoff.
+# One shared constant so the queue labels and the notification body quote
+# the same real numbers.
+RETRY_COUNT = 3
+MAX_ATTEMPTS = RETRY_COUNT + 1

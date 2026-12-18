@@ -125,7 +125,7 @@ def test_queue_lists_every_kind(client, db_session):
     assert f'href="/?item=w{w_id}"' in body
     assert f'href="/?item=p{p_id}"' in body
     assert "RETRYING" in body
-    assert "attempt 2 of 3" in body
+    assert "attempt 2 of 4" in body
     assert "UNPARSED SMS" in body
     assert f'href="/?item=u{unparsed.id}"' in body
     assert "SUGGESTION" in body
@@ -172,7 +172,7 @@ def test_write_dead_letter_detail(client, db_session):
     body = client.get(f"/?item=w{w_id}").text
     assert "Dead letter" in body
     assert "Write job" in body
-    assert "3 of 3 attempts failed" in body
+    assert "4 of 4 attempts failed" in body
     assert TIMEOUT_ERROR in body  # the last error shows in a red frame
     assert "Retry write" in body
     assert "Discard" in body

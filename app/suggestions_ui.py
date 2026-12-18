@@ -135,11 +135,11 @@ def _queue(session) -> list[dict]:
             else:
                 reason = escape(notify.reason_class(write.last_error))
                 summary = Markup(
-                    f"Write · {jobs.RETRY_COUNT} of {jobs.RETRY_COUNT} attempts · {reason}"
+                    f"Write · {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts · {reason}"
                 )
             kind_key = "dead"
         else:
-            summary = Markup(f"Write · attempt {write.attempts} of {jobs.RETRY_COUNT}")
+            summary = Markup(f"Write · attempt {write.attempts} of {jobs.MAX_ATTEMPTS}")
             kind_key = "retrying"
         items.append(
             {
@@ -166,12 +166,12 @@ def _queue(session) -> list[dict]:
             else:
                 reason = escape(notify.reason_class(parse.last_error))
                 summary = Markup(
-                    f"LLM parse · {jobs.RETRY_COUNT} of {jobs.RETRY_COUNT} attempts · {reason}"
+                    f"LLM parse · {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts · {reason}"
                 )
             kind = "dead"
         elif parse.last_error:
             # Attempts left: RQ still retries the job (owner decision: show it).
-            summary = Markup(f"LLM parse · attempt {parse.attempts} of {jobs.RETRY_COUNT}")
+            summary = Markup(f"LLM parse · attempt {parse.attempts} of {jobs.MAX_ATTEMPTS}")
             kind = "retrying"
         else:
             # No error: the message row (unparsed) or the suggestion row covers it.
@@ -661,9 +661,9 @@ def _dead_letter_write_context(session, write_id: int) -> dict:
     if auth:
         why = _auth_why()
     elif dead:
-        why = f"Securo did not answer. {jobs.RETRY_COUNT} of {jobs.RETRY_COUNT} attempts failed."
+        why = f"Securo did not answer. {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts failed."
     else:
-        why = f"The worker is retrying. {write.attempts} of {jobs.RETRY_COUNT} attempts failed."
+        why = f"The worker is retrying. {write.attempts} of {jobs.MAX_ATTEMPTS} attempts failed."
 
     # The write that failed, recomputed from the rule that matched the SMS.
     write_html = None
@@ -723,11 +723,11 @@ def _dead_letter_parse_context(session, parse_id: int) -> dict:
         why = "No LLM provider is configured. The SMS waits, unparsed."
     elif dead:
         why = (
-            f"No rule matched and the LLM provider failed {jobs.RETRY_COUNT} of "
-            f"{jobs.RETRY_COUNT} times. The SMS waits, unparsed."
+            f"No rule matched and the LLM provider failed {jobs.MAX_ATTEMPTS} of "
+            f"{jobs.MAX_ATTEMPTS} times. The SMS waits, unparsed."
         )
     else:
-        why = f"The worker is retrying. {parse.attempts} of {jobs.RETRY_COUNT} attempts failed."
+        why = f"The worker is retrying. {parse.attempts} of {jobs.MAX_ATTEMPTS} attempts failed."
 
     return {
         "job_label": "LLM parse job",
@@ -809,7 +809,7 @@ def _token_detail_context(session) -> Optional[dict]:
                 "kind": "Write job",
                 "label": label,
                 "key": f"w{write.id}",
-                "now": f"dead · {write.attempts} of {jobs.RETRY_COUNT}",
+                "now": "dead · stopped at once" if AUTH_MARK in (write.last_error or "") else f"dead · {write.attempts} of {jobs.MAX_ATTEMPTS}",
                 "sort": (message.received_at, write.id),
             }
         )
@@ -825,7 +825,7 @@ def _token_detail_context(session) -> Optional[dict]:
                 "kind": "LLM parse job",
                 "label": f"{message.sender} · LLM parse",
                 "key": f"p{parse.id}",
-                "now": "dead · stopped at once",
+                "now": "dead · stopped at once" if AUTH_MARK in (parse.last_error or "") else f"dead · {parse.attempts} of {jobs.MAX_ATTEMPTS}",
                 "sort": (message.received_at, parse.id),
             }
         )

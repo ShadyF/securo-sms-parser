@@ -102,7 +102,7 @@ def event_dead_letter(sender: str, item_key: str, kind: str, reason: str, exhaus
     or "LLM parse"; reason is a fixed class; exhausted=False is the terminal
     case that never retried (no provider configured)."""
     body = (
-        f"{kind} failed 3 of 3 times: {reason}."
+        f"{kind} failed {config.MAX_ATTEMPTS} of {config.MAX_ATTEMPTS} times: {reason}."
         if exhausted
         else f"{kind} did not run: {reason}."
     )

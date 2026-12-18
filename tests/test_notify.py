@@ -66,7 +66,7 @@ def test_dead_letter_write_exhausted_is_high(pushed):
     assert pushed == [
         (
             "Dead letter · 55001",
-            "Securo write failed 3 of 3 times: timed out.",
+            "Securo write failed 4 of 4 times: timed out.",
             "high",
             f"{BASE}/?item=w29",
         )
@@ -78,7 +78,7 @@ def test_dead_letter_parse_exhausted_is_high(pushed):
     assert pushed == [
         (
             "Dead letter · 77120",
-            "LLM parse failed 3 of 3 times: HTTP 5xx.",
+            "LLM parse failed 4 of 4 times: HTTP 5xx.",
             "high",
             f"{BASE}/?item=p14",
         )

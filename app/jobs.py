@@ -20,9 +20,10 @@ from app.securo_mcp import McpAuthError, McpClient, McpError
 # Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
 # gives one initial attempt plus three retries; the fourth failure marks the
 # row dead. The same counts apply to parse jobs and their llm_parses row.
-RETRY_COUNT = 3
-MAX_WRITE_ATTEMPTS = RETRY_COUNT + 1
-MAX_PARSE_ATTEMPTS = RETRY_COUNT + 1
+# The retry budget lives in config so the notification body quotes the same
+# numbers as the queue labels.
+RETRY_COUNT = config.RETRY_COUNT
+MAX_ATTEMPTS = config.MAX_ATTEMPTS
 # Seconds between retries; tests lower this to 0 so burst runs stay fast.
 JOB_RETRY_BACKOFF = 10
 # No LLM provider configured: one attempt, terminal; the fixed reason class
@@ -50,7 +51,7 @@ def enqueue_parse(message_id: int) -> None:
 
 def enqueue_write(message_id: int) -> None:
     queue().enqueue_call(
-        write_message, [message_id], retry=Retry(MAX_WRITE_ATTEMPTS - 1, JOB_RETRY_BACKOFF)
+        write_message, [message_id], retry=Retry(MAX_ATTEMPTS - 1, JOB_RETRY_BACKOFF)
     )
 
 
@@ -79,7 +80,7 @@ def parse_dead_letter(parse: Optional[LlmParse]) -> bool:
     """
     if parse is None or not parse.last_error or parse.status is not None:
         return False
-    if parse.attempts >= MAX_PARSE_ATTEMPTS:
+    if parse.attempts >= MAX_ATTEMPTS:
         return True
     return "MCP auth failed (401)" in parse.last_error or parse.last_error == NO_PROVIDER_ERROR
 
@@ -218,7 +219,7 @@ def _llm_fallback(session, message, rules) -> None:
         return
     except Exception as exc:
         parse.last_error = str(exc)
-        exhausted = attempts >= MAX_PARSE_ATTEMPTS
+        exhausted = attempts >= MAX_ATTEMPTS
         if exhausted:
             # Retries exhausted: the message dead-letters as unparsed.
             message.status = "unparsed"
@@ -353,7 +354,7 @@ def write_message(message_id: int) -> None:
     except Exception as exc:
         # Any failure retries; once the attempts are exhausted the row goes
         # dead and the dead-letter event fires with the fixed reason class.
-        dead = attempts >= MAX_WRITE_ATTEMPTS
+        dead = attempts >= MAX_ATTEMPTS
         _record_failure(message_id, str(exc), dead=dead)
         if dead:
             notify.event_dead_letter(
