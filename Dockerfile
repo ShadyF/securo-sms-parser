@@ -2,7 +2,8 @@
 FROM python:3.13-slim
 
 # uv only: the binary is copied from the official uv image, never pip-installed.
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# Pinned tag keeps builds reproducible; bump with `uv lock` releases.
+COPY --from=ghcr.io/astral-sh/uv:0.12.3 /uv /uvx /usr/local/bin/
 
 ENV UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/app/.venv
@@ -10,12 +11,15 @@ ENV UV_LINK_MODE=copy \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
+# Dependencies install from the lockfile alone, so source edits stay cache-friendly.
+RUN uv sync --frozen --no-dev --no-install-project
+
 COPY app ./app
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY entrypoint.sh /entrypoint.sh
 
-# Frozen lockfile: the image installs exactly what uv.lock pins.
+# Second pass installs the project itself; frozen lockfile pins every version.
 RUN uv sync --frozen --no-dev && chmod +x /entrypoint.sh
 
 EXPOSE 8000

@@ -6,6 +6,10 @@ import socket
 import pytest
 from sqlalchemy.engine import make_url
 
+# Same defaults as compose.yaml, so "services up -> tests run" works with no env.
+DEFAULT_DATABASE_URL = "postgresql+psycopg://securo:securo@localhost:5432/securo"
+DEFAULT_REDIS_URL = "redis://localhost:6379/0"
+
 
 def _reachable(url: str) -> bool:
     """True when the URL's host:port accepts a TCP connection."""
@@ -23,15 +27,17 @@ def _reachable(url: str) -> bool:
 
 @pytest.fixture(scope="session")
 def database_url() -> str:
-    url = os.environ.get("DATABASE_URL")
-    if not url or not _reachable(url):
-        pytest.skip("Postgres down: set DATABASE_URL and start the compose services")
+    # Default to the compose dev database; skip when nothing listens there.
+    url = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
+    if not _reachable(url):
+        pytest.skip("Postgres down: start the compose services (or set DATABASE_URL)")
     return url
 
 
 @pytest.fixture(scope="session")
 def redis_url() -> str:
-    url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+    # Default to the compose dev Redis; skip when nothing listens there.
+    url = os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
     if not _reachable(url):
-        pytest.skip("Redis down: set REDIS_URL and start the compose services")
+        pytest.skip("Redis down: start the compose services (or set REDIS_URL)")
     return url

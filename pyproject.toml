@@ -16,7 +16,9 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",
+    "redis>=5.0",
 ]
+
 
 [build-system]
 requires = ["hatchling"]

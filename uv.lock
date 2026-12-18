@@ -538,6 +538,7 @@ dependencies = [
 dev = [
     { name = "httpx" },
     { name = "pytest" },
+    { name = "redis" },
 ]
 
 [package.metadata]
@@ -554,6 +555,7 @@ requires-dist = [
 dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8.0" },
+    { name = "redis", specifier = ">=5.0" },
 ]
 
 [[package]]

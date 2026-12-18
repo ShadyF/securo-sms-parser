@@ -11,8 +11,18 @@ from sqlalchemy.engine import make_url
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _alembic_env(database_url: str) -> dict:
-    return {**os.environ, "DATABASE_URL": database_url}
+def _run_alembic(args: list[str], database_url: str, timeout: int) -> str:
+    """Run an alembic CLI command against database_url; return its stdout."""
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=REPO_ROOT,
+        env={**os.environ, "DATABASE_URL": database_url},
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
 
 
 def test_migrations_apply_to_fresh_database(database_url):
@@ -21,7 +31,7 @@ def test_migrations_apply_to_fresh_database(database_url):
     fresh = base.set(database=fresh_name)
     admin_url = base.set(database="postgres")
 
-    # CREATE DATABASE cannot run inside a transaction block: use autocommit.
+    # Create the fresh database; CREATE DATABASE cannot run inside a transaction.
     admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{fresh_name}"'))
@@ -29,28 +39,12 @@ def test_migrations_apply_to_fresh_database(database_url):
 
     try:
         # The entrypoint path: alembic CLI against the fresh database.
-        upgrade = subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=REPO_ROOT,
-            env=_alembic_env(fresh.render_as_string(hide_password=False)),
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        assert upgrade.returncode == 0, upgrade.stderr
+        _run_alembic(["upgrade", "head"], fresh.render_as_string(hide_password=False), 120)
 
-        heads = subprocess.run(
-            [sys.executable, "-m", "alembic", "heads"],
-            cwd=REPO_ROOT,
-            env=_alembic_env(fresh.render_as_string(hide_password=False)),
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert heads.returncode == 0, heads.stderr
         # `alembic heads` prints "0001 (head)"; keep the bare revision id.
-        head_revision = heads.stdout.split()[0]
+        head_revision = _run_alembic(["heads"], fresh.render_as_string(hide_password=False), 60).split()[0]
 
+        # The stamped revision in the fresh database must match the head.
         check = create_engine(fresh)
         with check.connect() as conn:
             version = conn.execute(
