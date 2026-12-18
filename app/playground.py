@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 
 import app.config as config
 from app import llm
-from app.browser import highlight_body, highlight_regex, regex_legend
+from app.browser import highlight_body, regex_legend
 from app.db import db_session
 from app.models import Rule
 from app.regex_validation import (
@@ -33,7 +33,6 @@ from app.rules_ui import _accounts, _categories, _senders, group_lines
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
-templates.env.filters["highlight"] = highlight_regex
 
 
 def _provider() -> str | None:
@@ -113,23 +112,18 @@ def _save_ok(body: str, regex: str, llm_kind: str) -> bool:
     """Save is enabled only when the regex matches the pasted SMS.
 
     User decision on #17: save is blocked until the regex matches, and a
-    declined answer can never become a rule.
+    declined answer can never become a rule. The complexity cap runs first:
+    Python re has no timeout, so a pathological pattern must not execute.
     """
-    if not body.strip() or llm_kind == "declined":
+    if not body.strip() or llm_kind == "declined" or not regex.strip():
+        return False
+    message, _hint = validate_regex_with_hint(regex)
+    if message:
         return False
     try:
         return re.search(regex, body, re.IGNORECASE) is not None
     except re.error:
         return False
-
-
-def _source_state(regex: str, proposal: str) -> str | None:
-    """Where the regex came from: LLM proposal, edited, written by hand, or none."""
-    if not regex.strip():
-        return None
-    if not proposal:
-        return "hand"
-    return "proposal" if regex == proposal else "edited"
 
 
 def _context(request: Request, session, **overrides) -> dict:
@@ -154,7 +148,6 @@ def _context(request: Request, session, **overrides) -> dict:
         acc_ok=acc_ok,
         categories=categories,
         cat_ok=cat_ok,
-        pg_oob=False,
     )
     ctx.update(
         sender_value="",
@@ -247,17 +240,18 @@ def propose(
                                   account_id, rule_type, category_id)
 
     proposed = result.get("proposed_regex")
-    if not proposed:
+    if not isinstance(proposed, str) or not proposed.strip():
         return _propose_error(request, sender, body, regex, proposal,
                               "The answer has no proposed_regex. "
                               "Try again, or write the regex by hand.",
                               account_id, rule_type, category_id)
 
-    # The LLM's account and category names map to live ids for preselection.
-    account_value = next(
+    # The LLM's account and category names map to live ids for preselection;
+    # the suggested hint is honest only when a name actually matched.
+    matched_account = next(
         (a["id"] for a in account_list if a.get("name") == result.get("account")), ""
     )
-    cat_value = next(
+    matched_cat = next(
         (c["id"] for c in category_list if c.get("name") == result.get("category")), ""
     )
     # A refund is a credit: the rule type is inflow (user decision on #17).
@@ -272,23 +266,14 @@ def propose(
             sender_value=sender, body_value=body,
             regex_value=proposed, proposal_value=proposed,
             llm_kind_value=kind,
-            account_value=account_value or account_id,
-            cat_value=cat_value or category_id,
+            account_value=matched_account or account_id,
+            cat_value=matched_cat or category_id,
             type_value=type_value,
-            acct_suggested=bool(account_value),
-            cat_suggested=bool(cat_value),
+            acct_suggested=bool(matched_account),
+            cat_suggested=bool(matched_cat),
             rule_count=len(rules),
-            # The propose-ok swap re-renders the list pane so the pin shows
-            # selected even when this sender had no rules yet.
-            pg_oob=True,
-            pin_oob=True,
         )
-        return templates.TemplateResponse(
-            request,
-            "_playground_propose_ok.html",
-            ctx,
-            headers={"HX-Trigger": "pg-test"},
-        )
+        return templates.TemplateResponse(request, "_playground_propose_ok.html", ctx)
 
 
 def _propose_error(request, sender, body, regex, proposal, note,
@@ -301,7 +286,7 @@ def _propose_error(request, sender, body, regex, proposal, note,
             sender_value=sender.strip(), body_value=body,
             regex_value=regex, proposal_value=proposal,
             account_value=account_id, type_value=rule_type,
-            cat_value=category_id, act_note=note, pg_oob=True,
+            cat_value=category_id, act_note=note,
         )
         return templates.TemplateResponse(
             request, "_playground_propose_err.html", ctx, status_code=422
@@ -314,14 +299,16 @@ def live_test(
     sender: str = Form(default=""),
     body: str = Form(default=""),
     regex: str = Form(default=""),
+    proposal: str = Form(default=""),
 ):
     """Re-run the regex against the pasted SMS and swap section 3; the groups
-    line under the regex and the bar follow out of band."""
+    line, the regex header, and the bar follow out of band. The hidden
+    proposal input rides along so the header can tell edited from proposal."""
     with db_session() as session:
         ctx = _context(
             request, session,
             sender_value=sender.strip(), body_value=body, regex_value=regex,
-            pg_oob=True,
+            proposal_value=proposal,
         )
     return templates.TemplateResponse(request, "_playground_test_response.html", ctx)
 
@@ -365,7 +352,7 @@ def save(
                 raise RuleError("Securo account is required.")
             if cat_ok and category_id and category_id not in {c["id"] for c in categories}:
                 raise RuleError("Category no longer exists in Securo's list.")
-            rule = create_rule(
+            create_rule(
                 session,
                 sender=sender,
                 regex=regex,
@@ -380,10 +367,9 @@ def save(
                 llm_kind_value=llm_kind,
                 account_value=account_id, type_value=rule_type,
                 cat_value=category_id, error=str(exc), hint=exc.hint,
-                pg_oob=True,
             )
             return templates.TemplateResponse(
                 request, "_playground_save_err.html", ctx, status_code=422
             )
-        redirect = f"/rules?sender={quote(sender.strip())}&hl={rule.id}"
+        redirect = f"/rules?sender={quote(sender.strip())}"
     return Response(status_code=200, headers={"HX-Redirect": redirect})

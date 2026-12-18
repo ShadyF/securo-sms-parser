@@ -1,15 +1,22 @@
 {# Section 2: the regex field. The badge names where it came from; the reset
    ghost button restores the LLM proposal; the test request re-runs on every
-   edit (design note). #}
+   edit (design note). The header is a macro so the test response can swap it
+   out of band while typing keeps focus in the textarea. #}
+{% macro regex_head(proposal_value, regex_value, oob="") -%}
+<div class="sec-h" id="pg-regex-head"{{ oob | safe }}>
+  {% set source = 'proposal' if proposal_value and regex_value == proposal_value else ('edited' if proposal_value and regex_value else ('hand' if regex_value else none)) %}
+  {% if source == 'proposal' %}<span class="badge blu">LLM proposal</span>
+  {% elif source == 'edited' %}<span class="badge">Edited</span><span class="sp"></span>
+  <button class="btn ghost" type="button" id="pg-reset"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg>Reset to proposal</button>
+  {% elif source == 'hand' %}<span class="badge">Written by hand</span>{% endif %}
+</div>
+{%- endmacro %}
 <section class="sec">
-  <div class="sec-h">
-    <span class="n">2</span><h3>Regex</h3>
-    {% set source = 'proposal' if proposal_value and regex_value == proposal_value else ('edited' if proposal_value and regex_value else ('hand' if regex_value else none)) %}
-    {% if source == 'proposal' %}<span class="badge blu">LLM proposal</span>
-    {% elif source == 'edited' %}<span class="badge">Edited</span><span class="sp"></span>
-    <button class="btn ghost" type="button" id="pg-reset"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg>Reset to proposal</button>
-    {% elif source == 'hand' %}<span class="badge">Written by hand</span>{% endif %}
-  </div>
+  {# The stored proposal round-trips with every propose (this section swaps on
+     each propose and test), so "Propose again" and the reset button keep
+     working after an error. #}
+  <input type="hidden" name="proposal" value="{{ proposal_value }}">
+  {{ regex_head(proposal_value, regex_value) }}
   <textarea class="inp{% if error %} bad{% endif %}" id="pg-regex" name="regex" rows="2"
     data-proposal="{{ proposal_value }}"
     placeholder="The proposal appears here. You can also write a regex by hand."

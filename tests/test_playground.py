@@ -152,7 +152,6 @@ def test_propose_returns_regex_and_preselects(client, db_session, stub_llm):
         "/rules/playground/propose", data={"sender": "ALERTS-BANK", "body": BODY}
     )
     assert resp.status_code == 200
-    assert resp.headers.get("HX-Trigger") == "pg-test"
     body = resp.text
     # The proposed regex arrives in the textarea; the prompt saw the SMS and
     # the sender's existing rules.
@@ -192,8 +191,54 @@ def test_propose_declined_blocks_save_with_reason(client, stub_llm):
         "/rules/playground/propose", data={"sender": "ALERTS-BANK", "body": BODY}
     ).text
     # Decision: a declined answer cannot become a rule; the UI says why.
-    assert "declined" in body.lower()
-    assert 'name="llm_kind" value="declined"' in body or "declined" in body
+    assert "declined-transaction notice" in body
+    assert 'name="llm_kind" value="declined"' in body
+
+
+def test_propose_response_carries_hidden_proposal(client, stub_llm):
+    # The stored proposal round-trips with every propose so "Propose again"
+    # and the reset button keep working after an error.
+    stub_llm.responses = [_answer()]
+    body = client.post(
+        "/rules/playground/propose", data={"sender": "ALERTS-BANK", "body": BODY}
+    ).text
+    assert f'<input type="hidden" name="proposal" value="{REGEX_HTML}">' in body
+
+
+def test_test_response_swaps_regex_header(client, stub_llm):
+    # Editing marks the badge "Edited" out of band while typing keeps focus.
+    stub_llm.responses = [_answer()]
+    client.post("/rules/playground/propose", data={"sender": "ALERTS-BANK", "body": BODY})
+    body = client.post(
+        "/rules/playground/test",
+        data={
+            "sender": "ALERTS-BANK",
+            "body": BODY,
+            "regex": REGEX + "z",
+            "proposal": REGEX,
+        },
+    ).text
+    assert 'id="pg-regex-head"' in body
+    assert "Edited" in body
+
+
+def test_propose_non_string_regex_is_refused(client, stub_llm):
+    # A malformed LLM answer must not 500 the request.
+    stub_llm.responses = [_answer(proposed_regex=42)]
+    resp = client.post(
+        "/rules/playground/propose", data={"sender": "ALERTS-BANK", "body": BODY}
+    )
+    assert resp.status_code == 422
+    assert "no proposed_regex" in resp.text
+
+
+def test_suggested_hint_only_on_real_match(client, stub_llm):
+    # "Suggested by the LLM" is honest only when the name matched a live id.
+    stub_llm.responses = [_answer(account="Not in list", category="Not a category")]
+    body = client.post(
+        "/rules/playground/propose", data={"sender": "ALERTS-BANK", "body": BODY}
+    ).text
+    assert "Suggested by the LLM" not in body
 
 
 def test_propose_llm_error_keeps_regex(client, stub_llm):
@@ -250,6 +295,18 @@ def test_test_endpoint_cap_runs_before_the_test(client):
     ).text
     assert "Not run" in body
     assert "Nested quantifiers" not in body or "complexity cap" in body
+
+
+def test_save_gate_cap_runs_before_matching(monkeypatch):
+    # The bar's save gate computes a match on every render; the cap must run
+    # first there too, so a pathological regex is never executed.
+    import app.playground as pg
+
+    def boom(*args, **kwargs):
+        raise AssertionError("a capped regex was executed")
+
+    monkeypatch.setattr(pg.re, "search", boom)
+    assert pg._save_ok(BODY, NESTED, "") is False
 
 
 def test_test_endpoint_empty_regex_shows_help(client):

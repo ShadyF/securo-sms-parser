@@ -32,20 +32,70 @@
   {{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, test.shadow, llm_kind_value == 'declined') }}
 </section>
 <script>
-/* Propose progress (design note): spinner in the button while the request
-   runs; the response swaps the note and the lower sections. */
+/* Client behaviour, all delegated so it survives the oob swaps:
+   - Propose is enabled only while there is SMS text (design, state 2).
+   - Thinking state (design, state 3): spinner and aria-busy in the button,
+     the status line, pulsing placeholder bars in the regex section, and the
+     bar text. The oob responses replace the note, bar, and save button;
+     the restores below only run when the request failed to swap them. */
 (function () {
-  var btn = document.getElementById("pg-propose");
-  if (!btn) return;
-  var original = btn.innerHTML;
-  btn.addEventListener("htmx:beforeRequest", function () {
-    btn.innerHTML = '<span class="spin" aria-hidden="true"></span>Proposing…';
+  var provider = {{ provider | tojson }};
+
+  function byId(id) { return document.getElementById(id); }
+  function bodyField() { return document.querySelector('textarea[name="body"]'); }
+  function senderField() { return document.querySelector('input[name="sender"]'); }
+  function saveButton() { return document.querySelector('#pg-bar button[form="pg-form"]'); }
+
+  document.addEventListener("input", function (e) {
+    if (e.target !== bodyField()) return;
+    var btn = byId("pg-propose");
+    if (btn) btn.disabled = !e.target.value.trim();
   });
-  btn.addEventListener("htmx:afterRequest", function () { btn.innerHTML = original; });
+
+  var waitEl = null, noteNode = null, noteHTML = "", barNode = null, barHTML = "", saveNode = null;
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    var btn = e.target;
+    if (!btn || btn.id !== "pg-propose") return;
+    btn.innerHTML = '<span class="spin" aria-hidden="true"></span>Proposing…';
+    btn.setAttribute("aria-busy", "true");
+    noteNode = byId("pg-act-note");
+    if (noteNode) {
+      noteHTML = noteNode.innerHTML;
+      noteNode.textContent = "Asking " + provider + ". This can take up to 30 seconds.";
+    }
+    barNode = document.querySelector("#pg-bar p");
+    if (barNode) {
+      barHTML = barNode.innerHTML;
+      var sender = senderField() ? senderField().value.trim() : "";
+      barNode.innerHTML = "New rule for <b>" + (sender || "—") + "</b> · waiting for the proposal";
+    }
+    saveNode = saveButton();
+    if (saveNode) saveNode.disabled = true;
+    var rx = byId("pg-regex");
+    var sec = rx && rx.closest("section");
+    if (sec && !waitEl) {
+      waitEl = document.createElement("div");
+      waitEl.className = "wait";
+      waitEl.setAttribute("role", "status");
+      waitEl.innerHTML = "<i></i><i></i><p>Waiting for the proposal…</p>";
+      sec.appendChild(waitEl);
+    }
+  });
+  document.addEventListener("htmx:afterRequest", function (e) {
+    var btn = e.target;
+    if (!btn || btn.id !== "pg-propose") return;
+    btn.removeAttribute("aria-busy");
+    if (waitEl) { waitEl.remove(); waitEl = null; }
+    if (noteNode && noteNode.isConnected) noteNode.innerHTML = noteHTML;
+    if (barNode && barNode.isConnected) barNode.innerHTML = barHTML;
+    if (saveNode && saveNode.isConnected) saveNode.disabled = false;
+  });
+
   /* Reset to proposal restores the stored proposal and re-runs the test. */
-  var reset = document.getElementById("pg-reset");
-  if (reset) reset.addEventListener("click", function () {
-    var rx = document.getElementById("pg-regex");
+  document.addEventListener("click", function (e) {
+    var reset = e.target.closest("#pg-reset");
+    if (!reset) return;
+    var rx = byId("pg-regex");
     rx.value = rx.dataset.proposal;
     rx.dispatchEvent(new Event("change"));
   });
