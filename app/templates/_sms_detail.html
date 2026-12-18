@@ -1,0 +1,31 @@
+{% if detail %}
+<h2>{{ detail.sender }} · {{ detail.received_at.strftime("%d %b %Y %H:%M") }} · {{ detail.status }}</h2>
+<p class="body">{{ detail.body }}</p>
+
+<h3>Parse result</h3>
+{% if detail.rule %}
+<p>Parsed by SMS rule #{{ detail.rule.position }} ({{ detail.rule.type }}), account {{ detail.rule.account_id }}:</p>
+<pre>{{ detail.rule.regex }}</pre>
+{% elif detail.llm %}
+<p>Parsed by LLM ({{ detail.llm.provider }}): {{ detail.llm.verdict }}</p>
+{% elif detail.status == "accepted" %}
+<p>Queued for parsing.</p>
+{% elif detail.status == "duplicate" %}
+<p>Duplicate — stored, not reprocessed.</p>
+{% else %}
+<p>No SMS rule matched.</p>
+{% endif %}
+
+<h3>Securo delivery</h3>
+{% if detail.write %}
+<p>
+  {% if detail.write.securo_transaction_id %}Transaction {{ detail.write.securo_transaction_id }}{% else %}No transaction id yet{% endif %}
+  · {{ detail.write.status }} ({{ detail.write.attempts }} attempt{{ "s" if detail.write.attempts != 1 else "" }})
+  {% if detail.write.last_error %}· {{ detail.write.last_error }}{% endif %}
+</p>
+{% else %}
+<p>Not sent to Securo.</p>
+{% endif %}
+{% else %}
+<p>Select a message.</p>
+{% endif %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="pane-list">
+  <h1>SMS</h1>
+  <p class="count">{{ total }} messages{% if sender or status %} (filtered){% endif %}</p>
+  <ul class="list">
+    {% for message in messages %}
+    <li data-id="{{ message.id }}">
+      <a href="/sms?sms={{ message.id }}{% if sender %}&sender={{ sender }}{% endif %}{% if status %}&status={{ status }}{% endif %}">{{ message.sender }}</a>
+      <span class="time">{{ message.received_at.strftime("%d %b %H:%M") }}</span>
+      <span class="status">{{ message.status }}</span>
+    </li>
+    {% else %}
+    <li>No messages.</li>
+    {% endfor %}
+  </ul>
+</div>
+<div class="pane-detail">
+  {% include "_sms_detail.html" %}
+</div>
+{% endblock %}

@@ -1,0 +1,144 @@
+"""SMS browser pages (issue #16): list, detail, filters."""
+
+from datetime import datetime, timezone
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def seed_message(session, sender, body, status, received_at):
+    from app.models import Message
+
+    message = Message(
+        sender=sender, body=body, status=status, received_at=received_at
+    )
+    session.add(message)
+    session.flush()
+    return message
+
+
+def test_sms_page_lists_every_message_with_sender_time_status(db_session):
+    client = TestClient(app)
+    cib = seed_message(
+        db_session, "CIB", "synthetic one", "parsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    hsbc = seed_message(
+        db_session, "HSBC", "synthetic two", "written",
+        datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc),
+    )
+    db_session.commit()
+
+    response = client.get("/sms")
+
+    assert response.status_code == 200
+    assert "CIB" in response.text
+    assert "HSBC" in response.text
+    assert "parsed" in response.text
+    assert "written" in response.text
+    # Newest first.
+    assert response.text.index(f'data-id="{hsbc.id}"') < response.text.index(f'data-id="{cib.id}"')
+    # Receive time is shown.
+    assert "18 Dec 10:00" in response.text
+
+
+def test_sms_page_filters_by_sender_and_status(db_session):
+    client = TestClient(app)
+    cib = seed_message(
+        db_session, "CIB", "synthetic one", "parsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    hsbc = seed_message(
+        db_session, "HSBC", "synthetic two", "written",
+        datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc),
+    )
+    db_session.commit()
+
+    by_sender = client.get("/sms", params={"sender": "CIB"})
+    assert by_sender.status_code == 200
+    # Rows carry data-id markers; the filtered-out row is absent.
+    assert f'data-id="{cib.id}"' in by_sender.text
+    assert f'data-id="{hsbc.id}"' not in by_sender.text
+
+    by_status = client.get("/sms", params={"status": "written"})
+    assert by_status.status_code == 200
+    assert f'data-id="{hsbc.id}"' in by_status.text
+    assert f'data-id="{cib.id}"' not in by_status.text
+
+
+def seed_rule(session, sender, regex, position=1):
+    from app.models import Rule
+
+    rule = Rule(
+        sender=sender,
+        position=position,
+        regex=regex,
+        type="outflow",
+        account_id="acct-synthetic",
+    )
+    session.add(rule)
+    session.flush()
+    return rule
+
+
+# Current engine shape: amount plus day/month/year groups. The rule model is
+# being redesigned upstream; this regex adapts at the rebase, not the views.
+RULE_REGEX = r"pay (?P<amount>[\d,.]+) to (?P<payee_name>\w+) on (?P<day>\d{2})/(?P<month>\d{2})/(?P<year>\d{2})"
+
+
+def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
+    from app.models import Write
+
+    client = TestClient(app)
+    seed_rule(db_session, "CIB", RULE_REGEX)
+    message = seed_message(
+        db_session, "CIB", "pay 120.00 to CAFETERIA on 17/12/26", "parsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    db_session.add(
+        Write(
+            message_id=message.id,
+            securo_transaction_id="SX-4471",
+            status="succeeded",
+            attempts=1,
+        )
+    )
+    db_session.commit()
+
+    response = client.get(f"/sms/{message.id}")
+
+    assert response.status_code == 200
+    # The message body.
+    assert "pay 120.00 to CAFETERIA on 17/12/26" in response.text
+    # The matched rule, shown verbatim (HTML-escaped).
+    assert "(?P&lt;amount&gt;" in response.text
+    # The Securo transaction id and delivery status.
+    assert "SX-4471" in response.text
+    assert "succeeded" in response.text
+
+
+def test_sms_page_defaults_detail_to_newest_message(db_session):
+    client = TestClient(app)
+    seed_rule(db_session, "CIB", RULE_REGEX)
+    seed_message(
+        db_session, "CIB", "pay 50.00 to BAKER on 16/12/26", "parsed",
+        datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc),
+    )
+    newest = seed_message(
+        db_session, "CIB", "pay 75.25 to GROCER on 17/12/26", "parsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    db_session.commit()
+
+    response = client.get("/sms")
+
+    assert response.status_code == 200
+    assert "pay 75.25 to GROCER on 17/12/26" in response.text
+    assert f'data-id="{newest.id}"' in response.text
+
+
+def test_sms_detail_unknown_message_is_404():
+    client = TestClient(app)
+
+    assert client.get("/sms/999999").status_code == 404
