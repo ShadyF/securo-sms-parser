@@ -390,6 +390,24 @@ def test_save_blocked_without_sms_text(client):
         },
     )
     assert resp.status_code == 422
+    # The designed error block, not FastAPI's raw validation JSON.
+    assert "Paste an SMS to start." in resp.text
+
+
+def test_save_blocked_without_sender_reports_the_block(client):
+    # Empty sender must reach the route: the block names it (design state 5).
+    resp = client.post(
+        "/rules/playground/save",
+        data={
+            "sender": "",
+            "body": BODY,
+            "regex": REGEX,
+            "account_id": "acct-1",
+            "rule_type": "outflow",
+        },
+    )
+    assert resp.status_code == 422
+    assert "Sender is required." in resp.text
 
 
 def test_save_blocked_for_declined_answer(client, db_session):

@@ -1,18 +1,15 @@
-{# Section 1: the pasted SMS. Sender has a datalist of known senders; changes
-   re-run the live test so the shadow warning tracks the sender. #}
+{# Section 1: the pasted SMS. Sender has a datalist of known senders; the
+   live test watches this field (id pg-sms) from the regex section's trigger. #}
 <section class="sec">
   <div class="sec-h"><span class="n">1</span><h3>SMS</h3></div>
   <div class="duo">
     <label class="fld"><span>Sender</span>
-      <input class="inp" name="sender" value="{{ sender_value }}" list="pg-senders" placeholder="e.g. ALERTS-BANK"
-             hx-post="/rules/playground/test" hx-include="#pg-form" hx-target="#pg-live" hx-swap="outerHTML"
-             hx-trigger="change">
+      <input class="inp" name="sender" value="{{ sender_value }}" list="pg-senders" placeholder="e.g. ALERTS-BANK">
       <span class="hint">The rule is bound to this sender.</span>
     </label>
     <label class="fld"><span>SMS text, exactly as received</span>
-      <textarea class="inp" name="body" rows="2" placeholder="Paste the SMS here"
-                hx-post="/rules/playground/test" hx-include="#pg-form" hx-target="#pg-live" hx-swap="outerHTML"
-                hx-trigger="change">{{ body_value }}</textarea>
+      <textarea class="inp" id="pg-sms" name="body" rows="2" placeholder="Paste the SMS here"
+                hx-include="#pg-form">{{ body_value }}</textarea>
     </label>
   </div>
   <datalist id="pg-senders">

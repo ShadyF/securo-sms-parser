@@ -21,7 +21,7 @@
     data-proposal="{{ proposal_value }}"
     placeholder="The proposal appears here. You can also write a regex by hand."
     hx-post="/rules/playground/test" hx-include="#pg-form" hx-target="#pg-live" hx-swap="outerHTML"
-    hx-trigger="keyup changed delay:400ms, change"
+    hx-trigger="input changed delay:300ms from:#pg-regex, input changed delay:300ms from:#pg-sms, pg-test from:body"
     {% if error %}aria-invalid="true" aria-describedby="pg-error"{% endif %}>{{ regex_value }}</textarea>
   {% if error %}
   <div class="verr" id="pg-error" role="alert">

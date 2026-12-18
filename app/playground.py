@@ -198,8 +198,8 @@ def playground_page(request: Request, sender: str | None = None, body: str | Non
 @router.post("/rules/playground/propose")
 def propose(
     request: Request,
-    sender: str = Form(...),
-    body: str = Form(...),
+    sender: str = Form(default=""),
+    body: str = Form(default=""),
     regex: str = Form(default=""),
     proposal: str = Form(default=""),
     account_id: str = Form(default=""),
@@ -273,7 +273,10 @@ def propose(
             cat_suggested=bool(matched_cat),
             rule_count=len(rules),
         )
-        return templates.TemplateResponse(request, "_playground_propose_ok.html", ctx)
+        return templates.TemplateResponse(
+            request, "_playground_propose_ok.html", ctx,
+            headers={"HX-Trigger": "pg-test"},
+        )
 
 
 def _propose_error(request, sender, body, regex, proposal, note,
@@ -316,11 +319,13 @@ def live_test(
 @router.post("/rules/playground/save")
 def save(
     request: Request,
-    sender: str = Form(...),
-    body: str = Form(...),
-    regex: str = Form(...),
+    # Empty strings must reach the route so the RuleError block, not FastAPI's
+    # raw 422, reports them (design state 5/6).
+    sender: str = Form(default=""),
+    body: str = Form(default=""),
+    regex: str = Form(default=""),
     account_id: str = Form(default=""),
-    rule_type: str = Form(...),
+    rule_type: str = Form(default=""),
     category_id: str = Form(default=""),
     llm_kind: str = Form(default=""),
 ):
@@ -337,6 +342,8 @@ def save(
                 )
             if not body.strip():
                 raise RuleError("Paste an SMS to start.")
+            if not regex.strip():
+                raise RuleError("Write or propose a regex before saving.")
             # The cap runs on save, before anything executes (user decision).
             message, hint = validate_regex_with_hint(regex)
             if message:

@@ -91,13 +91,14 @@
     if (saveNode && saveNode.isConnected) saveNode.disabled = false;
   });
 
-  /* Reset to proposal restores the stored proposal and re-runs the test. */
+  /* Reset to proposal restores the stored proposal and re-runs the test
+     (design: put the proposal back, then fire input). */
   document.addEventListener("click", function (e) {
     var reset = e.target.closest("#pg-reset");
     if (!reset) return;
     var rx = byId("pg-regex");
     rx.value = rx.dataset.proposal;
-    rx.dispatchEvent(new Event("change"));
+    rx.dispatchEvent(new Event("input", { bubbles: true }));
   });
 })();
 </script>
