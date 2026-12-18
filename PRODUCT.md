@@ -35,7 +35,7 @@ Rules handle the routine, the LLM handles the new, and the human only approves. 
 - No auth of its own for now; it sits behind the cluster reverse proxy.
 - Regex rules validate on save (compile + complexity cap); LLM suggestions get the same check and need approval before going live.
 - Terminology is fixed in GLOSSARY.md: SMS rule, Duplicate, Format variation, Unparsed SMS.
-- Single user; no multi-tenant assumptions.
+- Single user; no multi-tenant assumptions. Generic: no owner-specific hardcoding (banks, accounts, senders) — anyone forwarding SMS can use it.
 - Visual direction: Triage variant of the design prototype chosen 2026-12-18 — dark mail-client split pane (exception queue left, detail with regex history test right, sticky approve bar). Prototype set: branch `prototype/frontend-designs`.
 
 ## Evidence on Hand
