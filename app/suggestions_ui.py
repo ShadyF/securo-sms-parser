@@ -66,9 +66,14 @@ def _age(received_at: datetime) -> str:
     return f"{int(seconds // 86400)}d"
 
 
-def _money(txn) -> str:
-    """The captured amount as it shows: two decimals plus the currency."""
-    amount = f"{txn.amount:.2f}"
+def _money(txn, refund: bool = False) -> str:
+    """The captured amount as it shows: two decimals plus the currency.
+
+    A refund reads as money in: the display drops a minus the SMS may carry
+    (owner decision #19). The write itself keeps the captured value.
+    """
+    shown = abs(txn.amount) if refund else txn.amount
+    amount = f"{shown:.2f}"
     return f"{amount} {txn.currency}" if txn.currency else amount
 
 
@@ -215,7 +220,7 @@ def _queue(session) -> list[dict]:
                 # The write is a positive credit; the engine never writes negative.
                 prefix = "refund " if refund else ""
                 summary = Markup(
-                    f'{label} · {prefix}<span class="amt">{escape(_money(txn))}</span>'
+                    f'{label} · {prefix}<span class="amt">{escape(_money(txn, refund))}</span>'
                 )
         items.append(
             {
@@ -262,14 +267,14 @@ def _tallies(queue: list, token: Optional[dict]) -> list:
     out = []
     if token:
         out.append(("token", 1))
-    for kind, label in (
-        ("dead", "dead letter"),
-        ("retrying", "retrying"),
-        ("unparsed", "unparsed"),
-        ("suggestion", "suggestion"),
+    for kind, label, countable in (
+        ("dead", "dead letter", True),
+        ("retrying", "retrying", False),
+        ("unparsed", "unparsed", False),
+        ("suggestion", "suggestion", True),
     ):
         if counts[kind]:
-            plural = counts[kind] != 1
+            plural = countable and counts[kind] != 1
             out.append((label + ("s" if plural else ""), counts[kind]))
     return out
 
@@ -378,6 +383,7 @@ def _review_context(session, suggestion_id: int, form: Optional[dict] = None) ->
         else {}
     )
     test_rows = []
+    refund_display = suggestion.suggested_type == "refund"
     matched = written_matched = 0
     for row in rows:
         row_txn = find_transaction([preview], row.body) if valid else None
@@ -385,7 +391,7 @@ def _review_context(session, suggestion_id: int, form: Optional[dict] = None) ->
             matched += 1
             res = Markup(
                 '<span class="res ok"><svg class="i" aria-hidden="true">'
-                f'<use href="#i-check"/></svg>{escape(_money(row_txn))}</span>'
+                f'<use href="#i-check"/></svg>{escape(_money(row_txn, refund_display))}</span>'
             )
         else:
             res = Markup('<span class="res no">no match</span>')
@@ -460,8 +466,9 @@ def _review_context(session, suggestion_id: int, form: Optional[dict] = None) ->
             amount_sub = "Refund · written as money in"
         else:
             amount_sub = "Inflow · written as a credit"
+        refund_display = suggestion.suggested_type == "refund"
         write_html = Markup(
-            f'<div class="big"><dt>Amount</dt><dd>{escape(_money(txn))}'
+            f'<div class="big"><dt>Amount</dt><dd>{escape(_money(txn, refund_display))}'
             f'<span class="sub">{amount_sub}</span></dd></div>'
             f"<div><dt>Date</dt><dd>{escape(txn.date)}</dd></div>"
             f"<div><dt>Category</dt><dd>{cat_html}</dd></div>"
@@ -661,13 +668,14 @@ def _dead_letter_write_context(session, write_id: int) -> dict:
     # The write that failed, recomputed from the rule that matched the SMS.
     write_html = None
     if txn is not None:
+        refund = rule.type == "inflow"
         amount_sub = (
             "Outflow · written as a debit"
             if rule.type == "outflow"
             else "Inflow · written as a credit"
         )
         write_html = Markup(
-            f'<div class="big"><dt>Amount</dt><dd>{escape(_money(txn))}'
+            f'<div class="big"><dt>Amount</dt><dd>{escape(_money(txn, refund))}'
             f'<span class="sub">{amount_sub}</span></dd></div>'
             f"<div><dt>Date</dt><dd>{escape(txn.date)}</dd></div>"
             f"<div><dt>Account</dt><dd>{escape(account_name)}</dd></div>"
@@ -781,7 +789,6 @@ def _token_detail_context(session) -> Optional[dict]:
     first = token_state.is_expired()
     if first is None:
         return None
-    accounts, _ = _accounts()
     jobs_list = []
     for write in session.query(Write).filter(Write.status == "dead").all():
         if AUTH_MARK not in (write.last_error or ""):
@@ -791,10 +798,8 @@ def _token_detail_context(session) -> Optional[dict]:
             continue
         rule = matched_rule(session, message)
         txn = find_transaction([rule], message.body) if rule else None
-        account_id = rule.account_id if rule else ""
-        account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id or "?")
         label = (
-            f"{message.sender} · {_money(txn)} to {account_name}"
+            f"{message.sender} · {_money(txn, rule.type == 'inflow')}"
             if txn
             else f"{message.sender} · write"
         )

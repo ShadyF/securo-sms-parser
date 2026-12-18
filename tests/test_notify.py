@@ -31,7 +31,7 @@ def test_suggestion_waiting_is_high_with_deep_link(pushed):
         (
             "Suggestion waiting · 55001",
             "New SMS format. Review the proposed rule.",
-            "max",
+            "high",
             f"{BASE}/?item=s11",
         )
     ]
@@ -67,7 +67,7 @@ def test_dead_letter_write_exhausted_is_high(pushed):
         (
             "Dead letter · 55001",
             "Securo write failed 3 of 3 times: timed out.",
-            "max",
+            "high",
             f"{BASE}/?item=w29",
         )
     ]
@@ -79,7 +79,7 @@ def test_dead_letter_parse_exhausted_is_high(pushed):
         (
             "Dead letter · 77120",
             "LLM parse failed 3 of 3 times: HTTP 5xx.",
-            "max",
+            "high",
             f"{BASE}/?item=p14",
         )
     ]
@@ -93,7 +93,7 @@ def test_dead_letter_that_never_ran_says_so(pushed):
         (
             "Dead letter · 77120",
             "LLM parse did not run: not configured.",
-            "max",
+            "high",
             f"{BASE}/?item=p15",
         )
     ]
@@ -105,7 +105,7 @@ def test_token_expired_is_high_without_sender(pushed):
         (
             "Securo token expired",
             "Securo refused the MCP token. Writes stop until you rotate it.",
-            "max",
+            "high",
             f"{BASE}/?item=token",
         )
     ]
@@ -128,7 +128,7 @@ def test_without_public_base_url_the_click_link_is_dropped(pushed, monkeypatch):
         ("propose_create_transaction: transport error: boom", "transport error"),
         ("propose_create_transaction: MCP auth failed (401), token expired", "MCP 401"),
         ("no LLM provider configured", "not configured"),
-        ("list_accounts: HTTP 404", "HTTP 4xx"),
+        ("list_accounts: HTTP 404", "other error"),
         ("answer JSON invalid: Expecting value", "other error"),
     ],
 )
@@ -151,7 +151,7 @@ def test_push_without_apprise_urls_contacts_nothing(monkeypatch):
 
     monkeypatch.setattr(app.notify, "Apprise", Recorder)
     monkeypatch.delenv("APPRISE_URLS", raising=False)
-    app.notify.push("t", "b", "max", None)
+    app.notify.push("t", "b", "high", None)
     assert constructed == []
 
 
@@ -170,8 +170,8 @@ def test_push_adds_every_target_at_the_requested_priority(monkeypatch):
 
     monkeypatch.setattr(app.notify, "Apprise", Recorder)
     monkeypatch.setenv("APPRISE_URLS", "ntfy://ntfy.example.lan/securo-sms, ntfy://backup.example.lan/securo-sms")
-    app.notify.push("Title", "Body", "max", f"{BASE}/?item=token")
+    app.notify.push("Title", "Body", "high", f"{BASE}/?item=token")
     assert added == [
-        "ntfy://ntfy.example.lan/securo-sms?priority=max&click=https%3A%2F%2Fsms.example.lan%2F%3Fitem%3Dtoken",
-        "ntfy://backup.example.lan/securo-sms?priority=max&click=https%3A%2F%2Fsms.example.lan%2F%3Fitem%3Dtoken",
+        "ntfy://ntfy.example.lan/securo-sms?priority=high&click=https%3A%2F%2Fsms.example.lan%2F%3Fitem%3Dtoken",
+        "ntfy://backup.example.lan/securo-sms?priority=high&click=https%3A%2F%2Fsms.example.lan%2F%3Fitem%3Dtoken",
     ]

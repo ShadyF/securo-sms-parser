@@ -6,6 +6,7 @@ Synthetic senders and ids only; the repo is public.
 """
 
 from datetime import datetime, timedelta, timezone
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -335,3 +336,37 @@ def test_stale_deep_link_says_the_item_gone(client, db_session):
 
 def test_bad_item_key_is_404(client, db_session):
     assert client.get("/?item=zzz9").status_code == 404
+
+
+def test_refund_row_shows_money_in_without_minus(client, db_session):
+    # Owner decision #19: a refund reads as money in; a minus the SMS
+    # carries is dropped from every refund display.
+    message = _message(
+        db_session,
+        status="suggestion",
+        body="Refund -42.00 USD from CAFE on 15-06-26",
+    )
+    parse = LlmParse(message_id=message.id, provider="openrouter", parsed={})
+    db_session.add(parse)
+    db_session.flush()
+    regex = (
+        r"Refund (?P<amount>-[\d.]+) (?P<currency>\w{3}) from (?P<payee>.+)"
+        r" on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2})"
+    )
+    db_session.add(
+        Suggestion(
+            parse_id=parse.id,
+            proposed_regex=regex,
+            suggested_account_id="acct-1",
+            suggested_type="refund",
+            verdict="new",
+            status="pending",
+        )
+    )
+    db_session.commit()
+
+    body = client.get("/").text
+    # The queue row's amount is money in; the highlighted SMS body still shows
+    # the raw capture (it quotes what the SMS said).
+    amounts = re.findall(r'<span class="amt">([^<]*)</span>', body)
+    assert amounts == ["42.00 USD"]

@@ -11,8 +11,9 @@ from apprise import Apprise
 
 from app import config
 
-# ntfy priority names accepted by the apprise ntfy plugin.
-HIGH = "max"
+# ntfy priority names accepted by the apprise ntfy plugin: high is 4, the
+# design's "high"; max (5) is reserved for paging-level alerts nobody set.
+HIGH = "high"
 NORMAL = "default"
 
 
@@ -31,8 +32,6 @@ def reason_class(error) -> str:
         return "transport error"
     if "HTTP 5" in error:
         return "HTTP 5xx"
-    if "HTTP 4" in error:
-        return "HTTP 4xx"
     return "other error"
 
 

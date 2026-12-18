@@ -411,7 +411,7 @@ def test_new_suggestion_fires_suggestion_waiting(
         (
             "Suggestion waiting · ALERTS-BANK",
             "New SMS format. Review the proposed rule.",
-            "max",
+            "high",
             f"https://sms.example.lan/?item=s{suggestion.id}",
         )
     ]
@@ -477,7 +477,7 @@ def test_llm_exhaustion_fires_dead_letter_with_fixed_reason(
     letters = [p for p in pushes() if p[0].startswith("Dead letter")]
     assert len(letters) == 1
     title, body, priority, click = letters[0]
-    assert priority == "max"
+    assert priority == "high"
     # The reason is the fixed class of the stub's HTTP 500, never raw text.
     assert body == "LLM parse failed 3 of 3 times: HTTP 5xx."
     assert click == f"https://sms.example.lan/?item=p{parse.id}"
@@ -496,7 +496,7 @@ def test_no_provider_fires_dead_letter_did_not_run(
         (
             "Dead letter · ALERTS-BANK",
             "LLM parse did not run: not configured.",
-            "max",
+            "high",
             f"https://sms.example.lan/?item=p{parse.id}",
         )
     ]

@@ -128,7 +128,7 @@ def dismiss_parse(session, message_id: int) -> bool:
     The message status stays untouched (owner decision).
     """
     parse = session.query(LlmParse).filter(LlmParse.message_id == message_id).one_or_none()
-    if parse is None or parse.status is not None:
+    if parse is None or parse.status is not None or parse_dead_letter(parse):
         return False
     parse.status = "dismissed"
     return True

@@ -11,6 +11,8 @@ x-app: &app
     REDIS_URL: redis://redis:6379/0
     # Dev-only synthetic value; real deployments inject it via SOPS.
     INGEST_API_TOKEN: dev-synthetic-token
+    # APPRISE_URLS and PUBLIC_BASE_URL are injected by the deployment (SOPS);
+    # dev compose sends no notifications, so the worker stays silent here.
   depends_on:
     postgres:
       condition: service_healthy

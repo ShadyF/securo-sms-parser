@@ -335,7 +335,7 @@ def test_exhausted_write_fires_dead_letter_with_fixed_reason(
     letters = [p for p in pushes() if p[0].startswith("Dead letter")]
     assert len(letters) == 1
     title, body, priority, click = letters[0]
-    assert priority == "max"
+    assert priority == "high"
     # The reason is the fixed class of the stub's HTTP 500, never raw text.
     assert body == "Securo write failed 3 of 3 times: HTTP 5xx."
     assert click == f"https://sms.example.lan/?item=w{write.id}"
