@@ -14,11 +14,13 @@ from app.models import Message, Rule, Write
 from app.rules_engine import find_transaction
 from app.securo_mcp import McpAuthError, McpClient, McpError, McpTimeoutError
 
-# "Retry three times, then mark dead": RQ Retry(3) gives one initial attempt plus
-# three retries; the fourth failure marks the write row dead.
-MAX_WRITE_ATTEMPTS = 4
+# Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
+# gives one initial attempt plus three retries; the fourth failure marks the
+# write row dead.
+RETRY_COUNT = 3
+MAX_WRITE_ATTEMPTS = RETRY_COUNT + 1
 # Seconds between retries; tests lower this to 0 so burst runs stay fast.
-WRITE_RETRY_BACKOFF = 10
+JOB_RETRY_BACKOFF = 10
 
 
 def redis_connection():
@@ -30,12 +32,12 @@ def queue():
 
 
 def enqueue_parse(message_id: int) -> None:
-    queue().enqueue_call(parse_message, [message_id])
+    queue().enqueue_call(parse_message, [message_id], retry=Retry(RETRY_COUNT, JOB_RETRY_BACKOFF))
 
 
 def enqueue_write(message_id: int) -> None:
     queue().enqueue_call(
-        write_message, [message_id], retry=Retry(MAX_WRITE_ATTEMPTS - 1, WRITE_RETRY_BACKOFF)
+        write_message, [message_id], retry=Retry(MAX_WRITE_ATTEMPTS - 1, JOB_RETRY_BACKOFF)
     )
 
 

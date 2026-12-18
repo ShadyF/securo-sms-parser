@@ -13,6 +13,19 @@ case "$role" in
     exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
     ;;
   worker)
+    # Web owns migrations; two concurrent `alembic upgrade head` runs can race,
+    # so the worker waits for the web to apply them before serving jobs.
+    head=$(/app/.venv/bin/alembic heads 2>/dev/null | awk '{print $1}')
+    deadline=$(( $(date +%s) + 120 ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+      current=$(/app/.venv/bin/alembic current 2>/dev/null | awk '{print $1}')
+      [ "$current" = "$head" ] && break
+      sleep 1
+    done
+    if [ "$current" != "$head" ]; then
+      echo "worker: migrations not at head ($current); is the web process up?" >&2
+      exit 1
+    fi
     exec /app/.venv/bin/rq worker "${QUEUE:-default}"
     ;;
   *)

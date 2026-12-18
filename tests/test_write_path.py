@@ -44,7 +44,7 @@ def stub_mcp(monkeypatch):
     monkeypatch.setenv("SECURO_MCP_URL", f"http://127.0.0.1:{port}/mcp")
     monkeypatch.setenv("SECURO_MCP_TOKEN", state.token)
     # Keep retries immediate and client timeouts short inside tests.
-    monkeypatch.setattr(app.jobs, "WRITE_RETRY_BACKOFF", 0)
+    monkeypatch.setattr(app.jobs, "JOB_RETRY_BACKOFF", 0)
     monkeypatch.setattr(app.securo_mcp, "MCP_TIMEOUT", 0.5)
     yield state
     server.should_exit = True
