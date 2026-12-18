@@ -28,6 +28,7 @@ def create_rule(
     rule_type: str,
 ) -> Rule:
     """Add a rule at the end of its sender's order."""
+    # Reject invalid input before it can reach the table.
     _validate_inputs(sender, regex, account_id, rule_type)
     rule = Rule(
         sender=sender,
@@ -36,6 +37,7 @@ def create_rule(
         type=rule_type,
         account_id=account_id,
     )
+    # Flush so the row id exists and the order is written before the caller renders.
     session.add(rule)
     session.flush()
     return rule

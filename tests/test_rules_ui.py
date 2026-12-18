@@ -1,0 +1,66 @@
+"""Rule-manager UI routes: list, editor, reorder, and the validation-error swap.
+
+Route-level tests in the TestClient pattern the other UI suites use; the account
+picker is stubbed so no Securo endpoint is contacted.
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.main as main_module
+import app.rules_ui
+from app.db import db_session
+from app.models import Rule
+from app.rules_admin import create_rule
+
+# Synthetic; the repo is public, never real account names or ids.
+ACCOUNTS = [{"id": "acct-1", "name": "Everyday Card", "currency": "EGP"}]
+VALID = r"pay (?P<amount>[\d.]+) to (?P<description>.+)"
+NESTED = r"pay (?P<amount>(\d+,?)+\.\d{2})"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
+    monkeypatch.setattr(app.rules_ui, "get_accounts", lambda client, now=None: ACCOUNTS)
+
+
+@pytest.fixture
+def client(db_session):
+    # Seed two rules for one sender so the list and reorder have something to show.
+    create_rule(db_session, sender="38388", regex=VALID, account_id="acct-1", rule_type="outflow")
+    create_rule(db_session, sender="38388", regex=r"x (?P<a>\d+)", account_id="acct-1", rule_type="inflow")
+    db_session.commit()
+    return TestClient(main_module.app)
+
+
+def _first_rule_id():
+    with db_session() as session:
+        return session.query(Rule).filter(Rule.sender == "38388").order_by(Rule.position).first().id
+
+
+def test_list_shows_senders_and_rules(client):
+    body = client.get("/rules").text
+    assert "38388" in body
+    assert "Everyday Card" in body
+
+
+def test_sms_nav_keeps_active_state(client):
+    # The shared rail must mark /sms active there too (regression guard).
+    body = client.get("/sms").text
+    assert 'href="/sms" class="on"' in body
+
+
+def test_edit_form_opens(client):
+    body = client.get(f"/rules/{_first_rule_id()}/edit").text
+    assert "Editing" in body
+
+
+def test_invalid_regex_returns_422_with_message(client):
+    resp = client.post(
+        "/rules",
+        data={"sender": "38388", "regex": NESTED, "account_id": "acct-1", "rule_type": "outflow"},
+    )
+    assert resp.status_code == 422
+    assert "Nested quantifiers" in resp.text

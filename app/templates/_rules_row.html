@@ -20,7 +20,7 @@
               hx-post="/rules/{{ rule.id }}/move?direction=down" hx-target="#rl" hx-swap="outerHTML">
         <svg class="i" aria-hidden="true"><use href="#i-down"/></svg></button>
       <button class="ib" type="button" aria-label="Edit rule {{ pos }}"
-              hx-get="/rules/{{ rule.id }}/edit" hx-target="closest li" hx-swap="outerHTML">
+              hx-get="/rules/{{ rule.id }}/edit" hx-target="#rl" hx-swap="outerHTML">
         <svg class="i" aria-hidden="true"><use href="#i-edit"/></svg></button>
     </span>
   </div>

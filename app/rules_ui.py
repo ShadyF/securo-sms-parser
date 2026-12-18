@@ -19,6 +19,7 @@ from app.db import db_session
 from app.models import Rule
 from app.rules_admin import RuleError, create_rule, edit_rule, move_rule
 from app.securo_mcp import McpClient, McpError
+from app.regex_validation import MAX_CAPTURE_GROUPS, MAX_PATTERN_LENGTH
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -76,9 +77,6 @@ def _rules_for(session, sender: str | None, names: dict) -> list[dict]:
 
 # Named-group -> Securo field, per the decision comment on #11. payee also fills
 # description when the regex has no description group; day/month/year fill date.
-_KNOWN_GROUPS = {"currency", "amount", "payee", "description", "day", "month", "year"}
-
-
 def group_lines(regex: str) -> list:
     """The named-group line under the regex field: [(names, target), ...]."""
     try:
@@ -105,16 +103,17 @@ def group_lines(regex: str) -> list:
         for n in ("day", "month", "year"):
             if n in names:
                 lines.append(([n], "date"))
-    for n in names:
-        if n not in _KNOWN_GROUPS:
-            lines.append(([n], n))
+    # Groups outside the known set fill no Securo field; the engine ignores them.
     return lines
 
 
 def _base_context(request: Request, session, sender: str | None) -> dict:
+    """The shared template contract: senders, the selected sender's rules, the
+    account list, and the empty form-state keys every response re-fills."""
     accounts, available = _accounts()
     names = _account_names(accounts)
     senders = _senders(session)
+    original = sender
     if not sender and senders:
         sender = senders[0]["sender"]
     return {
@@ -130,12 +129,14 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "is_new": False,
         "error": None,
         "regex_value": "",
-        "sender_value": sender or "",
+        "sender_value": original or "",
         "account_value": "",
         "type_value": "outflow",
         "groups": [],
         "join_position": 1,
         "rule_pos": None,
+        "max_len": MAX_PATTERN_LENGTH,
+        "max_groups": MAX_CAPTURE_GROUPS,
     }
 
 
@@ -182,11 +183,12 @@ def save_new_rule(
     request: Request,
     sender: str = Form(...),
     regex: str = Form(...),
-    account_id: str = Form(...),
+    account_id: str = Form(default=""),
     rule_type: str = Form(...),
 ):
     with db_session() as session:
         ctx = _base_context(request, session, sender)
+        # Validate and save; a RuleError re-renders the open form with the message.
         try:
             create_rule(
                 session,
@@ -209,6 +211,8 @@ def save_new_rule(
             return templates.TemplateResponse(
                 request, "_rules_list_response.html", ctx, status_code=422
             )
+        # Rebuild the list and sender counts so the saved rule and any new
+        # sender row appear in the list pane.
         ctx["rules"] = _rules_for(session, sender, _account_names(ctx["accounts"]))
         ctx["senders"] = _senders(session)
         ctx["total"] = sum(s["count"] for s in ctx["senders"])
@@ -224,14 +228,16 @@ def save_edit_rule(
     rule_id: int,
     sender: str = Form(...),
     regex: str = Form(...),
-    account_id: str = Form(...),
+    account_id: str = Form(default=""),
     rule_type: str = Form(...),
 ):
     with db_session() as session:
-        ctx = _base_context(request, session, sender)
         rule = session.get(Rule, rule_id)
         if rule is None:
             raise HTTPException(status_code=404)
+        # The list keeps the rule's own sender so the open editor matches a row.
+        ctx = _base_context(request, session, rule.sender)
+        # Validate and save; a RuleError re-renders the open form with the message.
         try:
             edit_rule(
                 session,
@@ -255,7 +261,7 @@ def save_edit_rule(
             return templates.TemplateResponse(
                 request, "_rules_list_response.html", ctx, status_code=422
             )
-        ctx["sender"] = rule.sender
+        # Rebuild the list for the (possibly moved) sender.
         ctx["rules"] = _rules_for(session, rule.sender, _account_names(ctx["accounts"]))
     return templates.TemplateResponse(request, "_rules_list_response.html", ctx)
 

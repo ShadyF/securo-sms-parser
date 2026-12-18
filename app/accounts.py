@@ -19,6 +19,7 @@ def get_accounts(client: McpClient, now: float | None = None) -> list[dict]:
     """The live account list, cached for ACCOUNT_CACHE_SECONDS."""
     global _cache
     now = time.monotonic() if now is None else now
+    # A fresh entry answers without touching Securo.
     if _cache is not None and now - _cache[0] < ACCOUNT_CACHE_SECONDS:
         return _cache[1]
     try:
@@ -28,6 +29,7 @@ def get_accounts(client: McpClient, now: float | None = None) -> list[dict]:
         if _cache is not None:
             return _cache[1]
         raise
+    # Store the fresh list so the next load hits the cache.
     _cache = (now, accounts)
     return accounts
 

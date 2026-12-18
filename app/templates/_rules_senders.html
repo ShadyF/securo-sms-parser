@@ -4,7 +4,7 @@
   <header class="lh">
     <h1>SMS rules</h1>
     <span class="count" id="rule-count">{{ total }}</span>
-    <button class="btn" type="button" hx-get="/rules/new" hx-target="#rl" hx-swap="beforeend"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New rule</button>
+    <button class="btn" type="button" hx-get="/rules/new" hx-target="#rl" hx-swap="outerHTML"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New rule</button>
   </header>
   <ul class="rows">
     {% for s in senders %}

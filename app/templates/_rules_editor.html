@@ -22,7 +22,7 @@
     <div class="verr" id="rule-error" role="alert">
       <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
       <strong>Not saved. {{ error }}</strong>
-      <p>Every rule must compile, stay under 500 characters and 12 capture groups, and have no repeated group that repeats inside.</p>
+      <p>Every rule must compile, stay under {{ max_len }} characters and {{ max_groups }} capture groups, and have no repeated group that repeats inside.</p>
     </div>
     {% elif groups %}
     <ul class="groups" aria-label="Named groups and the Securo fields they fill">

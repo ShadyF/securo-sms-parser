@@ -16,7 +16,7 @@
   {% endif %}
   {% if not rules and not is_new %}
   <li class="empty">No SMS rules yet.
-    <button class="btn" type="button" hx-get="/rules/new" hx-target="#rl" hx-swap="beforeend"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New rule</button>
+    <button class="btn" type="button" hx-get="/rules/new" hx-target="#rl" hx-swap="outerHTML"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New rule</button>
   </li>
   {% endif %}
 </ol>

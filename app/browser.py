@@ -235,6 +235,7 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
             "statuses": STATUSES,
             "tones": TONES,
             "write_tones": WRITE_TONES,
+            "nav_active": "sms",
         },
     )
 
