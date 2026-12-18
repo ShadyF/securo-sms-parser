@@ -92,6 +92,9 @@ ul { list-style: none; }
 .badge.blu { color: var(--blu); border-color: color-mix(in srgb, var(--blu) 45%, var(--line)); }
 .badge.mut { color: var(--mut); }
 .db { flex: 1; overflow: auto; padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: .5rem; }
+/* Scroll children keep their height: .tpl and .ht carry overflow:hidden, which
+   would let flex shrink them to nothing when the pane overflows. */
+.db > * { flex-shrink: 0; }
 .db h3 { font-size: .8125rem; font-weight: 600; color: var(--mut); margin-top: .75rem; }
 .db h3:first-child { margin-top: 0; }
 .box { background: var(--pan); border: 1px solid var(--line); border-radius: .5rem; padding: .75rem .875rem; font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
