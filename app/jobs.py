@@ -11,7 +11,7 @@ import redis
 from rq import Queue, Retry
 
 import app.config as config
-from app import llm
+from app import llm, notify
 from app.db import db_session
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.rules_engine import find_transaction
@@ -25,6 +25,9 @@ MAX_WRITE_ATTEMPTS = RETRY_COUNT + 1
 MAX_PARSE_ATTEMPTS = RETRY_COUNT + 1
 # Seconds between retries; tests lower this to 0 so burst runs stay fast.
 JOB_RETRY_BACKOFF = 10
+# No LLM provider configured: one attempt, terminal; the fixed reason class
+# the notification carries (#19).
+NO_PROVIDER_ERROR = "no LLM provider configured"
 
 
 def redis_connection():
@@ -49,6 +52,71 @@ def enqueue_write(message_id: int) -> None:
     queue().enqueue_call(
         write_message, [message_id], retry=Retry(MAX_WRITE_ATTEMPTS - 1, JOB_RETRY_BACKOFF)
     )
+
+
+def reset_write_for_retry(session, message_id: int) -> bool:
+    """Give a dead-lettered write a fresh attempt budget (owner decision).
+
+    The prior error stays as the marker that keeps the adopt check on: the
+    failed attempts may have reached Securo. False when there is no dead
+    write to reset (stale tab, or already retried).
+    """
+    write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
+    if write is None or write.status != "dead":
+        return False
+    write.status = "pending"
+    write.attempts = 0
+    return True
+
+
+def reset_parse_for_retry(session, message_id: int) -> bool:
+    """Give a dead-lettered parse a fresh attempt budget (owner decision).
+
+    The message goes back through the LLM queue. False when the parse row is
+    not dead-lettered (stale tab, or already retried).
+    """
+    parse = session.query(LlmParse).filter(LlmParse.message_id == message_id).one_or_none()
+    if parse is None or parse.status != "discarded":
+        return False
+    parse.status = None
+    parse.attempts = 0
+    return True
+
+
+def discard_write(session, message_id: int) -> bool:
+    """Discard marks a dead-lettered write: it leaves the Needs-you list.
+
+    The message status stays untouched (owner decision).
+    """
+    write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
+    if write is None or write.status != "dead":
+        return False
+    write.status = "discarded"
+    return True
+
+
+def discard_parse(session, message_id: int) -> bool:
+    """Discard marks a dead-lettered parse: it leaves the Needs-you list.
+
+    The message status stays untouched (owner decision).
+    """
+    parse = session.query(LlmParse).filter(LlmParse.message_id == message_id).one_or_none()
+    if parse is None or parse.status != "discarded":
+        return False
+    parse.status = "discarded"
+    return True
+
+
+def dismiss_parse(session, message_id: int) -> bool:
+    """Dismiss removes an Unparsed SMS from the Needs-you list.
+
+    The message status stays untouched (owner decision).
+    """
+    parse = session.query(LlmParse).filter(LlmParse.message_id == message_id).one_or_none()
+    if parse is None or parse.status is not None:
+        return False
+    parse.status = "dismissed"
+    return True
 
 
 def parse_message(message_id: int) -> None:
@@ -90,6 +158,9 @@ def _llm_fallback(session, message, rules) -> None:
         .filter(LlmParse.message_id == message.id)
         .one_or_none()
     )
+    if parse is not None and parse.status in ("discarded", "dismissed"):
+        # The owner dismissed this parse: a late job must not resurrect it.
+        return
     if parse is None:
         parse = LlmParse(message_id=message.id, attempts=0)
         session.add(parse)
@@ -99,9 +170,16 @@ def _llm_fallback(session, message, rules) -> None:
 
     if not providers:
         # No provider configured: retrying cannot fix the environment.
-        parse.last_error = "no LLM provider configured"
+        parse.last_error = NO_PROVIDER_ERROR
         message.status = "unparsed"
         session.commit()
+        notify.event_dead_letter(
+            message.sender,
+            f"p{parse.id}",
+            "LLM parse",
+            "not configured",
+            exhausted=False,
+        )
         return
 
     try:
@@ -115,17 +193,29 @@ def _llm_fallback(session, message, rules) -> None:
         result = llm.parse_answer(llm.chat(provider, messages))
     except McpAuthError as exc:
         # An expired Securo JWT cannot be fixed by retrying: dead-letter at
-        # once, mirroring the write path.
+        # once, mirroring the write path. The token-expired event fires on
+        # the 401 that starts the episode (#19).
         parse.last_error = str(exc)
         message.status = "unparsed"
         session.commit()
+        if exc.episode:
+            notify.event_token_expired()
         return
     except Exception as exc:
         parse.last_error = str(exc)
-        if attempts >= MAX_PARSE_ATTEMPTS:
+        exhausted = attempts >= MAX_PARSE_ATTEMPTS
+        if exhausted:
             # Retries exhausted: the message dead-letters as unparsed.
             message.status = "unparsed"
         session.commit()
+        if exhausted:
+            notify.event_dead_letter(
+                message.sender,
+                f"p{parse.id}",
+                "LLM parse",
+                notify.reason_class(str(exc)),
+                exhausted=True,
+            )
         raise
 
     # An answer without a valid transaction kind cannot become a suggestion.
@@ -163,6 +253,8 @@ def _llm_fallback(session, message, rules) -> None:
         # The LLM could not parse the message (verdict unparseable, or no
         # transaction kind): stored and never written (spec #11 flow step 5).
         message.status = "unparsed"
+        session.commit()
+        notify.event_unparsed(message.sender, message.id)
     else:
         # Category must name an existing Securo category; the proposed new
         # name (when nothing fits) rides in the parse JSON.
@@ -172,18 +264,24 @@ def _llm_fallback(session, message, rules) -> None:
             item.get("name"): item.get("id") for item in accounts if item.get("name")
         }
         # The pending suggestion waits for approval; nothing is written yet.
-        session.add(
-            Suggestion(
-                parse_id=parse.id,
-                proposed_regex=result.get("proposed_regex") or "",
-                suggested_account_id=account_ids.get(result.get("account")),
-                suggested_type=kind,
-                suggested_category=category if category in category_names else "",
-                verdict=verdict,
-                status="pending",
-            )
+        suggestion = Suggestion(
+            parse_id=parse.id,
+            proposed_regex=result.get("proposed_regex") or "",
+            suggested_account_id=account_ids.get(result.get("account")),
+            suggested_type=kind,
+            suggested_category=category if category in category_names else "",
+            verdict=verdict,
+            status="pending",
         )
+        session.add(suggestion)
+        session.commit()
         message.status = "suggestion"
+        # One notification per item (#19): the verdict decides which event
+        # fires — a variation sends only itself.
+        if verdict == "new":
+            notify.event_suggestion_waiting(message.sender, suggestion.id)
+        else:
+            notify.event_format_variation(message.sender, suggestion.id)
 
 
 def write_message(message_id: int) -> None:
@@ -195,15 +293,20 @@ def write_message(message_id: int) -> None:
         if write is None:
             write = Write(message_id=message_id, status="pending", attempts=0)
             session.add(write)
-        if write.status in ("succeeded", "dead"):
+        if write.status in ("succeeded", "dead", "discarded"):
             return
 
         # Count the attempt before the MCP call so a crash mid-call is visible.
+        prior_error = bool(write.last_error)
         write.attempts += 1
         attempts = write.attempts
         # Any prior attempt leaves its outcome unknown: the next attempt looks
-        # for an existing transaction first, so retries never duplicate.
-        check_existing = attempts > 1
+        # for an existing transaction first, so retries never duplicate. A
+        # manual retry keeps the prior error as its marker, so the check stays
+        # on there too (owner decision).
+        check_existing = attempts > 1 or prior_error
+        write_id = write.id
+        sender = message.sender
         session.commit()
 
         transaction = _find_transaction(session, message)
@@ -227,13 +330,24 @@ def write_message(message_id: int) -> None:
         )
     except McpAuthError as exc:
         # An expired JWT cannot be fixed by retrying: dead-letter at once.
-        # The token-expired notification lands in a later ticket.
+        # The token-expired event fires on the 401 that starts the episode.
         _record_failure(message_id, str(exc), dead=True)
+        if exc.episode:
+            notify.event_token_expired()
         return
     except Exception as exc:
         # Any failure retries; once the attempts are exhausted the row goes
-        # dead. The dead-letter notification lands in a later ticket.
-        _record_failure(message_id, str(exc), dead=attempts >= MAX_WRITE_ATTEMPTS)
+        # dead and the dead-letter event fires with the fixed reason class.
+        dead = attempts >= MAX_WRITE_ATTEMPTS
+        _record_failure(message_id, str(exc), dead=dead)
+        if dead:
+            notify.event_dead_letter(
+                sender,
+                f"w{write_id}",
+                "Securo write",
+                notify.reason_class(str(exc)),
+                exhausted=True,
+            )
         raise
 
     _record_success(message_id, txn_id)

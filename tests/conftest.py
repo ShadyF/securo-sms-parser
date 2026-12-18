@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import redis as redis_lib
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
@@ -50,6 +51,25 @@ def redis_url() -> str:
     if not _reachable(url):
         pytest.skip("Redis down: start the compose services (or set REDIS_URL)")
     return url
+
+
+# The token-expired flag (#19) is process-shared state: start every test with
+# no episode, so a flag from one test never leaks into the next.
+@pytest.fixture(autouse=True)
+def _clean_token_flag():
+    from app import token_state
+
+    def clear():
+        try:
+            redis_lib.Redis.from_url(
+                os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
+            ).delete(token_state.KEY)
+        except redis_lib.RedisError:
+            pass
+
+    clear()
+    yield
+    clear()
 
 
 @pytest.fixture(scope="session")

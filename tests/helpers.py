@@ -8,6 +8,7 @@ import redis
 import uvicorn
 from rq import Queue, Worker
 
+import app.db
 from app.config import queue_name
 
 
@@ -29,6 +30,11 @@ def serve_stub(app):
 
 def run_one_job_cycle(redis_url: str) -> None:
     """One worker burst: processes every job currently queued, retries included."""
+    # Fork safety: the RQ worker forks a child per job, and a forked child
+    # inherits the parent's pooled connections. Disposing here leaves the
+    # children their own connections; two processes sharing one backend make
+    # psycopg prepared statements collide.
+    app.db.get_engine().dispose()
     connection = redis.Redis.from_url(redis_url)
     Worker([Queue(queue_name(), connection=connection)], connection=connection).work(
         burst=True

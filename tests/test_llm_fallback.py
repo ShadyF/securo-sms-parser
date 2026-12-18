@@ -372,3 +372,153 @@ def test_no_provider_configured_dead_letters_without_retrying(
     assert "no LLM provider" in parse.last_error
     assert db_session.query(Message).one().status == "unparsed"
     assert db_session.query(Suggestion).all() == []
+
+
+# --- #19: notifications on the fallback path ---
+
+
+@pytest.fixture
+def pushes(monkeypatch, tmp_path):
+    """Record every push to a file: the RQ worker forks a child per job, so
+    an in-memory record never reaches the test. Returns a reader."""
+    path = tmp_path / "pushes.jsonl"
+
+    def record(title, body, priority, click):
+        with open(path, "a") as fh:
+            fh.write(json.dumps([title, body, priority, click]) + "\n")
+
+    def read():
+        if not path.exists():
+            return []
+        return [tuple(json.loads(line)) for line in path.read_text().splitlines()]
+
+    monkeypatch.setattr(app.notify, "push", record)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://sms.example.lan")
+    return read
+
+
+def test_new_suggestion_fires_suggestion_waiting(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm, pushes
+):
+    client, _ = pipeline
+    stub_llm.responses = [PARSED_JSON]
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    suggestion = db_session.query(Suggestion).one()
+    assert pushes() == [
+        (
+            "Suggestion waiting · ALERTS-BANK",
+            "New SMS format. Review the proposed rule.",
+            "max",
+            f"https://sms.example.lan/?item=s{suggestion.id}",
+        )
+    ]
+
+
+def test_format_variation_fires_only_format_variation(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm, pushes
+):
+    client, _ = pipeline
+    stub_llm.responses = [
+        PARSED_JSON.replace('"verdict": "new"', '"verdict": "format_variation"')
+    ]
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    suggestion = db_session.query(Suggestion).one()
+    # One notification per item (#19): the variation sends only itself,
+    # never the generic "suggestion waiting" alongside it.
+    assert pushes() == [
+        (
+            "Format variation · ALERTS-BANK",
+            "Known format, new wording. Review the proposed rule.",
+            "default",
+            f"https://sms.example.lan/?item=s{suggestion.id}",
+        )
+    ]
+
+
+def test_unparseable_fires_unparsed_event(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm, pushes
+):
+    client, _ = pipeline
+    stub_llm.responses = [
+        PARSED_JSON.replace('"verdict": "new"', '"verdict": "unparseable"')
+    ]
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    message = db_session.query(Message).one()
+    assert message.status == "unparsed"
+    assert pushes() == [
+        (
+            "Unparsed SMS · ALERTS-BANK",
+            "No rule matched and the LLM could not parse it.",
+            "default",
+            f"https://sms.example.lan/?item=u{message.id}",
+        )
+    ]
+
+
+def test_llm_exhaustion_fires_dead_letter_with_fixed_reason(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm, pushes
+):
+    client, _ = pipeline
+    stub_llm.fail_times = 99
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    parse = db_session.query(LlmParse).one()
+    letters = [p for p in pushes() if p[0].startswith("Dead letter")]
+    assert len(letters) == 1
+    title, body, priority, click = letters[0]
+    assert priority == "max"
+    # The reason is the fixed class of the stub's HTTP 500, never raw text.
+    assert body == "LLM parse failed 3 of 3 times: HTTP 5xx."
+    assert click == f"https://sms.example.lan/?item=p{parse.id}"
+
+
+def test_no_provider_fires_dead_letter_did_not_run(
+    pipeline, redis_url, db_session, stub_mcp, pushes
+):
+    client, _ = pipeline
+    # No stub_llm fixture: no provider configured, one attempt, terminal.
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    parse = db_session.query(LlmParse).one()
+    assert pushes() == [
+        (
+            "Dead letter · ALERTS-BANK",
+            "LLM parse did not run: not configured.",
+            "max",
+            f"https://sms.example.lan/?item=p{parse.id}",
+        )
+    ]
+
+
+def test_llm_auth_failure_dead_letters_immediately_and_fires_token(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm, pushes
+):
+    client, _ = pipeline
+    stub_llm.responses = [PARSED_JSON]
+    stub_mcp.auth_fail = True
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    # One attempt, terminal: the parse row dead-letters unparsed at once.
+    message = db_session.query(Message).one()
+    parse = db_session.query(LlmParse).one()
+    assert message.status == "unparsed"
+    assert parse.attempts == 1
+    assert "MCP auth failed (401)" in parse.last_error
+    # A 401 sends only "Token expired", never a dead letter.
+    fired = pushes()
+    assert len([p for p in fired if p[0] == "Securo token expired"]) == 1
+    assert not [p for p in fired if p[0].startswith("Dead letter")]

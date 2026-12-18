@@ -10,6 +10,8 @@ from typing import Optional
 
 import httpx
 
+from app import token_state
+
 # Short enough that a hung MCP call fails the attempt instead of stalling the
 # worker; tests lower it further.
 MCP_TIMEOUT = 10.0
@@ -27,6 +29,10 @@ class McpError(Exception):
 
 class McpAuthError(McpError):
     """HTTP 401: the bearer JWT is expired. Retries cannot fix it."""
+
+    # True only on the 401 that starts an episode (#19): callers fire the
+    # token-expired event on that one, so an episode notifies once.
+    episode = False
 
 
 class McpTimeoutError(McpError):
@@ -58,7 +64,9 @@ class McpClient:
             raise McpError(f"{name}: transport error: {exc}") from exc
 
         if response.status_code == 401:
-            raise McpAuthError(f"{name}: MCP auth failed (401), token expired")
+            exc = McpAuthError(f"{name}: MCP auth failed (401), token expired")
+            exc.episode = token_state.mark_expired()
+            raise exc
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -83,10 +91,14 @@ class McpClient:
         try:
             payload = json.loads(text)
         except json.JSONDecodeError:
-            # Plain-text tool result: hand it over as-is.
+            # Plain-text tool result: hand it over as-is. The call succeeded:
+            # the token works again, so the episode lifts (#19).
+            token_state.clear()
             return {"text": text}
         # Securo tools answer validation failures as a successful result
         # carrying an "error" key; surface it as a tool error.
         if isinstance(payload, dict) and "error" in payload:
             raise McpError(f"{name}: {payload['error']}", payload=payload)
+        # The call succeeded: the token works again, so the episode lifts.
+        token_state.clear()
         return payload

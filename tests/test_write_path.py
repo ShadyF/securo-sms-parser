@@ -1,6 +1,8 @@
 """Write-path contract: Securo creation through the stub MCP, retries,
 dead-lettering, auth short-circuit, and adopt-after-timeout."""
 
+import json
+
 import pytest
 import redis
 from fastapi.testclient import TestClient
@@ -254,3 +256,125 @@ def test_rule_category_rides_on_the_write(pipeline, redis_url, db_session, stub_
     creates = stub_mcp.calls_named("propose_create_transaction")
     assert creates[0]["category_id"] == "cat-1"
     assert stub_mcp.transactions[0]["category_id"] == "cat-1"
+
+
+# --- #19: notifications and token episodes on the write path ---
+
+
+@pytest.fixture
+def pushes(monkeypatch, tmp_path):
+    """Record every push to a file: the RQ worker forks a child per job, so
+    an in-memory record never reaches the test. Returns a reader."""
+    path = tmp_path / "pushes.jsonl"
+
+    def record(title, body, priority, click):
+        with open(path, "a") as fh:
+            fh.write(json.dumps([title, body, priority, click]) + "\n")
+
+    def read():
+        if not path.exists():
+            return []
+        return [tuple(json.loads(line)) for line in path.read_text().splitlines()]
+
+    monkeypatch.setattr(app.notify, "push", record)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://sms.example.lan")
+    return read
+
+
+def test_auth_failure_fires_token_expired_once_per_episode(
+    pipeline, redis_url, db_session, stub_mcp, pushes
+):
+    client, _ = pipeline
+    stub_mcp.auth_fail = True
+
+    # Two messages, both dead-lettered at once: the event fires once per
+    # episode, and a 401 sends only "Token expired", never a dead letter.
+    forward_sms(client, TOKEN, BODY)
+    forward_sms(client, TOKEN, BODY.replace("500.00", "400.00"))
+    run_one_job_cycle(redis_url)
+
+    assert db_session.query(Write).filter(Write.status == "dead").count() == 2
+    fired = pushes()
+    assert len([p for p in fired if p[0] == "Securo token expired"]) == 1
+    assert not [p for p in fired if p[0].startswith("Dead letter")]
+
+
+def test_token_expired_fires_again_after_the_token_works(
+    pipeline, redis_url, db_session, stub_mcp, pushes
+):
+    client, _ = pipeline
+    stub_mcp.auth_fail = True
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+    assert len([p for p in pushes() if p[0] == "Securo token expired"]) == 1
+
+    # The token works again: a successful MCP call clears the episode.
+    stub_mcp.auth_fail = False
+    forward_sms(client, TOKEN, BODY.replace("500.00", "300.00"))
+    run_one_job_cycle(redis_url)
+    assert db_session.query(Write).filter(Write.status == "succeeded").count() == 1
+
+    # A later 401 is a fresh episode: it fires again.
+    stub_mcp.auth_fail = True
+    forward_sms(client, TOKEN, BODY.replace("500.00", "200.00"))
+    run_one_job_cycle(redis_url)
+    assert len([p for p in pushes() if p[0] == "Securo token expired"]) == 2
+
+
+def test_exhausted_write_fires_dead_letter_with_fixed_reason(
+    pipeline, redis_url, db_session, stub_mcp, pushes
+):
+    client, _ = pipeline
+    stub_mcp.fail_create_times = 99
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    write = db_session.query(Write).one()
+    assert write.status == "dead"
+    letters = [p for p in pushes() if p[0].startswith("Dead letter")]
+    assert len(letters) == 1
+    title, body, priority, click = letters[0]
+    assert priority == "max"
+    # The reason is the fixed class of the stub's HTTP 500, never raw text.
+    assert body == "Securo write failed 3 of 3 times: HTTP 5xx."
+    assert click == f"https://sms.example.lan/?item=w{write.id}"
+
+
+def test_manual_retry_keeps_the_adopt_check_and_gets_fresh_attempts(
+    pipeline, redis_url, db_session, stub_mcp
+):
+    client, _ = pipeline
+    # The first attempt times out server-side after the row was created; the
+    # next three attempts hit server errors, so the write dead-letters with
+    # the timed-out attempt already reached Securo.
+    stub_mcp.timeout_create_times = 1
+    stub_mcp.timeout_sleep = 1.0
+    stub_mcp.fail_create_times = 3
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    write = db_session.query(Write).one()
+    assert write.status == "dead"
+    assert stub_mcp.calls_named("propose_create_transaction") != [], "the timed-out attempt reached Securo"
+
+    # Retry gives a fresh 3 attempts; the prior error keeps the adopt check
+    # on, so the retry finds the existing transaction: no duplicate create.
+    creates_before = len(stub_mcp.calls_named("propose_create_transaction"))
+    assert app.jobs.reset_write_for_retry(db_session, write.message_id) is True
+    # The route commits the reset through its session context before the
+    # worker sees it; mirror that here.
+    db_session.commit()
+    app.jobs.enqueue_write(write.message_id)
+    run_one_job_cycle(redis_url)
+
+    # The fixture session is long-lived: expire it so the query reads the
+    # worker's committed row, not the identity map's stale copy.
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert write.status == "succeeded"
+    assert write.securo_transaction_id == "txn-1"
+    assert len(stub_mcp.calls_named("propose_create_transaction")) == creates_before, (
+        "the retry adopted the existing transaction instead of creating a duplicate"
+    )

@@ -63,7 +63,7 @@ class Write(Base):
     # One write row per message: the Securo delivery record for that SMS.
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), unique=True)
     securo_transaction_id: Mapped[Optional[str]] = mapped_column(Text)
-    # pending, succeeded, dead.
+    # pending, succeeded, dead, discarded (owner discard, #19).
     status: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
@@ -83,6 +83,9 @@ class LlmParse(Base):
     # Parse attempts mirror the writes table: retry three times, then dead.
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
+    # Owner marks (#19): "discarded" (dead-lettered parse) or "dismissed"
+    # (Unparsed SMS); null while the row is active. Free text, no enum.
+    status: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
