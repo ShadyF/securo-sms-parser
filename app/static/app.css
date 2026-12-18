@@ -383,7 +383,7 @@ input, textarea { font: inherit; color: inherit; }
 .kv .why.bad { color: var(--bad); } .kv .why.amb { color: var(--amb); }
 
 /* Provider chain: ordered, because the order decides which provider runs. */
-.chain { display: grid; gap: .5rem; }
+.chain { display: grid; gap: .5rem; list-style: none; padding: 0; }
 .pv { border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); }
 .pv.on { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); background: color-mix(in srgb, var(--ok) 6%, var(--pan)); }
 .pv.off { background: transparent; border-style: dashed; }
