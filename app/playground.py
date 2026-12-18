@@ -108,14 +108,22 @@ def _run_test(session, sender: str, body: str, regex: str) -> dict:
     return test
 
 
-def _save_ok(body: str, regex: str, llm_kind: str) -> bool:
-    """Save is enabled only when the regex matches the pasted SMS.
+def _save_ok(body: str, regex: str, llm_kind: str, account_id: str) -> bool:
+    """Save is enabled only when the regex matches the pasted SMS and an
+    account is picked.
 
-    User decision on #17: save is blocked until the regex matches, and a
-    declined answer can never become a rule. The complexity cap runs first:
-    Python re has no timeout, so a pathological pattern must not execute.
+    User decision on #17: save is blocked until the regex matches, a declined
+    answer can never become a rule, and no account is ever preselected (a
+    silent default could send real transactions to the wrong account). The
+    complexity cap runs first: Python re has no timeout, so a pathological
+    pattern must not execute.
     """
-    if not body.strip() or llm_kind == "declined" or not regex.strip():
+    if (
+        not body.strip()
+        or llm_kind == "declined"
+        or not regex.strip()
+        or not account_id.strip()
+    ):
         return False
     message, _hint = validate_regex_with_hint(regex)
     if message:
@@ -174,7 +182,7 @@ def _context(request: Request, session, **overrides) -> dict:
     ctx["join_position"] = ctx["rule_count"] + 1
     ctx["groups"] = group_lines(regex)
     ctx["test"] = _run_test(session, sender, body, regex)
-    ctx["save_ok"] = _save_ok(body, regex, ctx["llm_kind_value"])
+    ctx["save_ok"] = _save_ok(body, regex, ctx["llm_kind_value"], ctx["account_value"])
     return ctx
 
 
@@ -356,6 +364,9 @@ def save(
                     "Adjust the regex or paste different SMS text."
                 )
             # The picker lists are live; stale ids must not save (as #14).
+            # No account is preselected, so an empty pick is a user error.
+            if not account_id.strip():
+                raise RuleError("Securo account is required.")
             if acc_ok and account_id not in {a["id"] for a in accounts}:
                 raise RuleError("Securo account is required.")
             if cat_ok and category_id and category_id not in {c["id"] for c in categories}:

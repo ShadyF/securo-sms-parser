@@ -15,6 +15,9 @@
     <label class="fld"><span>Securo account</span>
       {% if acc_ok %}
       <select class="inp" name="account_id">
+        {# No silent default: a wrong account would send real transactions
+           somewhere they were not meant to go (user decision on #17). #}
+        <option value="" {% if not account_value %}selected{% endif %}>Choose an account</option>
         {% for a in accounts %}
         <option value="{{ a['id'] }}" {% if a['id'] == account_value %}selected{% endif %}>{{ a['name'] }}</option>
         {% endfor %}

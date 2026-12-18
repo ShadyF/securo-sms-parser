@@ -12,6 +12,15 @@
     <span class="badge mut">Not run</span>
     {% endif %}
   </div>
+  {# The shadow warning lives with the live test (user decision on #17): a new
+     rule joins at the end, so an earlier matching rule would fire first. #}
+  {% if test.shadow %}
+  <div class="verr warn" role="status">
+    <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+    <strong>Rule {{ test.shadow }} already matches this SMS.</strong>
+    <p>The new rule joins at the end, so rule {{ test.shadow }} fires first and this one would never run. Adjust the regex or paste different SMS text.</p>
+  </div>
+  {% endif %}
   {% if t.state == 'match' %}
   <p class="box">{{ t.html }}</p>
   {% if t.legend %}

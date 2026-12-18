@@ -306,7 +306,7 @@ def test_save_gate_cap_runs_before_matching(monkeypatch):
         raise AssertionError("a capped regex was executed")
 
     monkeypatch.setattr(pg.re, "search", boom)
-    assert pg._save_ok(BODY, NESTED, "") is False
+    assert pg._save_ok(BODY, NESTED, "", "acct-1") is False
 
 
 def test_test_endpoint_empty_regex_shows_help(client):
@@ -319,17 +319,40 @@ def test_test_endpoint_empty_regex_shows_help(client):
 
 def test_shadow_warning_names_the_earlier_rule(client, db_session):
     # Decision: when an earlier rule of the sender already matches the SMS,
-    # warn and name that rule.
+    # warn and name that rule, as a visible amber block near the live test.
     _seed_rules(db_session, count=1)
     body = client.post(
         "/rules/playground/test",
         data={"sender": "ALERTS-BANK", "body": BODY, "regex": REGEX},
     ).text
     assert "already matches this SMS" in body
-    assert "rule 1" in body
+    assert "Rule 1" in body
+    assert 'class="verr warn"' in body
+
+
+def test_empty_page_offers_account_placeholder_and_regex_heading(client):
+    # No silent account default: the design's placeholder is the first option
+    # until the LLM suggests one or the user picks. Section 2 keeps its
+    # numbered heading next to the proposal badge.
+    body = client.get("/rules/playground").text
+    assert ">Choose an account</option>" in body
+    assert '<span class="n">2</span><h3>Regex</h3>' in body
 
 
 # --- Save -------------------------------------------------------------------
+
+
+def test_save_blocked_without_account(client, db_session):
+    # The placeholder is not a pick: save stays refused until an account id
+    # reaches the route.
+    _seed_rules(db_session, count=1)
+    resp = client.post(
+        "/rules/playground/save",
+        data={"sender": "ALERTS-BANK", "body": BODY, "regex": REGEX,
+              "rule_type": "outflow"},
+    )
+    assert resp.status_code == 422
+    assert "Securo account is required." in resp.text
 
 
 def test_save_appends_rule_at_end_and_redirects(client, db_session):

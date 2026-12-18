@@ -6,4 +6,4 @@
 {% import "_playground_bar.html" as pg_bar %}
 {% set note %}Proposed from this SMS and the {{ rule_count }} {{ 'rule' if rule_count == 1 else 'rules' }} {{ sender_value }} already has.{% endset %}
 {{ pg_act.act(provider, body_value, proposal_value, sender_value, rule_count, note, ' hx-swap-oob="true"') }}
-{{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, test.shadow, llm_kind_value == 'declined', ' hx-swap-oob="true"') }}
+{{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, llm_kind_value == 'declined', ' hx-swap-oob="true"') }}

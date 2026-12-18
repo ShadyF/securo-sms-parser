@@ -29,7 +29,7 @@
     </div>
   </form>
   {% import "_playground_bar.html" as pg_bar %}
-  {{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, test.shadow, llm_kind_value == 'declined') }}
+  {{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, llm_kind_value == 'declined') }}
 </section>
 <script>
 /* Client behaviour, all delegated so it survives the oob swaps:

@@ -1,6 +1,6 @@
 {# The sticky action bar. Save is enabled only when the regex matches the
    pasted SMS (user decision on #17); the bar says why when it is not. #}
-{% macro bar(body_present, regex_present, sender, join_position, save_ok, error, shadow, declined, oob="") -%}
+{% macro bar(body_present, regex_present, sender, join_position, save_ok, error, declined, oob="") -%}
 <footer class="bar" id="pg-bar"{{ oob | safe }}>
   {%- if not body_present %}
   <p>Paste an SMS to start</p>
@@ -9,8 +9,7 @@
   {%- else %}
   <p>New rule for <b>{{ sender }}</b> · joins at position {{ join_position }}
     {%- if error %} · fix the regex to save
-    {%- elif not save_ok %} · <span class="w">the regex does not match the pasted SMS</span>{% endif %}
-    {%- if shadow %} · rule {{ shadow }} already matches this SMS{% endif %}</p>
+    {%- elif not save_ok %} · <span class="w">the regex does not match the pasted SMS</span>{% endif %}</p>
   {%- endif %}
   {%- if body_present or regex_present %}
   <a class="btn" href="/rules/playground{% if sender %}?sender={{ sender | urlencode }}{% endif %}">Discard</a>

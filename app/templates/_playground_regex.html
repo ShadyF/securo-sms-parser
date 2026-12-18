@@ -4,6 +4,7 @@
    out of band while typing keeps focus in the textarea. #}
 {% macro regex_head(proposal_value, regex_value, oob="") -%}
 <div class="sec-h" id="pg-regex-head"{{ oob | safe }}>
+  <span class="n">2</span><h3>Regex</h3>
   {% set source = 'proposal' if proposal_value and regex_value == proposal_value else ('edited' if proposal_value and regex_value else ('hand' if regex_value else none)) %}
   {% if source == 'proposal' %}<span class="badge blu">LLM proposal</span>
   {% elif source == 'edited' %}<span class="badge">Edited</span><span class="sp"></span>
