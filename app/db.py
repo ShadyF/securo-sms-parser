@@ -14,7 +14,7 @@ _session_factory = None
 def get_engine():
     global _engine
     if _engine is None:
-        _engine = create_engine(config.database_url())
+        _engine = create_engine(config.database_url(), connect_args={"prepare_threshold": None})
     return _engine
 
 
