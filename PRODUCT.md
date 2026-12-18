@@ -36,7 +36,7 @@ Rules handle the routine, the LLM handles the new, and the human only approves. 
 - Regex rules validate on save (compile + complexity cap); LLM suggestions get the same check and need approval before going live.
 - Terminology is fixed in GLOSSARY.md: SMS rule, Duplicate, Format variation, Unparsed SMS.
 - Single user; no multi-tenant assumptions.
-- Undecided: nothing material — visual world is open (this repo has no visual authority yet).
+- Visual direction: Triage variant of the design prototype chosen 2026-12-18 — dark mail-client split pane (exception queue left, detail with regex history test right, sticky approve bar). Prototype set: branch `prototype/frontend-designs`.
 
 ## Evidence on Hand
 
