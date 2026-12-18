@@ -16,26 +16,41 @@ MAX_CAPTURE_GROUPS = 12
 
 def validate_regex(pattern: str) -> str | None:
     """Return a clear error message, or None when the pattern is usable."""
+    return _analyze(pattern)[0]
+
+
+def validate_regex_with_hint(pattern: str) -> tuple[str | None, str | None]:
+    """Return (message, fix hint); both None when the pattern is usable."""
+    return _analyze(pattern)
+
+
+def _analyze(pattern: str) -> tuple[str | None, str | None]:
+    """One pass producing (error message, fix hint), or (None, None)."""
     # Length cap first: it is cheap and rejects runaway patterns before any
     # analysis.
     if len(pattern) > MAX_PATTERN_LENGTH:
         return (
             f"Regex exceeds the {MAX_PATTERN_LENGTH}-character limit "
-            f"({len(pattern)} characters)."
+            f"({len(pattern)} characters).",
+            "Shorten the regex; a bank alert is one line.",
         )
 
     # The pattern must compile; the engine compiles it again at match time.
     try:
         compiled = re.compile(pattern)
     except re.error as exc:
-        return f"Regex is invalid: {exc}"
+        return (
+            f"Regex is invalid: {exc}",
+            "Check the syntax — every ( needs a matching ).",
+        )
 
     # Each capture group costs memory at match time and a slot in the
     # mapping; far more than the spec's group set means not a rule.
     if compiled.groups > MAX_CAPTURE_GROUPS:
         return (
             f"Regex has {compiled.groups} capture groups; "
-            f"the limit is {MAX_CAPTURE_GROUPS}."
+            f"the limit is {MAX_CAPTURE_GROUPS}.",
+            "Use fewer capture groups; the field mapping needs only a handful.",
         )
 
     # A quantifier applied to a group that itself contains a quantifier is
@@ -44,9 +59,11 @@ def validate_regex(pattern: str) -> str | None:
     if span is not None:
         return (
             f"Nested quantifiers are not allowed (catastrophic backtracking "
-            f"risk): {span}"
+            f"risk): {span}",
+            "Remove the repeat around the group, for example [\\d,]+ instead "
+            "of (\\d+,?)+.",
         )
-    return None
+    return (None, None)
 
 
 def _quantified_group_span(pattern: str) -> str | None:

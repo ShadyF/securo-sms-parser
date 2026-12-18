@@ -10,13 +10,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Rule
-from app.regex_validation import validate_regex
+from app.regex_validation import validate_regex_with_hint
 
 RULE_TYPES = ("outflow", "inflow")
 
 
 class RuleError(ValueError):
     """A rule input refusal; the message is shown to the user as-is."""
+
+    def __init__(self, message: str, hint: str | None = None):
+        super().__init__(message)
+        # An optional one-line fix hint the error box shows under the message.
+        self.hint = hint
 
 
 def create_rule(
@@ -113,9 +118,9 @@ def _validate_inputs(sender: str, regex: str, account_id: str, rule_type: str) -
         raise RuleError("Securo account is required.")
     if rule_type not in RULE_TYPES:
         raise RuleError(f"Type must be one of: {', '.join(RULE_TYPES)}.")
-    error = validate_regex(regex)
-    if error:
-        raise RuleError(error)
+    message, hint = validate_regex_with_hint(regex)
+    if message:
+        raise RuleError(message, hint)
 
 
 def _next_position(session: Session, sender: str) -> int:

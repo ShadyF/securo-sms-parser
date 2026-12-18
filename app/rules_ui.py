@@ -135,6 +135,7 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "groups": [],
         "join_position": 1,
         "rule_pos": None,
+        "hint": None,
         "max_len": MAX_PATTERN_LENGTH,
         "max_groups": MAX_CAPTURE_GROUPS,
     }
@@ -209,6 +210,7 @@ def save_new_rule(
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
+                hint=exc.hint,
                 join_position=len(ctx["rules"]) + 1,
             )
             return templates.TemplateResponse(
@@ -263,6 +265,7 @@ def save_edit_rule(
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
+                hint=exc.hint,
             )
             return templates.TemplateResponse(
                 request, "_rules_list_response.html", ctx, status_code=422
