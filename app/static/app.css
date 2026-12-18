@@ -173,7 +173,7 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .inp:focus { outline: 2px solid var(--amb); outline-offset: -1px; border-color: transparent; }
 .fld .hint { color: var(--mut); font-size: .75rem; }
 .trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) auto; gap: .9rem; align-items: start; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: .4rem; background: var(--pan); padding: .15rem; gap: .15rem; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: .4rem; background: var(--pan); padding: .15rem; gap: .15rem; }
 .seg label { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: .3rem; color: var(--mut); font-size: .8125rem; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .seg label.on { background: var(--rai); color: var(--tx); }
@@ -193,8 +193,8 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .limits { color: var(--mut); font-size: .75rem; }
 
 /* Sticky action bar at the foot of the detail pane while a rule is open. */
-.bar { display: flex; align-items: center; gap: .6rem; padding: .7rem 1.5rem; border-top: 1px solid var(--line); background: var(--pan); }
-.bar p { flex: 1; color: var(--mut); font-size: .8125rem; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .7rem 1.5rem; border-top: 1px solid var(--line); background: var(--pan); }
+.bar p { flex: 1 1 16rem; color: var(--mut); font-size: .8125rem; }
 .bar p b { color: var(--tx); font-weight: 500; }
 
 /* ===== Suggestion inbox (#18), from the approved design ===== */
@@ -295,3 +295,13 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .calm { margin: auto; text-align: center; display: grid; gap: .35rem; color: var(--mut); font-size: .8125rem; }
 .calm strong { color: var(--tx); font-size: .9375rem; font-weight: 600; }
 .calm .i { margin: 0 auto .3rem; width: 1.6rem; height: 1.6rem; color: var(--ok); }
+
+/* Narrow pane (#19 review): Type and Category stack before their controls
+   overlap; the approve bar's text keeps a readable measure instead of a
+   tall column. */
+@media (max-width: 70rem) {
+  .trio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@media (max-width: 44rem) {
+  .trio { grid-template-columns: minmax(0, 1fr); }
+}
