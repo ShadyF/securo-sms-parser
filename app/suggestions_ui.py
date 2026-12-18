@@ -809,7 +809,7 @@ def _token_detail_context(session) -> Optional[dict]:
                 "kind": "Write job",
                 "label": label,
                 "key": f"w{write.id}",
-                "now": "dead · stopped at once" if AUTH_MARK in (write.last_error or "") else f"dead · {write.attempts} of {jobs.MAX_ATTEMPTS}",
+                "now": "stopped at once" if AUTH_MARK in (write.last_error or "") else f"{write.attempts} of {jobs.MAX_ATTEMPTS} attempts",
                 "sort": (message.received_at, write.id),
             }
         )
@@ -825,7 +825,7 @@ def _token_detail_context(session) -> Optional[dict]:
                 "kind": "LLM parse job",
                 "label": f"{message.sender} · LLM parse",
                 "key": f"p{parse.id}",
-                "now": "dead · stopped at once" if AUTH_MARK in (parse.last_error or "") else f"dead · {parse.attempts} of {jobs.MAX_ATTEMPTS}",
+                "now": "stopped at once" if AUTH_MARK in (parse.last_error or "") else f"{parse.attempts} of {jobs.MAX_ATTEMPTS} attempts",
                 "sort": (message.received_at, parse.id),
             }
         )
