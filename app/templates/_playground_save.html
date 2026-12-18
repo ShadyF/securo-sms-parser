@@ -50,10 +50,10 @@
     </label>
     <div class="fld"><span>Type</span>
       <div class="seg" role="radiogroup">
-        <label class="{{ 'on' if type_value == 'outflow' else '' }}">
+        <label>
           <input type="radio" name="rule_type" value="outflow" {% if type_value == 'outflow' %}checked{% endif %}>
           <svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Outflow</label>
-        <label class="{{ 'on' if type_value == 'inflow' else '' }}">
+        <label>
           <input type="radio" name="rule_type" value="inflow" {% if type_value == 'inflow' %}checked{% endif %}>
           <svg class="i" aria-hidden="true"><use href="#i-in"/></svg>Inflow</label>
       </div>

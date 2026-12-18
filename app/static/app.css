@@ -176,7 +176,9 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: .4rem; background: var(--pan); padding: .15rem; gap: .15rem; }
 .seg label { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: .3rem; color: var(--mut); font-size: .8125rem; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg label.on { background: var(--rai); color: var(--tx); }
+/* The highlight must follow the checked radio, not a render-time class:
+   a click checks the radio but nothing re-renders, so :has() carries the state. */
+.seg label:has(input:checked) { background: var(--rai); color: var(--tx); }
 
 /* Named groups found in the regex and what each one fills on the Securo write. */
 .groups { display: flex; flex-wrap: wrap; gap: .35rem 1rem; font-size: .8125rem; color: var(--mut); }
