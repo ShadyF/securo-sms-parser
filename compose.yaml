@@ -1,0 +1,58 @@
+# Postgres + Redis run by default for dev and tests.
+# Full stack (web + worker from one image) behind the "app" profile:
+#   docker compose --profile app up --build
+name: securo-sms-parser
+
+x-app: &app
+  build: .
+  image: securo-sms-parser:dev
+  environment:
+    DATABASE_URL: postgresql+psycopg://securo:securo@postgres:5432/securo
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: securo
+      POSTGRES_PASSWORD: securo
+      POSTGRES_DB: securo
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securo -d securo"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  web:
+    <<: *app
+    profiles: [app]
+    ports:
+      - "127.0.0.1:18000:8000"
+
+  worker:
+    <<: *app
+    profiles: [app]
+    command: worker
+
+volumes:
+  postgres-data:

@@ -1,0 +1,11 @@
+{
+    "name": "securo-sms-parser",
+    "image": "mcr.microsoft.com/devcontainers/python:3.13-trixie",
+    "customizations": {
+        "jetbrains": {
+            "backend": "PyCharm"
+        }
+    },
+    "postCreateCommand": "curl -LsSf https://astral.sh/uv/install.sh | sh && uv sync",
+    "forwardPorts": [8000]
+}
