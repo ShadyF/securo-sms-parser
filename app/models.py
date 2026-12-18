@@ -1,4 +1,4 @@
-"""ORM models for the pipeline tables. Migrations 0002-0003 own the schema.
+"""ORM models for the pipeline tables. Migrations 0002-0004 own the schema.
 
 Status columns are free text: later tickets add statuses without migrations.
 """
@@ -6,7 +6,7 @@ Status columns are free text: later tickets add statuses without migrations.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -64,3 +64,43 @@ class Write(Base):
     status: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
+
+class LlmParse(Base):
+    __tablename__ = "llm_parses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # One parse row per message: the LLM output for that SMS.
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), unique=True)
+    provider: Mapped[Optional[str]] = mapped_column(Text)
+    # The LLM answer as JSON; shape per the contract in app/llm.py.
+    parsed: Mapped[Optional[dict]] = mapped_column(JSON)
+    # format_variation, new; null for outcomes without a transaction verdict.
+    verdict: Mapped[Optional[str]] = mapped_column(Text)
+    # Parse attempts mirror the writes table: retry three times, then dead.
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Suggestion(Base):
+    __tablename__ = "suggestions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    parse_id: Mapped[int] = mapped_column(ForeignKey("llm_parses.id"))
+    proposed_regex: Mapped[str] = mapped_column(Text)
+    # Securo account id; null when the LLM proposed nothing that fits, the
+    # owner picks at approval (spec #11). Never a literal in code or docs.
+    suggested_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    # outflow, inflow, refund: what kind of write the suggestion proposes.
+    suggested_type: Mapped[str] = mapped_column(Text)
+    # Existing category name; empty when nothing fits (the proposed new name
+    # rides in the parse's JSON).
+    suggested_category: Mapped[Optional[str]] = mapped_column(Text)
+    verdict: Mapped[Optional[str]] = mapped_column(Text)
+    # pending, approved, rejected (approval is a later ticket).
+    status: Mapped[str] = mapped_column(Text)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

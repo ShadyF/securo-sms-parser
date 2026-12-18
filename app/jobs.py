@@ -11,16 +11,18 @@ import redis
 from rq import Queue, Retry
 
 import app.config as config
+from app import llm
 from app.db import db_session
-from app.models import Message, Rule, Write
+from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.rules_engine import find_transaction
 from app.securo_mcp import McpAuthError, McpClient, McpError
 
 # Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
 # gives one initial attempt plus three retries; the fourth failure marks the
-# write row dead.
+# row dead. The same counts apply to parse jobs and their llm_parses row.
 RETRY_COUNT = 3
 MAX_WRITE_ATTEMPTS = RETRY_COUNT + 1
+MAX_PARSE_ATTEMPTS = RETRY_COUNT + 1
 # Seconds between retries; tests lower this to 0 so burst runs stay fast.
 JOB_RETRY_BACKOFF = 10
 
@@ -56,15 +58,122 @@ def parse_message(message_id: int) -> None:
             # Duplicates are stored but never reprocessed.
             return
 
-        transaction = _find_transaction(session, message)
+        # The rules feed both the engine and the LLM prompt.
+        rules = session.query(Rule).filter(Rule.sender == message.sender).all()
+        transaction = find_transaction(rules, message.body)
         if transaction is None:
-            # No rule matched. The LLM fallback is a later ticket; the message
-            # stays accepted for now.
+            # No rule matched: the LLM fallback parses it (#15). The fallback
+            # never writes to Securo; it stores a suggestion for approval.
+            _llm_fallback(session, message, rules)
             return
 
         message.status = "parsed"
 
     enqueue_write(message_id)
+
+
+def _llm_fallback(session, message, rules) -> None:
+    """Rule miss: parse through the LLM chain and store a pending suggestion.
+
+    Inputs per spec #11: the SMS body, the sender's existing rules, and
+    Securo's category list (fetched via MCP). The first configured provider
+    wins; unconfigured ones are skipped by config.llm_providers(). Failures
+    retry three times, then dead-letter like a write job (#13 pattern); the
+    dead-letter notification itself lands in a later ticket (#19).
+    """
+    providers = config.llm_providers()
+
+    # One parse row per message, reused across retries. The attempt counts
+    # before the call so a crash mid-call stays visible (writes pattern).
+    parse = (
+        session.query(LlmParse)
+        .filter(LlmParse.message_id == message.id)
+        .one_or_none()
+    )
+    if parse is None:
+        parse = LlmParse(message_id=message.id, attempts=0)
+        session.add(parse)
+    parse.attempts += 1
+    attempts = parse.attempts
+    session.commit()
+
+    if not providers:
+        # No provider configured: retrying cannot fix the environment.
+        parse.last_error = "no LLM provider configured"
+        message.status = "unparsed"
+        session.commit()
+        return
+
+    try:
+        provider = providers[0]
+        # Securo reference lists classify the parse against (spec #11).
+        client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
+        # Securo's category and account lists feed the LLM prompt (#11 spec).
+        categories = client.call_tool("list_categories", {}).get("items") or []
+        accounts = client.call_tool("list_accounts", {}).get("items") or []
+        messages = llm.build_messages(message, rules, categories, accounts)
+        result = llm.parse_answer(llm.chat(provider, messages))
+    except McpAuthError as exc:
+        # An expired Securo JWT cannot be fixed by retrying: dead-letter at
+        # once, mirroring the write path.
+        parse.last_error = str(exc)
+        message.status = "unparsed"
+        session.commit()
+        return
+    except Exception as exc:
+        parse.last_error = str(exc)
+        if attempts >= MAX_PARSE_ATTEMPTS:
+            # Retries exhausted: the message dead-letters as unparsed.
+            message.status = "unparsed"
+        session.commit()
+        raise
+
+    # Refunds are written as negative amounts: the sign is enforced here so a
+    # positive amount in the answer cannot produce a positive write (#15).
+    kind = result.get("kind")
+    amount = result.get("amount")
+    if kind == "refund" and isinstance(amount, (int, float)) and amount > 0:
+        result["amount"] = -amount
+
+    # Only the two transaction verdicts are verdicts; other outcomes record
+    # the LLM output but leave the verdict column empty.
+    verdict = result.get("verdict")
+    if verdict not in ("format_variation", "new"):
+        verdict = None
+
+    parse.provider = provider["name"]
+    parse.parsed = result
+    parse.verdict = verdict
+    parse.last_error = None
+
+    if kind == "declined":
+        # Declined-transaction notice: labeled, no write, no rule, no
+        # notification (#15). The parse row keeps the LLM output for tracing.
+        message.status = "skipped_declined"
+    elif verdict is None:
+        # The LLM could not parse the message (verdict unparseable, or no
+        # transaction kind): stored and never written (spec #11 flow step 5).
+        message.status = "unparsed"
+    else:
+        # Category must name an existing Securo category; the proposed new
+        # name (when nothing fits) rides in the parse JSON.
+        category = result.get("category")
+        category_names = {item.get("name") for item in categories}
+        account_ids = {
+            item.get("name"): item.get("id") for item in accounts if item.get("name")
+        }
+        session.add(
+            Suggestion(
+                parse_id=parse.id,
+                proposed_regex=result.get("proposed_regex") or "",
+                suggested_account_id=account_ids.get(result.get("account")),
+                suggested_type=kind,
+                suggested_category=category if category in category_names else "",
+                verdict=verdict,
+                status="pending",
+            )
+        )
+        message.status = "suggestion"
 
 
 def write_message(message_id: int) -> None:

@@ -11,6 +11,8 @@ def test_pipeline_tables_exist_after_migrations(engine):
     tables = set(inspect(engine).get_table_names())
 
     assert {"messages", "rules", "writes"} <= tables
+    # The LLM fallback tables (#15).
+    assert {"llm_parses", "suggestions"} <= tables
 
 
 def test_messages_table_fields(engine):
@@ -40,3 +42,28 @@ def test_writes_table_fields(engine):
         "attempts",
         "last_error",
     } <= _columns(engine, "writes")
+
+
+def test_llm_parses_table_fields(engine):
+    assert {
+        "id",
+        "message_id",
+        "provider",
+        "parsed",
+        "verdict",
+        "created_at",
+    } <= _columns(engine, "llm_parses")
+
+
+def test_suggestions_table_fields(engine):
+    assert {
+        "id",
+        "parse_id",
+        "proposed_regex",
+        "suggested_account_id",
+        "suggested_type",
+        "suggested_category",
+        "verdict",
+        "status",
+        "decided_at",
+    } <= _columns(engine, "suggestions")

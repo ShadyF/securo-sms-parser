@@ -5,6 +5,7 @@ deployment (homelab SOPS), never from files in this repo.
 """
 
 import os
+from typing import Optional
 
 
 def database_url() -> str:
@@ -33,3 +34,49 @@ def securo_mcp_url() -> str:
 
 def securo_mcp_token() -> str:
     return os.environ["SECURO_MCP_TOKEN"]
+
+
+# OpenRouter serves an OpenAI-compatible API at a fixed base URL; the spec's
+# Configuration table (#11) names only its key and model.
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def _configured(name: str) -> Optional[str]:
+    # Empty counts as unconfigured: a blank env var must not select a provider.
+    value = os.environ.get(name, "")
+    return value if value else None
+
+
+def llm_providers() -> list[dict]:
+    """Configured LLM providers in spec order (#11 chain); first wins."""
+    providers = []
+
+    key = _configured("LLM_OPENROUTER_API_KEY")
+    model = _configured("LLM_OPENROUTER_MODEL")
+    if key and model:
+        providers.append(
+            {
+                "name": "openrouter",
+                "base_url": OPENROUTER_BASE_URL,
+                "api_key": key,
+                "model": model,
+            }
+        )
+
+    base = _configured("LLM_OPENAI_BASE_URL")
+    key = _configured("LLM_OPENAI_API_KEY")
+    model = _configured("LLM_OPENAI_MODEL")
+    if base and key and model:
+        providers.append(
+            {"name": "openai", "base_url": base, "api_key": key, "model": model}
+        )
+
+    base = _configured("LLM_SECURO_BASE_URL")
+    key = _configured("LLM_SECURO_API_KEY")
+    model = _configured("LLM_SECURO_MODEL")
+    if base and key and model:
+        providers.append(
+            {"name": "securo", "base_url": base, "api_key": key, "model": model}
+        )
+
+    return providers

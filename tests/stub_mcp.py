@@ -6,6 +6,9 @@ Argument and result shapes mirror Securo's real MCP tools (securo-finance/
 securo backend/mcp_server/tools: propose_create_transaction,
 propose_update_transaction, propose_create_payee, list_payees,
 list_transactions), including the validation errors the real tools return.
+The category and account tools (list_categories, list_accounts) are assumed
+shapes (#15): verify the real names and arguments against the Securo MCP
+server before deploy.
 """
 
 import asyncio
@@ -35,6 +38,9 @@ class StubState:
         self.fail_update_times = 0
         self.payees: list[dict] = []
         self.transactions: list[dict] = []
+        # Securo reference lists the LLM fallback classifies against (#15).
+        self.categories: list[dict] = []
+        self.accounts: list[dict] = []
         self._txn_seq = 0
         self._payee_seq = 0
 
@@ -180,4 +186,8 @@ def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
             "transaction_id": txn_id,
             "applied": True,
         }
+    if name == "list_categories":
+        return {"items": state.categories}
+    if name == "list_accounts":
+        return {"items": state.accounts}
     return {"error": f"unknown tool {name}"}

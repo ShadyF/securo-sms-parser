@@ -77,7 +77,7 @@ def db_session(engine):
 
     # Truncate so tests never see rows from earlier tests or earlier runs.
     with engine.connect() as conn:
-        conn.execute(text("TRUNCATE writes, messages, rules CASCADE"))
+        conn.execute(text("TRUNCATE writes, llm_parses, suggestions, messages, rules CASCADE"))
         conn.commit()
 
     session = Session(engine)
@@ -85,5 +85,5 @@ def db_session(engine):
     session.close()
 
     with engine.connect() as conn:
-        conn.execute(text("TRUNCATE writes, messages, rules CASCADE"))
+        conn.execute(text("TRUNCATE writes, llm_parses, suggestions, messages, rules CASCADE"))
         conn.commit()

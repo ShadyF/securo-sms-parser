@@ -129,8 +129,10 @@ def test_no_matching_rule_writes_nothing(pipeline, redis_url, db_session, stub_m
     forward_sms(client, body="synthetic unrelated alert")
     run_one_job_cycle(redis_url)
 
+    # Rule miss falls through to the LLM fallback (#15); with no provider
+    # configured the message dead-letters unparsed — never written.
     assert stub_mcp.calls == []
-    assert db_session.query(Message).one().status == "accepted"
+    assert db_session.query(Message).one().status == "unparsed"
 
 
 def test_write_failures_retry_three_times_then_succeed(pipeline, redis_url, db_session, stub_mcp):
