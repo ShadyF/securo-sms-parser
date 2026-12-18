@@ -14,21 +14,21 @@ def test_pipeline_tables_exist_after_migrations(engine):
 
 
 def test_messages_table_fields(engine):
-    assert {"id", "sender", "body", "received_at", "status"} <= _columns(engine, "messages")
-
-
-def test_rules_table_fields(engine):
     assert {
         "id",
         "sender",
-        "position",
-        "regex",
-        "type",
-        "account_id",
-        "to_account_id",
-        "fx_fee_percent",
-        "account_currency",
-    } <= _columns(engine, "rules")
+        "body",
+        "received_at",
+        "status",
+        "enqueued_at",
+    } <= _columns(engine, "messages")
+
+
+def test_rules_table_fields(engine):
+    # fx_fee_percent is gone: amounts are written as captured (#11 decision).
+    columns = _columns(engine, "rules")
+    assert {"id", "sender", "position", "regex", "type", "account_id", "to_account_id", "account_currency"} <= columns
+    assert "fx_fee_percent" not in columns
 
 
 def test_writes_table_fields(engine):

@@ -1,10 +1,12 @@
 """Securo MCP client: JSON-RPC tools/call over HTTP with a bearer token.
 
-The tool contract (names, argument and result shapes) is verified against a stub
-server in tests; the real Securo endpoint is never contacted from this repo.
+The tool contract (names, argument and result shapes) is verified against a
+stub server in tests that mirrors Securo's real MCP tools; the real Securo
+endpoint is never contacted from this repo.
 """
 
 import json
+from typing import Optional
 
 import httpx
 
@@ -15,6 +17,12 @@ MCP_TIMEOUT = 10.0
 
 class McpError(Exception):
     """The MCP server answered with an error (retryable)."""
+
+    def __init__(self, message: str, payload: Optional[dict] = None):
+        super().__init__(message)
+        # Tool results can carry their own error detail (e.g.
+        # duplicate_payee_name); callers that need it read .payload.
+        self.payload = payload or {}
 
 
 class McpAuthError(McpError):
@@ -73,7 +81,12 @@ class McpClient:
         if result.get("isError"):
             raise McpError(f"{name}: tool error: {text}")
         try:
-            return json.loads(text)
+            payload = json.loads(text)
         except json.JSONDecodeError:
             # Plain-text tool result: hand it over as-is.
             return {"text": text}
+        # Securo tools answer validation failures as a successful result
+        # carrying an "error" key; surface it as a tool error.
+        if isinstance(payload, dict) and "error" in payload:
+            raise McpError(f"{name}: {payload['error']}", payload=payload)
+        return payload

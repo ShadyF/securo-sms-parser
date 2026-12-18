@@ -21,7 +21,7 @@ from stub_mcp import StubState, make_stub_app
 TOKEN = "synthetic-test-token"
 
 # Synthetic SMS shape; the repo is public, never real bank text.
-REGEX = r"charged for (?P<currency>\w{3}) (?P<amount>[\d.]+) at (?P<payee_name>.+) on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
+REGEX = r"charged for (?P<currency>\w{3}) (?P<amount>[\d.]+) at (?P<payee>.+) on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
 BODY = "Your card ending 1234 was charged for USD 500.00 at CAFE on 15-06-26"
 
 
@@ -95,22 +95,25 @@ def test_accepted_sms_is_written_through_mcp(pipeline, redis_url, db_session, st
 
     run_one_job_cycle(redis_url)
 
-    # The transaction was created through the Securo MCP with the mapped fields.
+    # The transaction was created through the Securo MCP with the mapped
+    # fields: amount as captured, debit/credit type, payee as fallback label.
     creates = stub_mcp.calls_named("propose_create_transaction")
     assert len(creates) == 1
     payload = creates[0]
     assert payload["description"] == "CAFE"
-    assert payload["amount"] == -500.0
-    assert payload["type"] == "outflow"
+    assert payload["amount"] == 500.0
+    assert payload["type"] == "debit"
     assert payload["account_id"] == "acct-1"
     assert payload["date"] == "2026-06-15"
     assert payload["apply"] is True
     assert payload["currency"] == "USD"
 
     # Missing payee: created, then linked to the transaction.
-    assert stub_mcp.calls_named("propose_create_payee") == [{"name": "CAFE"}]
+    assert stub_mcp.calls_named("propose_create_payee") == [
+        {"name": "CAFE", "apply": True}
+    ]
     assert stub_mcp.calls_named("propose_update_transaction") == [
-        {"transaction_id": "txn-1", "payee": "payee-1"}
+        {"transaction_id": "txn-1", "payee_id": "payee-1", "apply": True}
     ]
 
     # The write row records the Securo id; the message is written.
@@ -188,7 +191,14 @@ def test_timed_out_write_adopts_existing_transaction(
     # The retry adopted the existing row instead of creating a duplicate.
     assert len(stub_mcp.calls_named("propose_create_transaction")) == 1
     assert stub_mcp.calls_named("list_transactions") == [
-        {"account_id": "acct-1", "date": "2026-06-15", "amount": -500.0}
+        {
+            "account_ids": ["acct-1"],
+            "from_date": "2026-06-15",
+            "to_date": "2026-06-15",
+            "tx_type": "debit",
+            "limit": 50,
+            "currency": "USD",
+        }
     ]
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
@@ -196,7 +206,7 @@ def test_timed_out_write_adopts_existing_transaction(
     assert write.attempts == 2
     # The adopted row still gets its payee link.
     assert stub_mcp.calls_named("propose_update_transaction") == [
-        {"transaction_id": "txn-1", "payee": "payee-1"}
+        {"transaction_id": "txn-1", "payee_id": "payee-1", "apply": True}
     ]
 
 

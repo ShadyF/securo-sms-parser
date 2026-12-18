@@ -6,7 +6,7 @@ Status columns are free text: later tickets add statuses without migrations.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -40,12 +40,11 @@ class Rule(Base):
     sender: Mapped[str] = mapped_column(Text)
     position: Mapped[int] = mapped_column(Integer)
     regex: Mapped[str] = mapped_column(Text)
-    # outflow or inflow; old-proxy vocabulary kept for the config migration.
+    # outflow or inflow; the write job maps them to Securo's debit/credit.
     type: Mapped[str] = mapped_column(Text)
     # Securo account id; never a literal in code or docs.
     account_id: Mapped[str] = mapped_column(Text)
     to_account_id: Mapped[Optional[str]] = mapped_column(Text)
-    fx_fee_percent: Mapped[Optional[float]] = mapped_column(Numeric)
     # Informational metadata only (spec #11); not used by write logic.
     account_currency: Mapped[Optional[str]] = mapped_column(Text)
 

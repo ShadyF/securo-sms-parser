@@ -2,14 +2,14 @@
 
 Speaks the same JSON-RPC tools/call contract the client uses, so tests run
 against a stub server (issue #13) and never touch the real Securo endpoint.
-Tool argument and result shapes are the stub's contract; they mirror what the
-spec names (propose_create_transaction, list_payees, propose_create_payee,
-propose_update_transaction, list_transactions).
+Argument and result shapes mirror Securo's real MCP tools (securo-finance/
+securo backend/mcp_server/tools: propose_create_transaction,
+propose_update_transaction, propose_create_payee, list_payees,
+list_transactions), including the validation errors the real tools return.
 """
 
 import asyncio
 import json
-from typing import Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -84,7 +84,19 @@ def make_stub_app(state: StubState) -> FastAPI:
 def _create(state: StubState, arguments: dict) -> str:
     state._txn_seq += 1
     txn_id = f"txn-{state._txn_seq}"
-    state.transactions.append({"id": txn_id, **arguments})
+    state.transactions.append(
+        {
+            "id": txn_id,
+            "date": arguments.get("date"),
+            "description": arguments.get("description"),
+            "amount": arguments.get("amount"),
+            "currency": arguments.get("currency"),
+            "type": arguments.get("type"),
+            "account_id": arguments.get("account_id"),
+            "payee_id": None,
+            "notes": arguments.get("notes"),
+        }
+    )
     return txn_id
 
 
@@ -92,23 +104,80 @@ def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
     if name == "propose_create_transaction":
         if state.malformed_create:
             return {}
-        return {"id": _create(state, arguments)}
+        # The real tool validates before previewing.
+        if arguments.get("type") not in ("debit", "credit"):
+            return {"error": "type must be 'debit' or 'credit'"}
+        if not arguments.get("amount") or arguments["amount"] <= 0:
+            return {"error": "amount must be positive"}
+        if not arguments.get("description"):
+            return {"error": "description is required"}
+        txn_id = _create(state, arguments)
+        return {
+            "kind": "create_transaction",
+            "proposed": {k: v for k, v in arguments.items() if k != "apply"},
+            "apply_endpoint": "POST /api/transactions",
+            "applied": True,
+            "id": txn_id,
+        }
     if name == "list_transactions":
-        matched = [
+        items = [
             txn
             for txn in state.transactions
-            if txn.get("account_id") == arguments.get("account_id")
-            and txn.get("date") == arguments.get("date")
-            and txn.get("amount") == arguments.get("amount")
+            if (not arguments.get("account_ids")
+                or txn.get("account_id") in arguments["account_ids"])
+            and (not arguments.get("from_date")
+                or (txn.get("date") or "") >= arguments["from_date"])
+            and (not arguments.get("to_date")
+                or (txn.get("date") or "") <= arguments["to_date"])
+            and (not arguments.get("currency")
+                or txn.get("currency") == arguments["currency"])
+            and (not arguments.get("tx_type")
+                or txn.get("type") == arguments["tx_type"])
         ]
-        return {"transactions": matched}
+        # The real tool returns the total of ALL matches, not just the page.
+        total = len(items)
+        # The real tool caps pages at 50 rows; honour the requested limit.
+        limit = arguments.get("limit")
+        if limit:
+            items = items[:limit]
+        return {"items": items, "total": total}
     if name == "list_payees":
-        return {"payees": state.payees}
+        return {"items": state.payees, "total": len(state.payees)}
     if name == "propose_create_payee":
+        payee_name = arguments.get("name", "")
+        if not payee_name:
+            return {"error": "payee name cannot be empty"}
+        existing = next(
+            (p for p in state.payees if p["name"].lower() == payee_name.lower()),
+            None,
+        )
+        if existing is not None:
+            # The real tool refuses duplicates on apply and shows the match.
+            return {
+                "kind": "create_payee",
+                "existing": existing,
+                "applied": False,
+                "error": "duplicate_payee_name",
+            }
         state._payee_seq += 1
-        payee = {"id": f"payee-{state._payee_seq}", "name": arguments.get("name", "")}
+        payee = {"id": f"payee-{state._payee_seq}", "name": payee_name}
         state.payees.append(payee)
-        return payee
+        return {
+            "kind": "create_payee",
+            "proposed": {"name": payee_name},
+            "applied": True,
+            "payee": payee,
+        }
     if name == "propose_update_transaction":
-        return {"ok": True}
+        txn_id = arguments.get("transaction_id")
+        txn = next((t for t in state.transactions if t["id"] == txn_id), None)
+        if txn is None:
+            return {"error": "transaction not found"}
+        if "payee_id" in arguments:
+            txn["payee_id"] = arguments["payee_id"]
+        return {
+            "kind": "update_transaction",
+            "transaction_id": txn_id,
+            "applied": True,
+        }
     return {"error": f"unknown tool {name}"}

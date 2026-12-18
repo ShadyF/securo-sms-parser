@@ -14,7 +14,7 @@ import app.config as config
 from app.db import db_session
 from app.models import Message, Rule, Write
 from app.rules_engine import find_transaction
-from app.securo_mcp import McpAuthError, McpClient
+from app.securo_mcp import McpAuthError, McpClient, McpError
 
 # Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
 # gives one initial attempt plus three retries; the fourth failure marks the
@@ -36,7 +36,7 @@ def queue():
 def _find_transaction(session, message):
     # The engine considers rules in position order regardless of query order.
     rules = session.query(Rule).filter(Rule.sender == message.sender).all()
-    return find_transaction(rules, message.body, message.received_at)
+    return find_transaction(rules, message.body)
 
 
 def enqueue_parse(message_id: int) -> None:
@@ -121,20 +121,19 @@ def write_message(message_id: int) -> None:
 
 
 def _create_payload(transaction) -> dict:
-    # Spec #11 create shape. Notes ride along when present: Securo's FX
-    # convention puts the original currency and amount in the notes.
+    # Securo's propose_create_transaction: amount is always positive, the
+    # direction comes from type; the rule's outflow/inflow maps to Securo's
+    # debit/credit. The currency rides along exactly as captured.
     payload = {
-        "description": transaction.payee or transaction.notes or "",
-        "amount": transaction.amount,
-        "type": transaction.type,
+        "description": transaction.description,
+        "amount": abs(transaction.amount),
+        "type": "debit" if transaction.type == "outflow" else "credit",
         "account_id": transaction.account_id,
         "date": transaction.date,
         "apply": True,
     }
     if transaction.currency:
         payload["currency"] = transaction.currency
-    if transaction.notes:
-        payload["notes"] = transaction.notes
     return payload
 
 
@@ -147,24 +146,29 @@ def _deliver(
 ) -> str:
     if check_existing:
         # A prior attempt may have created the row (timeout, crash, or a later
-        # step failing). Look for an existing transaction with the same
-        # account, date and amount and adopt it instead of duplicating
-        # (spec #11 idempotency). Ids another write row recorded belong to a
-        # different message and are never adopted.
-        found = (
-            client.call_tool(
-                "list_transactions",
-                {
-                    "account_id": payload["account_id"],
-                    "date": payload["date"],
-                    "amount": payload["amount"],
-                },
-            ).get("transactions")
-            or []
-        )
-        unclaimed = [txn for txn in found if str(txn["id"]) not in claimed]
-        if unclaimed:
-            txn_id = str(unclaimed[0]["id"])
+        # step failing). Look for an existing transaction and adopt it instead
+        # of duplicating (spec #11 idempotency).
+        args = {
+            "account_ids": [payload["account_id"]],
+            "from_date": payload["date"],
+            "to_date": payload["date"],
+            "tx_type": payload["type"],
+            "limit": 50,
+        }
+        if payload.get("currency"):
+            args["currency"] = payload["currency"]
+        found = client.call_tool("list_transactions", args).get("items") or []
+        # The real list_transactions has no exact-amount filter: match the
+        # captured amount client-side. Ids another write row recorded belong
+        # to a different message and are never adopted.
+        matching = [
+            txn
+            for txn in found
+            if abs(float(txn.get("amount") or 0) - payload["amount"]) < 0.005
+            and str(txn["id"]) not in claimed
+        ]
+        if matching:
+            txn_id = str(matching[0]["id"])
             _link_payee(client, txn_id, transaction.payee)
             return txn_id
 
@@ -173,23 +177,39 @@ def _deliver(
     return txn_id
 
 
-def _link_payee(client: McpClient, txn_id: str, payee: Optional[str]) -> None:
-    # Payee: check list_payees, create when missing, link after creation.
-    if not payee:
-        return
-    payees = client.call_tool("list_payees", {}).get("payees") or []
-    payee_id = next(
+def _find_payee_id(client: McpClient, payee: str) -> Optional[str]:
+    # list_payees answers {items: [{id, name}, ...]}.
+    items = client.call_tool("list_payees", {}).get("items") or []
+    return next(
         (
-            existing["id"]
-            for existing in payees
-            if str(existing.get("name", "")).lower() == payee.lower()
+            str(p["id"])
+            for p in items
+            if str(p.get("name", "")).lower() == payee.lower()
         ),
         None,
     )
+
+
+def _link_payee(client: McpClient, txn_id: str, payee: Optional[str]) -> None:
+    # Payee: check list_payees, create when missing, link via
+    # propose_update_transaction (payee_id) after creation.
+    if not payee:
+        return
+    payee_id = _find_payee_id(client, payee)
     if payee_id is None:
-        payee_id = str(client.call_tool("propose_create_payee", {"name": payee})["id"])
+        try:
+            created = client.call_tool(
+                "propose_create_payee", {"name": payee, "apply": True}
+            )
+            payee_id = str(created["payee"]["id"])
+        except McpError as exc:
+            if exc.payload.get("error") != "duplicate_payee_name":
+                raise
+            # Another caller created it in the meantime: re-list.
+            payee_id = _find_payee_id(client, payee)
     client.call_tool(
-        "propose_update_transaction", {"transaction_id": txn_id, "payee": payee_id}
+        "propose_update_transaction",
+        {"transaction_id": txn_id, "payee_id": payee_id, "apply": True},
     )
 
 
