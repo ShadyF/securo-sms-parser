@@ -22,9 +22,9 @@
     {% for message in messages %}
     <li class="{% if selected == message.id %}sel{% endif %}{% if message.status == 'duplicate' %} dim{% endif %}" data-id="{{ message.id }}">
       <a class="row" href="/sms?sms={{ message.id }}{% if sender %}&sender={{ sender }}{% endif %}{% if status %}&status={{ status }}{% endif %}">
-        <i class="s {{ tones[message.status] }}"></i>
+        <i class="s {{ message.tone }}"></i>
         <span class="nm">{{ message.sender }}</span>
-        <span class="when">{{ message.received_at.strftime("%d %b %H:%M") }} <b class="{{ tones[message.status] }}">{{ message.status }}</b></span>
+        <span class="when">{{ message.received_at.strftime("%d %b %H:%M") }} <b class="{{ message.tone }}">{{ message.display }}</b></span>
       </a>
     </li>
     {% else %}

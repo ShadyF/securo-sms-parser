@@ -109,13 +109,19 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     response = client.get(f"/sms/{message.id}")
 
     assert response.status_code == 200
-    # The message body.
-    assert "pay 120.00 to CAFETERIA on 17/12/26" in response.text
+    # The message body, with captured groups highlighted.
+    assert (
+        'pay <mark class="m1">120.00</mark> <mark class="m2">to CAFETERIA</mark> '
+        'on <mark class="m3">17</mark>/<mark class="m4">12</mark>/<mark class="m5">26</mark>'
+        in response.text
+    )
     # The matched rule, shown verbatim (HTML-escaped).
     assert "(?P&lt;amount&gt;" in response.text
     # Named groups are coloured in the regex and echoed in the legend.
     assert 'class="rg' in response.text
-    assert "<li><i style=\"background:var(--rg1)\"></i>amount" in response.text
+    assert '<li><i style="background:var(--m1)"></i>amount' in response.text
+    # The body carries the same colours as the legend on captured spans.
+    assert '<mark class="m1">120.00</mark>' in response.text
     # The theme toggle lives in the shell.
     assert 'id="theme-toggle"' in response.text
     # The Securo transaction id and delivery status.
@@ -139,7 +145,7 @@ def test_sms_page_defaults_detail_to_newest_message(db_session):
     response = client.get("/sms")
 
     assert response.status_code == 200
-    assert "pay 75.25 to GROCER on 17/12/26" in response.text
+    assert '<mark class="m1">75.25</mark>' in response.text
     assert f'data-id="{newest.id}"' in response.text
 
 
@@ -147,3 +153,32 @@ def test_sms_detail_unknown_message_is_404():
     client = TestClient(app)
 
     assert client.get("/sms/999999").status_code == 404
+
+
+def test_dead_write_reads_dead_with_error_tone(db_session):
+    from app.models import Write
+
+    client = TestClient(app)
+    seed_rule(db_session, "CIB", RULE_REGEX)
+    message = seed_message(
+        db_session, "CIB", "pay 88.00 to FUEL on 15/12/26", "written",
+        datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc),
+    )
+    db_session.add(
+        Write(
+            message_id=message.id,
+            securo_transaction_id="SX-4473",
+            status="dead",
+            attempts=3,
+            last_error="Securo 502",
+        )
+    )
+    db_session.commit()
+
+    page = client.get("/sms")
+    assert 'class="s bad"' in page.text
+    assert '<b class="bad">dead</b>' in page.text
+
+    detail = client.get(f"/sms/{message.id}")
+    assert 'class="badge bad"' in detail.text
+    assert ">dead</span>" in detail.text

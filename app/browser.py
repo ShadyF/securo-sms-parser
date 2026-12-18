@@ -30,17 +30,27 @@ STATUSES = [
     "accepted", "parsed", "written", "duplicate",
     "unparsed", "suggestion", "rejected", "skipped_declined",
 ]
-# Status -> CSS tone class for dots, badges and status words.
+# Status -> CSS tone class for dots, badges and status words. "dead" is a
+# delivery outcome shown at message level: a written message whose Securo
+# write died reads dead, never success.
 TONES = {
     "accepted": "amb", "parsed": "blu", "written": "ok", "duplicate": "mut",
     "unparsed": "pur", "suggestion": "amb", "rejected": "bad",
-    "skipped_declined": "mut",
+    "skipped_declined": "mut", "dead": "bad",
 }
 WRITE_TONES = {"succeeded": "ok", "pending": "amb", "dead": "bad"}
 
-# One named group per palette slot, cycled in pattern order; the legend keeps
-# the same index so regex colour and legend swatch always agree.
+# One palette slot per named group, cycled in pattern order: the body mark,
+# the legend swatch and the regex colour all take the same index, so they
+# agree. m* tints carry the body marks and legend swatches; rg* the regex.
 GROUP_SPAN = re.compile(r"\(\?P<(\w+)>([^()]*(?:\([^()]*\))*)\)")
+
+
+def display_status(message_status: str, write_status: Optional[str]) -> str:
+    """The status a row or badge should show: a dead delivery reads dead."""
+    if write_status == "dead":
+        return "dead"
+    return message_status
 
 
 def highlight_regex(regex: str) -> Markup:
@@ -55,13 +65,33 @@ def highlight_regex(regex: str) -> Markup:
     return Markup("".join(out))
 
 
+def highlight_body(body: str, regex: str) -> Markup:
+    """The body with each captured group span wrapped in its legend colour."""
+    match = re.search(regex, body, re.IGNORECASE)
+    if match is None:
+        return escape(body)
+    spans = sorted(
+        (match.span(name), index % 5 + 1, value)
+        for index, (name, value) in enumerate(match.groupdict().items())
+        if value
+    )
+    out = []
+    last = 0
+    for (start, end), slot, value in spans:
+        out.append(escape(body[last:start]))
+        out.append('<mark class="m%d">%s</mark>' % (slot, escape(value)))
+        last = end
+    out.append(escape(body[last:]))
+    return Markup("".join(out))
+
+
 def regex_legend(regex: str, body: str) -> list:
     """Captured values of the rule's named groups, in pattern order."""
     match = re.search(regex, body, re.IGNORECASE)
     if match is None:
         return []
     return [
-        (name, value, "rg%d" % (index % 5 + 1))
+        (name, value, "m%d" % (index % 5 + 1))
         for index, (name, value) in enumerate(match.groupdict().items())
         if value
     ]
@@ -82,12 +112,20 @@ def list_messages(session: Session, sender: str | None, status: str | None) -> l
         .limit(LIST_LIMIT)
         .all()
     )
+    # One lookup for every listed row, so a dead write can flip the row tone.
+    writes = (
+        {w.message_id: w.status for w in session.query(Write).filter(Write.message_id.in_([r.id for r in rows]))}
+        if rows
+        else {}
+    )
     return [
         {
             "id": row.id,
             "sender": row.sender,
             "received_at": row.received_at,
             "status": row.status,
+            "display": display_status(row.status, writes.get(row.id)),
+            "tone": TONES[display_status(row.status, writes.get(row.id))],
         }
         for row in rows
     ]
@@ -143,8 +181,10 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
         "id": message.id,
         "sender": message.sender,
         "body": message.body,
+        "body_html": highlight_body(message.body, rule.regex) if rule else message.body,
         "received_at": message.received_at,
         "status": message.status,
+        "display": display_status(message.status, write.status if write else None),
         "rule": (
             {
                 "position": rule.position,

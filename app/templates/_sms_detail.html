@@ -2,12 +2,12 @@
 <header class="dh">
   <h2>{{ detail.sender }}</h2>
   <p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }} ·
-    <span class="badge {{ tones[detail.status] }}">{% if detail.status == "written" %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ detail.status }}</span>
+    <span class="badge {{ tones[detail.display] }}">{% if detail.display == "written" %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ detail.display }}</span>
   </p>
 </header>
 <div class="db">
   <h3>Incoming SMS</h3>
-  <p class="box">{{ detail.body }}</p>
+  <p class="box">{{ detail.body_html }}</p>
 
   <h3>Parse result</h3>
   {% if detail.rule %}
