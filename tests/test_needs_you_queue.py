@@ -1,0 +1,337 @@
+"""Needs-you queue (#19): every exception kind in one list, the deep links,
+and the retry/discard/dismiss/retry-all actions. TestClient pattern; the job
+queue is stubbed, no Securo endpoint is contacted.
+
+Synthetic senders and ids only; the repo is public.
+"""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.jobs
+import app.main as main_module
+import app.suggestions_ui
+import app.token_state
+from app.db import db_session
+from app.models import LlmParse, Message, Rule, Suggestion, Write
+
+SENDER = "ALERTS-BANK"
+OTHER = "SHOP-LIST"
+REGEX = r"charged (?P<amount>[\d.]+) (?P<currency>\w{3}) at (?P<payee>.+) on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
+BODY = "Card 1234 charged 500.00 USD at CAFE on 15-06-26"
+NOW = datetime.now(timezone.utc)
+TIMEOUT_ERROR = "propose_create_transaction: timed out"
+AUTH_ERROR = "create_transaction: MCP auth failed (401), token expired"
+HTMX = {"hx-request": "true"}
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
+    monkeypatch.setattr(
+        app.suggestions_ui,
+        "_accounts",
+        lambda: ([{"id": "acct-1", "name": "Everyday Card"}], True),
+    )
+    monkeypatch.setattr(app.suggestions_ui, "_categories", lambda: ([], True))
+
+
+@pytest.fixture
+def enqueued(monkeypatch):
+    """Record job enqueues instead of touching Redis."""
+    calls = []
+    monkeypatch.setattr(app.jobs, "enqueue_write", lambda mid: calls.append(("write", mid)))
+    monkeypatch.setattr(app.jobs, "enqueue_parse", lambda mid: calls.append(("parse", mid)))
+    return calls
+
+
+@pytest.fixture
+def client(db_session):
+    return TestClient(main_module.app)
+
+
+def _message(db, status="unparsed", sender=SENDER, body=BODY, hours_ago=1):
+    message = Message(
+        sender=sender, body=body, status=status, received_at=NOW - timedelta(hours=hours_ago)
+    )
+    db.add(message)
+    db.flush()
+    return message
+
+
+def _rule(db, sender=SENDER):
+    rule = Rule(sender=sender, regex=REGEX, position=1, type="outflow", account_id="acct-1")
+    db.add(rule)
+    db.flush()
+    return rule
+
+
+def _write(db, message, status="dead", attempts=4, last_error=TIMEOUT_ERROR):
+    row = Write(message_id=message.id, status=status, attempts=attempts, last_error=last_error)
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def _parse(db, message, attempts=4, last_error="HTTP 503 from provider", parsed=None, provider="openrouter"):
+    row = LlmParse(
+        message_id=message.id,
+        attempts=attempts,
+        last_error=last_error,
+        parsed=parsed,
+        provider=provider,
+    )
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def _suggestion(db, message, verdict="new"):
+    parse = LlmParse(message_id=message.id, provider="openrouter", parsed={"proposed_regex": REGEX})
+    db.add(parse)
+    db.flush()
+    row = Suggestion(
+        parse_id=parse.id,
+        proposed_regex=REGEX,
+        suggested_account_id="acct-1",
+        suggested_type="outflow",
+        verdict=verdict,
+        status="pending",
+    )
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def test_queue_lists_every_kind(client, db_session):
+    dead = _message(db_session, hours_ago=6)
+    w_id = _write(db_session, dead)
+    parse_dead = _message(db_session, hours_ago=5)
+    p_id = _parse(db_session, parse_dead)
+    retrying = _message(db_session, hours_ago=4)
+    _write(db_session, retrying, status="pending", attempts=2, last_error=TIMEOUT_ERROR)
+    unparsed = _message(db_session, hours_ago=3)
+    _parse(db_session, unparsed, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+    sugg = _message(db_session, status="suggestion", hours_ago=2)
+    _rule(db_session)
+    s_id = _suggestion(db_session, sugg)
+
+    body = client.get("/").text
+    assert "DEAD LETTER" in body
+    assert f'href="/?item=w{w_id}"' in body
+    assert f'href="/?item=p{p_id}"' in body
+    assert "RETRYING" in body
+    assert "attempt 2 of 3" in body
+    assert "UNPARSED SMS" in body
+    assert f'href="/?item=u{unparsed.id}"' in body
+    assert "SUGGESTION" in body
+    assert f'href="/?item=s{s_id}"' in body
+    # The tally line counts each kind; the header counts rows plus the token row.
+    assert "<b>2</b> dead letters" in body
+    assert "<b>1</b> retrying" in body
+    assert "<b>1</b> unparsed" in body
+    assert "<b>1</b> suggestion" in body
+    assert '<span class="count">5</span>' in body
+
+
+def test_queue_orders_rows_newest_first(client, db_session):
+    old = _message(db_session, hours_ago=9)
+    _write(db_session, old)
+    new = _message(db_session, status="suggestion", hours_ago=1)
+    _rule(db_session)
+    _suggestion(db_session, new)
+
+    body = client.get("/").text
+    assert body.index("?item=s") < body.index("?item=w")
+
+
+def test_token_row_pins_on_top_and_counts_waiters(client, db_session):
+    m1 = _message(db_session, hours_ago=3)
+    _write(db_session, m1, attempts=1, last_error=AUTH_ERROR)
+    m2 = _message(db_session, hours_ago=2, sender=OTHER)
+    _write(db_session, m2, attempts=1, last_error=AUTH_ERROR)
+    assert app.token_state.mark_expired() is True
+
+    body = client.get("/").text
+    assert "TOKEN EXPIRED" in body
+    assert "MCP 401 · 2 dead letters wait on it" in body
+    assert '<span class="count">3</span>' in body  # two dead letters plus the pinned row
+    # The pinned row sits above the item rows.
+    assert body.index("TOKEN EXPIRED") < body.index("DEAD LETTER")
+
+
+def test_write_dead_letter_detail(client, db_session):
+    message = _message(db_session, hours_ago=6)
+    _rule(db_session)
+    w_id = _write(db_session, message)
+
+    body = client.get(f"/?item=w{w_id}").text
+    assert "Dead letter" in body
+    assert "Write job" in body
+    assert "3 of 3 attempts failed" in body
+    assert TIMEOUT_ERROR in body  # the last error shows in a red frame
+    assert "Retry write" in body
+    assert "Discard" in body
+    assert "cannot write twice" in body  # the adopt note
+    assert "500.00 USD" in body  # the write preview amount
+
+
+def test_write_401_detail_links_the_token_row(client, db_session):
+    message = _message(db_session, hours_ago=2)
+    w_id = _write(db_session, message, attempts=1, last_error=AUTH_ERROR)
+    app.token_state.mark_expired()
+
+    body = client.get(f"/?item=w{w_id}").text
+    assert "MCP 401" in body
+    assert "Securo refused the token. Not retried." in body
+    assert "/?item=token" in body
+
+
+def test_parse_dead_letter_detail(client, db_session):
+    message = _message(db_session, hours_ago=5)
+    p_id = _parse(db_session, message)
+
+    body = client.get(f"/?item=p{p_id}").text
+    assert "Dead letter" in body
+    assert "LLM parse job" in body
+    assert "openrouter" in body
+    assert "HTTP 503" in body
+    assert "Retry parse" in body
+    assert "the SMS rules first, then the LLM" in body
+
+
+def test_unparsed_detail_shows_rules_tried_and_output(client, db_session):
+    message = _message(db_session, hours_ago=3)
+    _rule(db_session)
+    _parse(db_session, message, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+
+    body = client.get(f"/?item=u{message.id}").text
+    assert "Unparsed SMS" in body
+    assert "SMS rules tried" in body
+    assert "no match" in body
+    assert "Stored LLM output" in body
+    assert "Open SMS" in body
+    assert "/rules/playground" in body
+    assert "Dismiss" in body
+
+
+def test_token_detail_lists_waiters_and_rotation(client, db_session):
+    message = _message(db_session, hours_ago=3)
+    _write(db_session, message, attempts=1, last_error=AUTH_ERROR)
+    app.token_state.mark_expired()
+
+    body = client.get("/?item=token").text
+    assert "Securo token expired" in body
+    assert "Rotate the token" in body
+    assert "SECURO_MCP_TOKEN" in body
+    assert "Retry all 1" in body
+    assert f'href="/?item=w' in body  # the stopped job links to its row
+
+
+def test_retry_write_resets_and_enqueues(client, db_session, enqueued):
+    message = _message(db_session, hours_ago=6)
+    w_id = _write(db_session, message)
+
+    resp = client.post(f"/dead-letters/writes/{w_id}/retry", headers=HTMX)
+    assert resp.status_code == 200
+    assert "Retry queued" in resp.text
+    assert ("write", message.id) in enqueued
+    db_session.expire_all()
+    write = db_session.query(Write).filter(Write.message_id == message.id).one()
+    assert write.status == "pending"
+    assert write.attempts == 0
+    # The prior error stays as the adopt-check marker (owner decision).
+    assert write.last_error == TIMEOUT_ERROR
+
+
+def test_retry_write_without_js_redirects(client, db_session):
+    message = _message(db_session, hours_ago=6)
+    w_id = _write(db_session, message)
+
+    resp = client.post(f"/dead-letters/writes/{w_id}/retry", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith("/")
+
+
+def test_retry_parse_resets_and_enqueues(client, db_session, enqueued):
+    message = _message(db_session, hours_ago=5)
+    p_id = _parse(db_session, message)
+
+    resp = client.post(f"/dead-letters/parses/{p_id}/retry", headers=HTMX)
+    assert resp.status_code == 200
+    assert "Retry queued" in resp.text
+    assert ("parse", message.id) in enqueued
+    db_session.expire_all()
+    parse = db_session.query(LlmParse).filter(LlmParse.message_id == message.id).one()
+    assert parse.attempts == 0
+    assert parse.last_error is None
+
+
+def test_discard_write_leaves_the_list(client, db_session, enqueued):
+    message = _message(db_session, hours_ago=6)
+    w_id = _write(db_session, message)
+
+    resp = client.post(f"/dead-letters/writes/{w_id}/discard", headers=HTMX)
+    assert resp.status_code == 200
+    assert "Discarded" in resp.text
+    assert enqueued == []
+    db_session.expire_all()
+    write = db_session.query(Write).filter(Write.message_id == message.id).one()
+    assert write.status == "discarded"
+    assert f"w{w_id}" not in resp.text.split("hx-swap-oob")[0]  # the row left the queue
+
+
+def test_discard_parse_marks_the_row(client, db_session, enqueued):
+    message = _message(db_session, hours_ago=5)
+    p_id = _parse(db_session, message)
+
+    resp = client.post(f"/dead-letters/parses/{p_id}/discard", headers=HTMX)
+    assert resp.status_code == 200
+    db_session.expire_all()
+    parse = db_session.query(LlmParse).filter(LlmParse.message_id == message.id).one()
+    assert parse.status == "discarded"
+    assert message.status == "unparsed"  # the message status stays untouched
+
+
+def test_dismiss_unparsed_keeps_the_message(client, db_session, enqueued):
+    message = _message(db_session, hours_ago=3)
+    _parse(db_session, message, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+
+    resp = client.post(f"/unparsed/{message.id}/dismiss", headers=HTMX)
+    assert resp.status_code == 200
+    db_session.expire_all()
+    parse = db_session.query(LlmParse).filter(LlmParse.message_id == message.id).one()
+    assert parse.status == "dismissed"
+    assert message.status == "unparsed"
+
+
+def test_retry_all_requeues_every_stopped_job(client, db_session, enqueued):
+    m1 = _message(db_session, hours_ago=3)
+    w1 = _write(db_session, m1, attempts=1, last_error=AUTH_ERROR)
+    m2 = _message(db_session, hours_ago=2, sender=OTHER)
+    p2 = _parse(db_session, m2, attempts=1, last_error=AUTH_ERROR)
+    # A timeout dead letter is not stopped by the token: it stays.
+    m3 = _message(db_session, hours_ago=1)
+    _write(db_session, m3)
+    app.token_state.mark_expired()
+
+    resp = client.post("/token/retry-all", follow_redirects=False)
+    assert resp.status_code == 303
+    assert ("write", m1.id) in enqueued
+    assert ("parse", m2.id) in enqueued
+    assert ("write", m3.id) not in enqueued
+    db_session.expire_all()
+    assert db_session.get(Write, w1).status == "pending"
+    assert db_session.query(LlmParse).filter(LlmParse.message_id == m2.id).one().attempts == 0
+
+
+def test_stale_deep_link_says_the_item_gone(client, db_session):
+    body = client.get("/?item=w99999").text
+    assert "no longer waiting" in body
+
+
+def test_bad_item_key_is_404(client, db_session):
+    assert client.get("/?item=zzz9").status_code == 404

@@ -257,3 +257,41 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .done h3.ok .i { color: var(--ok); } .done h3.bad .i { color: var(--bad); }
 .done p { color: var(--mut); font-size: .8125rem; }
 .done .next { display: flex; gap: .5rem; margin-top: .2rem; flex-wrap: wrap; }
+
+/* ===== Needs you (#19; appended after the #18 inbox block) ===== */
+
+/* Kind labels: each exception kind keeps one tone across row, badge and dot. */
+.kind.bad { color: var(--bad); }
+.kind.mut { color: var(--mut); }
+.tallies { display: flex; flex-wrap: wrap; gap: .1rem .7rem; padding: 0 1rem .6rem; color: var(--mut); font-size: .75rem; }
+.tallies b { color: var(--tx); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* The token row is a condition, not an item: pinned above the queue on a red tint. */
+.rows li.sys { background: color-mix(in srgb, var(--bad) 9%, var(--pan)); border-bottom: 1px solid color-mix(in srgb, var(--bad) 30%, var(--line)); }
+.rows li.sys.sel { background: color-mix(in srgb, var(--bad) 14%, var(--rai)); border-left-color: var(--bad); }
+.rows li.sys .nm { display: inline-flex; align-items: center; gap: .4rem; }
+.rows li.sys .i { color: var(--bad); }
+
+/* Error text from the job: monospace, red-tinted frame. */
+.box.errt { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 6%, var(--pan)); }
+.note { display: inline-flex; align-items: flex-start; gap: .4rem; color: var(--mut); font-size: .8125rem; }
+.note .i { margin-top: .15rem; color: var(--ok); }
+
+/* Linked jobs on the token detail: one row per dead letter it caused. */
+.jobs li { grid-template-columns: 4.6rem 5.5rem minmax(0, 1fr) 6rem; }
+.jobs a { color: var(--blu); }
+.jobs a:hover { text-decoration: underline; text-underline-offset: .2em; }
+
+/* Rotation steps: the order matters, so the list is numbered. */
+.steps { display: grid; gap: .45rem; counter-reset: st; }
+.steps li { display: grid; grid-template-columns: 1.4rem 1fr; gap: .5rem; font-size: .8125rem; counter-increment: st; }
+.steps li::before { content: counter(st); width: 1.25rem; height: 1.25rem; border-radius: 50%; background: var(--rai); color: var(--tx); display: grid; place-items: center; font-size: .6875rem; font-weight: 600; }
+.steps code, .why code, .calm code { font: .78rem "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; background: var(--rai); border-radius: .25rem; padding: .05rem .3rem; }
+
+/* Rules tried on an unparsed SMS: position, regex excerpt, result. */
+.tried li { grid-template-columns: 3.6rem minmax(0, 1fr) 6rem; }
+
+/* Empty queue. */
+.calm { margin: auto; text-align: center; display: grid; gap: .35rem; color: var(--mut); font-size: .8125rem; }
+.calm strong { color: var(--tx); font-size: .9375rem; font-weight: 600; }
+.calm .i { margin: 0 auto .3rem; width: 1.6rem; height: 1.6rem; color: var(--ok); }

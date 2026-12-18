@@ -1,0 +1,43 @@
+{# Detail pane (#19): the token condition — the jobs the expired token
+   stopped, the rotation steps, and Retry all (owner decision: after a
+   rotation the owner wants every stopped job back at once). #}
+<section class="pane-det" id="pane-det" aria-label="Securo token expired">
+  <header class="dh">
+    <h2>Securo token expired <small class="rcv">first refused {{ d.first_rejected }}</small></h2>
+    <div class="meta">
+      <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>MCP 401</span>
+      <span class="why">Securo's MCP server refused <code>SECURO_MCP_TOKEN</code>. Writes and LLM parses stop until you rotate it.</span>
+    </div>
+  </header>
+  <div class="db">
+    <div class="sec"><h3>Stopped by the expired token</h3><span>Dead-lettered at once; retries cannot fix a token</span></div>
+    {% if d.jobs %}
+    <ol class="ht jobs">
+      {% for job in d.jobs %}
+      <li><span class="when">{{ job.time }}</span><span>{{ job.kind }}</span><span class="nm"><a href="/?item={{ job.key }}">{{ job.label }}</a></span><span class="now">{{ job.now }}</span></li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="why">No dead letter is waiting on the token right now.</p>
+    {% endif %}
+
+    <div class="sec"><h3>Rotate the token</h3></div>
+    <ol class="steps">
+      <li><span>Create a new MCP token in Securo.</span></li>
+      <li><span>Put it in <code>SECURO_MCP_TOKEN</code> in the homelab secret for this app.</span></li>
+      <li><span>Restart the web and worker processes so they read the new value.</span></li>
+      <li><span>Retry each dead letter above from its own row.</span></li>
+    </ol>
+    <p class="why">Securo tokens expire after about 90 days.</p>
+  </div>
+  {% if d.jobs %}
+  <footer class="bar">
+    <p>Retry all requeues every job the token stopped. With the old token still set, they fail again at once.</p>
+    <form action="/token/retry-all" method="post"
+          hx-post="/token/retry-all" hx-target=".pane-det" hx-swap="outerHTML">
+      <button class="btn pri" type="submit"><svg class="i" aria-hidden="true"><use href="#i-retry"/></svg>Retry all {{ d.jobs | length }}</button>
+    </form>
+  </footer>
+  {% endif %}
+</section>
+{% if queue_oob %}{% include "_suggestion_queue.html" %}{% endif %}

@@ -23,7 +23,7 @@
       <a class="btn" href="/sms?sms={{ done.message_id }}">Open SMS</a>
       <a class="btn" href="/rules?sender={{ done.sender }}">Open SMS rules</a>
       {% if done.next %}
-      <a class="btn pri" href="/?item=s{{ done.next.id }}">Next: {{ done.next.sender }}</a>
+      <a class="btn pri" href="/?item={{ done.next.key }}">Next: {{ done.next.sender }}</a>
       {% endif %}
     </div>
   </div>
@@ -169,8 +169,12 @@
   })();
   </script>
 {% else %}
-<section class="pane-det" id="pane-det" aria-label="Suggestion">
-  <div class="db"><p class="why">Nothing needs you.</p></div>
+<section class="pane-det" id="pane-det" aria-label="Nothing needs you">
+  <div class="calm">
+    <svg class="i" aria-hidden="true"><use href="#i-check"/></svg>
+    <strong>Nothing needs you.</strong>
+    <span>New exceptions also ping ntfy topic <code>securo-sms</code>.</span>
+  </div>
 </section>
 {% endif %}
 {% if queue_oob %}{% include "_suggestion_queue.html" %}{% endif %}

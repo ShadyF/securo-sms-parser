@@ -69,17 +69,32 @@ def reset_write_for_retry(session, message_id: int) -> bool:
     return True
 
 
+def parse_dead_letter(parse: Optional[LlmParse]) -> bool:
+    """True when a parse row failed terminally (a dead letter), not retrying.
+
+    A stored error with attempts left and no terminal cause means RQ still
+    retries the job; discarded and dismissed rows left the list by owner
+    decision. The terminal causes: attempts exhausted, the 401 that stops
+    the parse at once, and the missing provider.
+    """
+    if parse is None or not parse.last_error or parse.status is not None:
+        return False
+    if parse.attempts >= MAX_PARSE_ATTEMPTS:
+        return True
+    return "MCP auth failed (401)" in parse.last_error or parse.last_error == NO_PROVIDER_ERROR
+
+
 def reset_parse_for_retry(session, message_id: int) -> bool:
     """Give a dead-lettered parse a fresh attempt budget (owner decision).
 
-    The message goes back through the LLM queue. False when the parse row is
-    not dead-lettered (stale tab, or already retried).
+    The message goes back through the LLM queue; rules run first again. False
+    when the parse is not a dead letter (stale tab, retrying, or discarded).
     """
     parse = session.query(LlmParse).filter(LlmParse.message_id == message_id).one_or_none()
-    if parse is None or parse.status != "discarded":
+    if not parse_dead_letter(parse):
         return False
-    parse.status = None
     parse.attempts = 0
+    parse.last_error = None
     return True
 
 
@@ -101,7 +116,7 @@ def discard_parse(session, message_id: int) -> bool:
     The message status stays untouched (owner decision).
     """
     parse = session.query(LlmParse).filter(LlmParse.message_id == message_id).one_or_none()
-    if parse is None or parse.status != "discarded":
+    if not parse_dead_letter(parse):
         return False
     parse.status = "discarded"
     return True
@@ -147,7 +162,7 @@ def _llm_fallback(session, message, rules) -> None:
     Securo's category list (fetched via MCP). The first configured provider
     wins; unconfigured ones are skipped by config.llm_providers(). Failures
     retry three times, then dead-letter like a write job (#13 pattern); the
-    dead-letter notification itself lands in a later ticket (#19).
+    dead-letter and token-expired notifications fire here (#19).
     """
     providers = config.llm_providers()
 
