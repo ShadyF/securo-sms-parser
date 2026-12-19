@@ -172,6 +172,8 @@ def items(session) -> list[dict]:
                 "sender": message.sender,
                 "age": _age(message.received_at),
                 "summary": "No rule matched · the LLM could not parse it",
+                "body": message.body,
+                "dismiss_url": f"/unparsed/{message.id}/dismiss",
                 "route": f"/unparsed/{message.id}",
                 "sort": (message.received_at, message.id),
             }

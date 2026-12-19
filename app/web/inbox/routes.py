@@ -587,7 +587,33 @@ def discard_parse_route(request: Request, parse_id: int):
 
 
 @router.post("/unparsed/{message_id}/dismiss")
-def dismiss_unparsed_route(request: Request, message_id: int):
+def dismiss_unparsed_route(
+    request: Request,
+    message_id: int,
+    quiet: str = Form(default=""),
+    selected: str = Form(default=""),
+):
+    # A hover dismiss on a row that is not open swaps only the queue, so the
+    # open detail pane stays put. The selected row keeps the outcome flow.
+    if quiet and _is_htmx(request):
+        with db_session() as session:
+            if session.get(Message, message_id) is None:
+                raise HTTPException(status_code=404)
+            jobs.dismiss_parse(session, message_id)
+            queue = items(session)
+            token = token_condition(session)
+            return templates.TemplateResponse(
+                request,
+                "inbox/_suggestion_queue.html",
+                {
+                    "request": request,
+                    "queue": queue,
+                    "token": token,
+                    "queue_count": len(queue) + (1 if token else 0),
+                    "selected": selected if keys.valid(selected) else None,
+                },
+            )
+
     def outcome(session, key, mid):
         return _outcome(
             session,

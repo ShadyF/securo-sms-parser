@@ -317,6 +317,38 @@ def test_dismiss_unparsed_keeps_the_message(client, db_session, enqueued):
     assert message.status == "unparsed"
 
 
+def test_unparsed_row_shows_the_sms_and_a_hover_dismiss(client, db_session, enqueued):
+    message = _message(db_session, hours_ago=3)
+    _parse(db_session, message, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+
+    page = client.get("/").text
+    assert f'<span class="sms">{message.body}</span>' in page
+    assert f'action="/unparsed/{message.id}/dismiss"' in page
+
+
+def test_quiet_dismiss_swaps_only_the_queue(client, db_session, enqueued):
+    open_msg = _message(db_session, hours_ago=2)
+    _parse(db_session, open_msg, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+    junk = _message(db_session, hours_ago=3)
+    _parse(db_session, junk, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+
+    # Dismissing a row that is not open returns the queue alone, still
+    # highlighting the open row, with the dismissed row gone.
+    resp = client.post(
+        f"/unparsed/{junk.id}/dismiss",
+        data={"quiet": "1", "selected": f"u{open_msg.id}"},
+        headers=HTMX,
+    )
+    assert resp.status_code == 200
+    assert 'id="queue-pane"' in resp.text
+    assert 'id="pane-det"' not in resp.text
+    assert f"/?item=u{junk.id}" not in resp.text
+    assert 'class="sel dx"' in resp.text
+    db_session.expire_all()
+    parse = db_session.query(LlmParse).filter(LlmParse.message_id == junk.id).one()
+    assert parse.status == "dismissed"
+
+
 def test_retry_all_requeues_every_stopped_job(client, db_session, enqueued):
     m1 = _message(db_session, hours_ago=3)
     w1 = _write(db_session, m1, attempts=1, last_error=AUTH_ERROR, error_kind="auth")

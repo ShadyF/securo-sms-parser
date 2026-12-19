@@ -25,7 +25,7 @@
     {% if rows %}
     <li class="qg">{{ title }} · {{ rows | length }}</li>
     {% for item in rows %}
-    <li class="{{ 'sel' if item.key == selected else '' }}">
+    <li class="{{ 'sel' if item.key == selected else '' }}{{ ' dx' if item.dismiss_url else '' }}">
       <a class="q" href="/?item={{ item.key }}"
          hx-get="{{ item.route }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="/?item={{ item.key }}"
          {% if item.key == selected %}aria-current="true"{% endif %}>
@@ -33,7 +33,22 @@
         <span class="nm">{{ item.sender }}</span>
         <span class="when">{% if item.amount %}{{ amount_span(item.amount) }}{% else %}{{ item.age }}{% endif %}</span>
         <span class="sum">{% if kinds | length > 1 %}<span class="kind {{ item.tone }}">{{ item.kind }}</span> {% endif %}{{ item.summary }}{% if item.amount %} · {{ item.age }}{% endif %}</span>
+        {% if item.body %}<span class="sms">{{ item.body }}</span>{% endif %}
       </a>
+      {# Hover dismiss (unparsed rows only). The open row takes the normal
+         outcome flow; any other row swaps just the queue and leaves the
+         open detail pane alone. #}
+      {% if item.dismiss_url %}
+      <form class="qx" action="{{ item.dismiss_url }}" method="post"
+            {% if item.key == selected %}hx-post="{{ item.dismiss_url }}" hx-target=".pane-det" hx-swap="outerHTML"
+            {% else %}hx-post="{{ item.dismiss_url }}" hx-target="#queue-pane" hx-swap="outerHTML"{% endif %}>
+        {% if item.key != selected %}
+        <input type="hidden" name="quiet" value="1">
+        {% if selected %}<input type="hidden" name="selected" value="{{ selected }}">{% endif %}
+        {% endif %}
+        <button type="submit" title="Dismiss. The SMS stays stored as unparsed." aria-label="Dismiss SMS from {{ item.sender }}, {{ item.age }}"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Dismiss</button>
+      </form>
+      {% endif %}
     </li>
     {% endfor %}
     {% endif %}
