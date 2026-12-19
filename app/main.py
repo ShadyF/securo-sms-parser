@@ -55,7 +55,21 @@ app.include_router(rules_page_router)
 app.include_router(suggestions_router)
 app.include_router(playground_router)
 app.include_router(settings_router)
-app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
+class RevalidatedStaticFiles(StaticFiles):
+    """Static files the browser must revalidate on every load.
+
+    The asset URLs never change between releases, so without this a browser
+    keeps a heuristically cached app.css and renders new templates with old
+    styles. The ETag check makes an unchanged file a cheap 304.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", RevalidatedStaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 
 @app.get("/health")
