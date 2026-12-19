@@ -1,3 +1,10 @@
+# [1.1.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.0.0...v1.1.0) (2026-12-19)
+
+
+### Features
+
+* ask the LLM again when a proposed regex misses its SMS ([fd92d01](https://github.com/ShadyF/securo-sms-parser/commit/fd92d018c25b662d5daf8163805bbe063f6282ecc043ee33a5716a67a7fbfeb8))
+
 # 1.0.0 (2026-12-19)
 
 
