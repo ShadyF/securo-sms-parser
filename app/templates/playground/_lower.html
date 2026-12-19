@@ -1,7 +1,6 @@
-{# Sections 2-4 as one swap target: propose and save responses replace this
-   whole div; the live-test section inside it swaps on its own. #}
+{# The regex section as the propose and save swap target. The result and save
+   sections sit in the right column, so those responses send them out of
+   band; the live-test section also swaps on its own. #}
 <div id="pg-lower">
   {% include "playground/_regex.html" %}
-  {% include "playground/_live.html" %}
-  {% include "playground/_save.html" %}
 </div>

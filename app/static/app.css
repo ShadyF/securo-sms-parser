@@ -116,6 +116,33 @@ mark { color: inherit; border-radius: .2em; padding: 0 .12em; }
 .st::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
 .st.ok { color: var(--ok); } .st.bad { color: var(--bad); } .st.amb { color: var(--amb); }
 
+/* SMS receipt: amount and payee lead, account facts on the right; rule and
+   delivery fold below the SMS. */
+.rcpt { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 2rem; background: var(--pan); border: 1px solid var(--line); border-radius: .5rem; padding: 1rem 1.25rem; margin-bottom: .5rem; }
+.rcpt > div { flex: 1 1 14rem; }
+.rcpt-amt { font-size: 1.625rem; font-weight: 600; }
+.rcpt-sub { color: var(--mut); }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1.25rem; font-size: .8125rem; }
+.facts div { display: contents; }
+.facts dt { color: var(--mut); }
+.rcpt .facts { flex: 0 1 18rem; }
+.db > .btn { align-self: flex-start; }
+
+/* Suggestion receipt: the approval picks sit inside the receipt card. */
+.rcpt-lbl { font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--mut); margin-bottom: .3rem; }
+.rcpt-picks { flex: 1 1 18rem; display: grid; gap: .6rem; }
+.rcpt-two { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; align-items: start; }
+.trun summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .8125rem; color: var(--mut); }
+.trun[open] summary { margin-bottom: .5rem; }
+
+/* Inbox queue: one header per group of rows that need the same action. */
+.rows .qg { padding: .9rem 1rem .3rem; font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--mut); }
+.q .when .amt { color: var(--tx); font-size: .8125rem; }
+.folds { display: flex; flex-direction: column; gap: .35rem; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line); font-size: .8125rem; color: var(--mut); }
+.folds summary { cursor: pointer; padding: .2rem 0; }
+.folds details[open] > summary { color: var(--tx); }
+.folds details > :not(summary) { margin: .4rem 0 .6rem; }
+
 @media (max-width: 44rem) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; height: auto; min-height: 100vh; }
   .rail { flex-direction: row; padding: .4rem .75rem; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -265,8 +292,6 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 /* Kind labels: each exception kind keeps one tone across row, badge and dot. */
 .kind.bad { color: var(--bad); }
 .kind.mut { color: var(--mut); }
-.tallies { display: flex; flex-wrap: wrap; gap: .1rem .7rem; padding: 0 1rem .6rem; color: var(--mut); font-size: .75rem; }
-.tallies b { color: var(--tx); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* The token row is a condition, not an item: pinned above the queue on a red tint. */
 .rows li.sys { background: color-mix(in srgb, var(--bad) 9%, var(--pan)); border-bottom: 1px solid color-mix(in srgb, var(--bad) 30%, var(--line)); }
@@ -318,8 +343,21 @@ input, textarea { font: inherit; color: inherit; }
 .rows li.sel .pin .i { color: var(--amb); }
 .lsub { padding: .9rem 1rem .3rem; font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--mut); border-top: 1px solid var(--line); margin-top: .35rem; }
 
-/* Playground body: four numbered sections down one column. */
-.pg { display: grid; gap: 1.1rem; max-width: 62rem; }
+/* Playground body: a workbench. Inputs (SMS, regex) in the left column, the
+   result and the save fields in the right; a narrow pane stacks them. */
+.pg { display: grid; gap: 1.1rem 1.5rem; max-width: 80rem; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.pg > .verr { grid-column: 1 / -1; }
+.pg-col { display: grid; gap: 1.1rem; min-width: 0; }
+.db .pg-col > section + section { margin-top: 0; }
+.pg-card { background: var(--pan); border: 1px solid var(--line); border-radius: .5rem; padding: .8rem .9rem; }
+.pg-live .leg { flex-direction: column; gap: .3rem; }
+.pg-save-f { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem; align-items: start; }
+.pg-save-f > :first-child { grid-column: 1 / -1; }
+.more summary { cursor: pointer; color: var(--mut); font-size: .8125rem; }
+.more[open] summary { margin-bottom: .5rem; }
+@media (max-width: 70rem) {
+  .pg { grid-template-columns: minmax(0, 1fr); }
+}
 .sec { display: grid; gap: .5rem; }
 .sec-h { display: flex; align-items: center; gap: .55rem; min-height: 1.6rem; }
 .sec-h h3 { margin: 0 !important; font-size: .8125rem; font-weight: 600; color: var(--mut); }

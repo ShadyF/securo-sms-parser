@@ -1,6 +1,6 @@
 {# The sticky action bar. Save is enabled only when the regex matches the
    pasted SMS (user decision on #17); the bar says why when it is not. #}
-{% macro bar(body_present, regex_present, sender, join_position, save_ok, error, declined, oob="") -%}
+{% macro bar(body_present, regex_present, sender, join_position, save_ok, error, declined, oob="", matched=false, account="") -%}
 <footer class="bar" id="pg-bar"{{ oob | safe }}>
   {%- if not body_present %}
   <p>Paste an SMS to start</p>
@@ -9,6 +9,7 @@
   {%- else %}
   <p>{% if sender %}New rule for <b>{{ sender }}</b>{% else %}New rule{% endif %} · joins at position {{ join_position }}
     {%- if error %} · fix the regex to save
+    {%- elif not save_ok and matched and not account %} · <span class="w">pick a Securo account to save</span>
     {%- elif not save_ok %} · <span class="w">the regex does not match the pasted SMS</span>{% endif %}</p>
   {%- endif %}
   {%- if body_present or regex_present %}

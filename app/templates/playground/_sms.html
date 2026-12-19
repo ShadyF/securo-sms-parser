@@ -1,23 +1,21 @@
-{# Section 1: the pasted SMS. Sender has a datalist of known senders; the
+{# Left column, top: the pasted SMS. Sender has a datalist of known senders; the
    live test watches this field (id pg-sms) from the regex section's trigger. #}
-<section class="sec">
-  <div class="sec-h"><span class="n">1</span><h3>SMS</h3></div>
-  <div class="duo">
-    <label class="fld"><span>Sender</span>
-      <input class="inp" name="sender" value="{{ sender_value }}" list="pg-senders" placeholder="e.g. ALERTS-BANK">
-      <span class="hint">The rule is bound to this sender.</span>
-    </label>
-    <label class="fld"><span>SMS text, exactly as received</span>
-      <textarea class="inp" id="pg-sms" name="body" rows="2" placeholder="Paste the SMS here"
-                hx-include="#pg-form">{{ body_value }}</textarea>
-    </label>
-  </div>
-  <div class="duo">
+<section class="sec pg-sms">
+  <label class="fld"><span>Sender</span>
+    <input class="inp" name="sender" value="{{ sender_value }}" list="pg-senders" placeholder="e.g. ALERTS-BANK">
+  </label>
+  <label class="fld"><span>SMS, exactly as received</span>
+    <textarea class="inp mono" id="pg-sms" name="body" rows="4" placeholder="Paste the SMS here"
+              hx-include="#pg-form">{{ body_value }}</textarea>
+  </label>
+  {# Rarely needed, so it folds: open when a date was already given. #}
+  <details class="more"{% if received_value %} open{% endif %}>
+    <summary>More options</summary>
     <label class="fld"><span>Received (empty = now)</span>
       <input class="inp" type="datetime-local" name="received" value="{{ received_value }}">
       <span class="hint">Rules without date groups fall back to this date.</span>
     </label>
-  </div>
+  </details>
   <datalist id="pg-senders">
     {% for s in senders %}<option value="{{ s['sender'] }}">{% endfor %}
   </datalist>

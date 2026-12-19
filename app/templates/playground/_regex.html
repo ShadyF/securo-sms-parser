@@ -1,10 +1,10 @@
-{# Section 2: the regex field. The badge names where it came from; the reset
+{# Left column, bottom: the regex field. The badge names where it came from; the reset
    ghost button restores the LLM proposal; the test request re-runs on every
    edit (design note). The header is a macro so the test response can swap it
    out of band while typing keeps focus in the textarea. #}
 {% macro regex_head(proposal_value, regex_value, oob="") -%}
 <div class="sec-h" id="pg-regex-head"{{ oob | safe }}>
-  <span class="n">2</span><h3>Regex</h3>
+  <h3>Regex</h3>
   {% set source = 'proposal' if proposal_value and regex_value == proposal_value else ('edited' if proposal_value and regex_value else ('hand' if regex_value else none)) %}
   {% if source == 'proposal' %}<span class="badge blu">LLM proposal</span>
   {% elif source == 'edited' %}<span class="badge">Edited</span><span class="sp"></span>
@@ -12,17 +12,17 @@
   {% elif source == 'hand' %}<span class="badge">Written by hand</span>{% endif %}
 </div>
 {%- endmacro %}
-<section class="sec">
+<section class="sec pg-rx">
   {# The stored proposal round-trips with every propose (this section swaps on
      each propose and test), so "Propose again" and the reset button keep
      working after an error. #}
   <input type="hidden" name="proposal" value="{{ proposal_value }}">
   {{ regex_head(proposal_value, regex_value) }}
-  <textarea class="inp{% if error %} bad{% endif %}" id="pg-regex" name="regex" rows="2"
+  <textarea class="inp mono{% if error %} bad{% endif %}" id="pg-regex" name="regex" rows="3"
     data-proposal="{{ proposal_value }}"
     placeholder="The proposal appears here. You can also write a regex by hand."
     hx-post="/rules/playground/test" hx-include="#pg-form" hx-target="#pg-live" hx-swap="outerHTML"
-    hx-trigger="input changed delay:300ms from:#pg-regex, input changed delay:300ms from:#pg-sms, pg-test from:body"
+    hx-trigger="input changed delay:300ms from:#pg-regex, input changed delay:300ms from:#pg-sms, change from:#pg-account, pg-test from:body"
     {% if error %}aria-invalid="true" aria-describedby="pg-error"{% endif %}>{{ regex_value }}</textarea>
   {% if error %}
   <div class="verr" id="pg-error" role="alert">

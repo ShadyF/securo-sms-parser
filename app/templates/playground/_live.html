@@ -1,8 +1,8 @@
-{# Section 3: the live test. aria-live announces result changes; the section
+{# Right column, top: the live test result. aria-live announces result changes; the section
    swaps on its own from the test endpoint. #}
-<section class="sec" id="pg-live" aria-live="polite">
+<section class="sec pg-card pg-live" id="pg-live"{% if right_oob %} hx-swap-oob="true"{% endif %} aria-live="polite">
   <div class="sec-h">
-    <span class="n">3</span><h3>Live test</h3>
+    <h3>Result</h3><span class="sp"></span>
     {% set t = test %}
     {% if t.state == 'match' %}
     <span class="badge ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Matches · {{ t.count }} {{ 'group' if t.count == 1 else 'groups' }}</span>
@@ -35,6 +35,6 @@
   <p class="box dim">{{ body_value }}</p>
   <p class="tnote">The test only runs a regex that passes the complexity cap. Fix the regex above.</p>
   {% else %}
-  <p class="tnote">Paste an SMS and add a regex. Matches and named groups are highlighted here.</p>
+  <p class="tnote">Paste an SMS and add a regex. The captured fields show here.</p>
   {% endif %}
 </section>

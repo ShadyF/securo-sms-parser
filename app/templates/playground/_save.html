@@ -1,8 +1,8 @@
-{# Section 4: save as SMS rule. The account, category, and type fields carry
+{# Right column, bottom: where the saved rule sends transactions. The account, category, and type fields carry
    the LLM's suggestions as preselected values (#18 category field included).
    A declined answer shows why it cannot become a rule (user decision). #}
-<section class="sec">
-  <div class="sec-h"><span class="n">4</span><h3>Save as SMS rule</h3></div>
+<section class="sec pg-card pg-save" id="pg-save"{% if right_oob %} hx-swap-oob="true"{% endif %}>
+  <div class="sec-h"><h3>Save to</h3></div>
   {% if llm_kind_value == 'declined' %}
   <div class="verr warn" role="status">
     <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
@@ -11,10 +11,10 @@
   </div>
   {% endif %}
   <input type="hidden" name="llm_kind" value="{{ llm_kind_value }}">
-  <div class="trio">
+  <div class="pg-save-f">
     <label class="fld"><span>Securo account</span>
       {% if acc_ok %}
-      <select class="inp" name="account_id">
+      <select class="inp" id="pg-account" name="account_id">
         {# No silent default: a wrong account would send real transactions
            somewhere they were not meant to go (user decision on #17). #}
         <option value="" {% if not account_value %}selected{% endif %}>Choose an account</option>
@@ -22,7 +22,7 @@
         <option value="{{ a['id'] }}" {% if a['id'] == account_value %}selected{% endif %}>{{ a['name'] }}</option>
         {% endfor %}
       </select>
-      <span class="hint">{% if acct_suggested %}Suggested by the LLM · {% endif %}live from Securo</span>
+      {% if acct_suggested %}<span class="hint">Suggested by the LLM</span>{% endif %}
       {% else %}
       <select class="inp" disabled></select>
       <div class="verr" role="alert">
@@ -40,7 +40,7 @@
         <option value="{{ c['id'] }}" {% if c['id'] == cat_value %}selected{% endif %}>{{ c['name'] }}</option>
         {% endfor %}
       </select>
-      <span class="hint">{% if cat_suggested %}Suggested by the LLM · {% endif %}live from Securo</span>
+      {% if cat_suggested %}<span class="hint">Suggested by the LLM</span>{% endif %}
       {% else %}
       {# Unavailable: keep the suggested category instead of dropping it. #}
       {% if cat_value %}<input type="hidden" name="category_id" value="{{ cat_value }}">{% endif %}

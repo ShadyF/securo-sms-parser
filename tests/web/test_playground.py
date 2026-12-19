@@ -283,6 +283,19 @@ def test_test_endpoint_highlights_matches_and_groups(client):
     assert 'hx-swap-oob="true"' in body
 
 
+def test_matching_regex_without_account_asks_for_the_account(client):
+    # The bar names the real blocker, and picking an account re-runs the test
+    # so Save can turn on (regression guard).
+    body = client.post(
+        "/rules/playground/test",
+        data={"sender": "OTHER-BANK", "body": BODY, "regex": REGEX},
+    ).text
+    assert "pick a Securo account to save" in body
+    assert "does not match" not in body
+    page = client.get("/rules/playground").text
+    assert "change from:#pg-account" in page
+
+
 def test_test_endpoint_no_match(client):
     body = client.post(
         "/rules/playground/test",
@@ -372,11 +385,11 @@ def test_shadow_warning_names_the_earlier_rule(client, db_session):
 
 def test_empty_page_offers_account_placeholder_and_regex_heading(client):
     # No silent account default: the design's placeholder is the first option
-    # until the LLM suggests one or the user picks. Section 2 keeps its
-    # numbered heading next to the proposal badge.
+    # until the LLM suggests one or the user picks. The regex section keeps
+    # its heading next to the proposal badge.
     body = client.get("/rules/playground").text
     assert ">Choose an account</option>" in body
-    assert '<span class="n">2</span><h3>Regex</h3>' in body
+    assert '<div class="sec-h" id="pg-regex-head">\n  <h3>Regex</h3>' in body
 
 
 # --- Save -------------------------------------------------------------------

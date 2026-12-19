@@ -1,5 +1,6 @@
-{# Save rejected: sections 2-4 re-render with the error on the regex field
-   (validator message word for word); the bar explains the fix. #}
+{# Save rejected: the regex section re-renders with the error on the regex
+   field (validator message word for word); the bar explains the fix. #}
 {% include "playground/_lower.html" %}
+{% include "playground/_right_oob.html" %}
 {% import "playground/_bar.html" as pg_bar %}
-{{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, llm_kind_value == 'declined', ' hx-swap-oob="true"') }}
+{{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, llm_kind_value == 'declined', ' hx-swap-oob="true"', matched=test.state == 'match', account=account_value) }}
