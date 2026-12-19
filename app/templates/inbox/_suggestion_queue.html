@@ -9,7 +9,7 @@
     {% if token %}
     <li class="sys{{ ' sel' if selected == 'token' else '' }}">
       <a class="q" href="/?item=token"
-         hx-get="/token" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="true"
+         hx-get="/token" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="/?item=token"
          {% if selected == 'token' %}aria-current="true"{% endif %}>
         <span class="s bad"></span>
         <span class="nm"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Securo token</span>
@@ -27,7 +27,7 @@
     {% for item in rows %}
     <li class="{{ 'sel' if item.key == selected else '' }}">
       <a class="q" href="/?item={{ item.key }}"
-         hx-get="{{ item.route }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="true"
+         hx-get="{{ item.route }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="/?item={{ item.key }}"
          {% if item.key == selected %}aria-current="true"{% endif %}>
         <span class="s {{ item.tone }}"></span>
         <span class="nm">{{ item.sender }}</span>

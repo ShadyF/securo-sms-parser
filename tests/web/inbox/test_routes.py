@@ -118,7 +118,7 @@ def test_item_selects_a_row(client, db_session):
 
 def test_detail_renders_the_review(client, db_session):
     sid, mid = seed(db_session, category="Groceries")
-    body = client.get(f"/suggestions/{sid}").text
+    body = client.get(f"/suggestions/{sid}", headers={"hx-request": "true"}).text
     assert SENDER in body
     assert "received " in body
     assert "LLM · openrouter" in body
@@ -133,9 +133,25 @@ def test_detail_renders_the_review(client, db_session):
     assert "aria-current" in body
 
 
+def test_fragment_route_reload_lands_on_the_full_page(client, db_session):
+    # A plain reload of a fragment route has no CSS; it must land on the inbox.
+    sid, _ = seed(db_session)
+    resp = client.get(f"/suggestions/{sid}", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/?item=s{sid}"
+
+
+def test_row_click_pushes_the_full_page_url(client, db_session):
+    # The address bar must hold a URL that reloads as the whole page.
+    sid, _ = seed(db_session)
+    body = client.get("/").text
+    assert f'hx-push-url="/?item=s{sid}"' in body
+    assert 'hx-push-url="true"' not in body
+
+
 def test_invalid_regex_state(client, db_session):
     sid, _ = seed(db_session, regex=NESTED)
-    body = client.get(f"/suggestions/{sid}").text
+    body = client.get(f"/suggestions/{sid}", headers={"hx-request": "true"}).text
     assert "Nested quantifiers" in body  # the shared validator's message
     assert "Not run" in body  # the test run stays off
     assert "disabled" in body  # Approve is off

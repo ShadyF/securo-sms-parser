@@ -82,7 +82,9 @@ def test_suggestion_detail_marks_the_suggested_type_checked(db_session):
     )
     db_session.add(suggestion)
     db_session.commit()
-    body = TestClient(main_module.app).get(f"/suggestions/{suggestion.id}").text
+    body = TestClient(main_module.app).get(
+        f"/suggestions/{suggestion.id}", headers={"hx-request": "true"}
+    ).text
     seg = SEG_RE.search(body).group(0)
     assert 'value="inflow" checked' in seg
     assert 'value="outflow" checked' not in seg

@@ -49,6 +49,14 @@ def _is_htmx(request: Request) -> bool:
     return bool(request.headers.get("hx-request"))
 
 
+def _fragment_redirect(request: Request, key: str) -> Optional[RedirectResponse]:
+    """A direct reload of a fragment route has no chrome and no CSS; send the
+    browser to the full inbox page with the same item selected instead."""
+    if not _is_htmx(request):
+        return RedirectResponse(f"/?item={key}", status_code=303)
+    return None
+
+
 def _item_key(item: str) -> str:
     """A deep-link key: s|w|p|u plus an id, or the token condition. Bad keys 404."""
     if not keys.valid(item):
@@ -265,30 +273,44 @@ def _render_partial(request, session, key: str):
 def suggestion_detail(request: Request, suggestion_id: int):
     # The HTMX row swap: the detail pane alone, with the queue re-swapped out
     # of band so the selection highlight moves with it (design: .sel follows).
+    key = keys.suggestion_key(suggestion_id)
+    if (redirect := _fragment_redirect(request, key)) is not None:
+        return redirect
     with db_session() as session:
-        return _render_partial(request, session, keys.suggestion_key(suggestion_id))
+        return _render_partial(request, session, key)
 
 
 @router.get("/dead-letters/writes/{write_id}")
 def dead_letter_write_detail(request: Request, write_id: int):
+    key = keys.write_key(write_id)
+    if (redirect := _fragment_redirect(request, key)) is not None:
+        return redirect
     with db_session() as session:
-        return _render_partial(request, session, keys.write_key(write_id))
+        return _render_partial(request, session, key)
 
 
 @router.get("/dead-letters/parses/{parse_id}")
 def dead_letter_parse_detail(request: Request, parse_id: int):
+    key = keys.parse_key(parse_id)
+    if (redirect := _fragment_redirect(request, key)) is not None:
+        return redirect
     with db_session() as session:
-        return _render_partial(request, session, keys.parse_key(parse_id))
+        return _render_partial(request, session, key)
 
 
 @router.get("/unparsed/{message_id}")
 def unparsed_detail(request: Request, message_id: int):
+    key = keys.unparsed_key(message_id)
+    if (redirect := _fragment_redirect(request, key)) is not None:
+        return redirect
     with db_session() as session:
-        return _render_partial(request, session, keys.unparsed_key(message_id))
+        return _render_partial(request, session, key)
 
 
 @router.get("/token")
 def token_detail(request: Request):
+    if (redirect := _fragment_redirect(request, keys.TOKEN)) is not None:
+        return redirect
     with db_session() as session:
         return _render_partial(request, session, keys.TOKEN)
 
