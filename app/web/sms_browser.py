@@ -5,6 +5,7 @@ recomputed at read time through the rule engine; nothing here owns pipeline
 state.
 """
 
+from datetime import datetime
 from pathlib import Path
 import re
 from typing import Optional
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.db import db_session
 from app.models import LlmParse, Message, Rule, Write
 from app.rules.engine import evaluate
+from app.securo import lists as securo_lists
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
@@ -175,6 +177,14 @@ def llm_parse_info(session: Session, message_id: int) -> Optional[dict]:
     }
 
 
+def _date_label(value: Optional[str]) -> str:
+    """A stored YYYY-MM-DD date as "13 Dec 2026"; anything else as stored."""
+    try:
+        return datetime.strptime(value or "", "%Y-%m-%d").strftime("%d %b %Y")
+    except ValueError:
+        return value or ""
+
+
 def message_detail(session: Session, message_id: int) -> Optional[dict]:
     """Everything the detail pane shows for one message, as plain dicts."""
     message = session.get(Message, message_id)
@@ -206,6 +216,21 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
         ),
         "llm": llm_parse_info(session, message_id),
         "legend": regex_legend(rule.regex, message.body) if rule else [],
+        # The receipt card shows the stored transaction snapshot, so it reads
+        # what Securo got even after the rule changes.
+        "txn": (
+            {
+                "amount": "{:,.2f}".format(write.txn_amount),
+                "currency": write.txn_currency,
+                "type": write.txn_type,
+                "date": _date_label(write.txn_date),
+                "payee": write.txn_payee or write.txn_description,
+                "account_id": write.txn_account_id,
+                "category_id": write.txn_category_id,
+            }
+            if write and write.txn_amount is not None
+            else None
+        ),
         "write": (
             {
                 "securo_transaction_id": write.securo_transaction_id,
@@ -233,6 +258,15 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
         detail = message_detail(session, selected_id) if selected_id else None
         if selected_id and detail is None:
             raise HTTPException(status_code=404)
+
+    # The receipt names the account and category; the lists are only fetched
+    # when there is a receipt, and an id stands in when Securo is down.
+    names = {}
+    if detail and detail["txn"]:
+        accounts, _ = securo_lists.accounts()
+        categories, _ = securo_lists.categories()
+        names = {item["id"]: item["name"] for item in accounts + categories}
+
     return templates.TemplateResponse(
         request,
         "sms/index.html",
@@ -248,6 +282,7 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
             "statuses": STATUSES,
             "tones": TONES,
             "write_tones": WRITE_TONES,
+            "names": names,
             "nav_active": "sms",
         },
     )

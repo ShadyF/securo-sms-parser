@@ -98,8 +98,8 @@ def test_home_lists_the_queue_newest_first(client, db_session):
 
     body = client.get("/").text
     assert "ALERTS-BANK" in body
-    assert "SUGGESTION" in body
-    assert "500.00 USD" in body  # the newest row's summary carries the amount
+    assert "To approve · 2" in body
+    assert "500.00 USD" in body  # the newest row carries the amount
     assert 'href="/" class="on"' in body  # the rail marks / active
     assert '<i class="dotc"></i>' in body  # the queue dot shows with pending work
 

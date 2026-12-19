@@ -192,9 +192,9 @@ def items(session) -> list[dict]:
             if txn is None:
                 summary = f"{label} · no match"
             else:
-                # The write is a positive credit; the engine never writes negative.
-                prefix = "refund " if refund else ""
-                summary = f"{label} · {prefix}"
+                # The write is a positive credit; the engine never writes
+                # negative. The row shows the amount on its own line.
+                summary = f"{label} · refund" if refund else label
                 amount = money(txn, refund)
         items.append(
             {
@@ -227,23 +227,3 @@ def token_condition(session) -> Optional[dict]:
         "summary": f"{waiters} dead letter{'s' if plural else ''} wait{'' if plural else 's'} on it",
         "waiters": waiters,
     }
-
-
-def tallies(queue: list, token: Optional[dict]) -> list:
-    """The header tally line: one entry per kind with items, token first."""
-    counts = {"dead": 0, "retrying": 0, "unparsed": 0, "suggestion": 0}
-    for item in queue:
-        counts[item["kind_key"]] += 1
-    out = []
-    if token:
-        out.append(("token", 1))
-    for kind, label, countable in (
-        ("dead", "dead letter", True),
-        ("retrying", "retrying", False),
-        ("unparsed", "unparsed", False),
-        ("suggestion", "suggestion", True),
-    ):
-        if counts[kind]:
-            plural = countable and counts[kind] != 1
-            out.append((label + ("s" if plural else ""), counts[kind]))
-    return out

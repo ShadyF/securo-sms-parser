@@ -5,9 +5,6 @@
 {% from "inbox/_macros.html" import amount_span %}
 <section class="pane-list" id="queue-pane" aria-label="Inbox"{% if queue_oob %} hx-swap-oob="true"{% endif %}>
   <header class="lh"><h1>Inbox</h1><span class="count">{{ queue_count }}</span></header>
-  {% if tallies %}
-  <p class="tallies">{% for label, n in tallies %}<span><b>{{ n }}</b> {{ label }}</span>{% endfor %}</p>
-  {% endif %}
   <ul class="rows">
     {% if token %}
     <li class="sys{{ ' sel' if selected == 'token' else '' }}">
@@ -21,21 +18,28 @@
       </a>
     </li>
     {% endif %}
-    {% for item in queue %}
+    {# Rows grouped by what the owner must do (approved design); each group
+       keeps the newest-first order and shows its count. #}
+    {% for title, kinds in [("To approve", ["suggestion"]), ("Failed", ["dead", "retrying"]), ("Unparsed", ["unparsed"])] %}
+    {% set rows = queue | selectattr("kind_key", "in", kinds) | list %}
+    {% if rows %}
+    <li class="qg">{{ title }} · {{ rows | length }}</li>
+    {% for item in rows %}
     <li class="{{ 'sel' if item.key == selected else '' }}">
       <a class="q" href="/?item={{ item.key }}"
          hx-get="{{ item.route }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="true"
          {% if item.key == selected %}aria-current="true"{% endif %}>
         <span class="s {{ item.tone }}"></span>
         <span class="nm">{{ item.sender }}</span>
-        <span class="when"><span class="kind {% if item.tone != 'amb' %}{{ item.tone }}{% endif %}">{{ item.kind }}</span> · {{ item.age }}</span>
-        <span class="sum">{{ item.summary }}{% if item.amount %}{{ amount_span(item.amount) }}{% endif %}</span>
+        <span class="when">{% if item.amount %}{{ amount_span(item.amount) }}{% else %}{{ item.age }}{% endif %}</span>
+        <span class="sum">{% if kinds | length > 1 %}<span class="kind {{ item.tone }}">{{ item.kind }}</span> {% endif %}{{ item.summary }}{% if item.amount %} · {{ item.age }}{% endif %}</span>
       </a>
     </li>
-    {% else %}
-    {% if not token %}
-    <li class="empty">Inbox empty.</li>
+    {% endfor %}
     {% endif %}
     {% endfor %}
+    {% if not queue and not token %}
+    <li class="empty">Inbox empty.</li>
+    {% endif %}
   </ul>
 </section>

@@ -29,36 +29,6 @@ Approving makes the rule live and writes <b>this SMS</b> to Securo.
 {%- endif -%}
 {%- endmacro %}
 
-{# The category cell: a live pick's name, the proposed new name, or none. #}
-{% macro category_cell(value, new_name, name, sub) -%}
-{%- if value -%}
-{{ name }}<span class="sub">{{ sub }}</span>
-{%- elif new_name -%}
-<span class="newcat"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>{{ new_name }}</span><span class="sub">No Securo category fits · proposed new name</span>
-{%- else -%}
-None<span class="sub">Optional</span>
-{%- endif -%}
-{%- endmacro %}
-
-{# The account cell: the live name of the effective pick, or the not-picked line. #}
-{% macro account_cell(value, name) -%}
-{%- if value -%}
-{{ name }}<span class="sub">From the pick below</span>
-{%- else -%}
-Not picked yet<span class="sub">The LLM suggested none</span>
-{%- endif -%}
-{%- endmacro %}
-
-{# The suggestion write preview: the amount leads, per the design's .tpl grid. #}
-{% macro suggestion_write(write) -%}
-<div class="big"><dt>Amount</dt><dd>{{ write.amount }}<span class="sub">{{ write.amount_sub }}</span></dd></div>
-<div><dt>Date</dt><dd>{{ write.date }}</dd></div>
-<div><dt>Category</dt><dd>{{ category_cell(write.category.value, write.category.new, write.category.name, write.category.sub) }}</dd></div>
-<div><dt>Description</dt><dd>{{ write.description }}</dd></div>
-<div><dt>Payee</dt><dd>{{ write.payee }}</dd></div>
-<div><dt>Account</dt><dd>{{ account_cell(write.account.value, write.account.name) }}</dd></div>
-{%- endmacro %}
-
 {# The failed write preview on a dead-letter pane: from the stored transaction. #}
 {% macro failed_write(write) -%}
 <div class="big"><dt>Amount</dt><dd>{{ write.amount }}<span class="sub">{{ write.amount_sub }}</span></dd></div>

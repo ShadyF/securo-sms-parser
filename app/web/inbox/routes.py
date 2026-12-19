@@ -26,7 +26,7 @@ from app.web.inbox.panes import (
     token_detail_context,
     unparsed_context,
 )
-from app.web.inbox.queue import items, tallies, token_condition
+from app.web.inbox.queue import items, token_condition
 import app.config as config
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.pipeline import llm
@@ -142,7 +142,6 @@ def _settle(request, session, outcome: dict, removed_key: Optional[str]):
             "queue": queue,
             "token": token,
             "queue_count": len(queue) + (1 if token else 0),
-            "tallies": tallies(queue, token),
             "queue_oob": True,
         },
     )
@@ -221,7 +220,6 @@ def home(request: Request, item: str | None = None):
             "nav_active": "home",
             "queue": queue,
             "queue_count": len(queue) + (1 if token else 0),
-            "tallies": tallies(queue, token),
             "token": token,
             "selected": selected,
             "detail_kind": detail_kind,
@@ -242,7 +240,6 @@ def _partial_context(request, session, key: str):
         "queue": queue,
         "token": token,
         "queue_count": len(queue) + (1 if token else 0),
-        "tallies": tallies(queue, token),
         "selected": key if detail_kind != "gone" else None,
         "queue_oob": True,
     }

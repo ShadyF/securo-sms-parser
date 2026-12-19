@@ -1,37 +1,47 @@
+{# The detail pane reads like a receipt: the transaction first, then the SMS it
+   came from, then the rule and delivery details folded away. #}
 {% if detail %}
-<header class="dh">
-  <h2>{{ detail.sender }}</h2>
-  <p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }} ·
-    <span class="badge {{ tones[detail.display] }}">{% if detail.display == "written" %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ detail.display }}</span>
-  </p>
+<header class="dh split">
+  <div>
+    <h2>{{ detail.sender }}</h2>
+    <p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }}</p>
+  </div>
+  <span class="badge {{ tones[detail.display] }}">{% if detail.display == "written" %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ detail.display }}</span>
 </header>
 <div class="db">
-  <h3>Incoming SMS</h3>
+  {% if detail.txn %}
+  {% set t = detail.txn %}
+  <section class="rcpt" aria-label="Transaction">
+    <div>
+      <p class="rcpt-amt amt">{{ '−' if t.type == 'outflow' else '+' }} {{ t.currency or '' }} {{ t.amount }}</p>
+      <p class="rcpt-sub">{{ t.payee or 'No payee' }} · {{ t.date }}</p>
+    </div>
+    <dl class="facts">
+      <div><dt>Account</dt><dd>{{ names.get(t.account_id, t.account_id) }}</dd></div>
+      <div><dt>Category</dt><dd>{{ names.get(t.category_id, t.category_id) if t.category_id else 'None' }}</dd></div>
+      <div><dt>Parsed by</dt><dd>{{ 'Rule #%d' % detail.rule.position if detail.rule else 'LLM' }}</dd></div>
+    </dl>
+  </section>
+  {% endif %}
+
+  <h3>Original SMS</h3>
   <p class="box">{{ detail.body_html }}</p>
 
-  <h3>Parse result</h3>
-  {% if detail.rule %}
-  <span class="rule-chip"><svg class="i" aria-hidden="true"><use href="#i-braces"/></svg>rule #{{ detail.rule.position }} · {{ detail.rule.type }} · account {{ detail.rule.account_id }}</span>
-  <pre class="box">{{ detail.rule.regex|highlight }}</pre>
-  {% if legend %}
-  <ul class="leg">
-    {% for name, value, tone in legend %}<li><i style="background:var(--{{ tone }})"></i>{{ name }} <b>{{ value }}</b></li>{% endfor %}
-  </ul>
-  {% endif %}
-  {% elif detail.llm %}
-  {% if detail.llm.verdict %}
+  {# Without a receipt, say why: the parse state replaces the transaction. #}
+  {% if not detail.txn %}
+  {% if detail.llm and detail.llm.verdict %}
   <p>Parsed by LLM ({{ detail.llm.provider }}): {{ detail.llm.verdict }}</p>
-  {% elif detail.llm.status == "dead" %}
+  {% elif detail.llm and detail.llm.status == "dead" %}
   <p class="err">LLM parse dead-lettered{% if detail.llm.last_error %}: {{ detail.llm.last_error }}{% endif %}</p>
-  {% elif detail.llm.last_error %}
+  {% elif detail.llm and detail.llm.last_error %}
   <p class="err">The worker is retrying the LLM parse.</p>
-  {% endif %}
   {% elif detail.status == "accepted" %}
   <p class="empty">Queued for parsing.</p>
   {% elif detail.status == "duplicate" %}
   <p class="empty">Duplicate — stored, not reprocessed.</p>
-  {% else %}
+  {% elif not detail.rule %}
   <p class="empty">No SMS rule matched.</p>
+  {% endif %}
   {% endif %}
   {% if detail.status == "unparsed" %}
   <a class="btn" href="/rules/playground?sender={{ detail.sender | urlencode }}&body={{ detail.body | urlencode }}">
@@ -39,17 +49,32 @@
   </a>
   {% endif %}
 
-  <h3>Securo delivery</h3>
-  {% if detail.write %}
-  <dl class="tpl">
-    <div><dt>Transaction</dt><dd class="mono">{{ detail.write.securo_transaction_id or "—" }}</dd></div>
-    <div><dt>Status</dt><dd><span class="st {{ write_tones[detail.write.status] }}">{{ detail.write.status }}</span></dd></div>
-    <div><dt>Attempts</dt><dd class="amt">{{ detail.write.attempts }}</dd></div>
-  </dl>
-  {% if detail.write.last_error %}<p class="err">{{ detail.write.last_error }}</p>{% endif %}
-  {% else %}
-  <p class="empty">Not sent to Securo.</p>
-  {% endif %}
+  {# A failed delivery stays visible; only the routine details fold. #}
+  {% if detail.write and detail.write.last_error %}<p class="err">{{ detail.write.last_error }}</p>{% endif %}
+
+  <div class="folds">
+    {% if detail.rule %}
+    <details>
+      <summary>Rule #{{ detail.rule.position }} regex</summary>
+      <pre class="box">{{ detail.rule.regex|highlight }}</pre>
+      {% if legend %}
+      <ul class="leg">
+        {% for name, value, tone in legend %}<li><i style="background:var(--{{ tone }})"></i>{{ name }} <b>{{ value }}</b></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </details>
+    {% endif %}
+    {% if detail.write %}
+    <details>
+      <summary>Delivery: <span class="st {{ write_tones[detail.write.status] }}">{{ detail.write.status }}</span> · {{ detail.write.attempts }} {{ 'attempt' if detail.write.attempts == 1 else 'attempts' }}</summary>
+      <dl class="facts">
+        <div><dt>Securo transaction</dt><dd class="mono">{{ detail.write.securo_transaction_id or "—" }}</dd></div>
+      </dl>
+    </details>
+    {% else %}
+    <p>Delivery: not sent to Securo</p>
+    {% endif %}
+  </div>
 </div>
 {% else %}
 <p class="empty">Select a message.</p>

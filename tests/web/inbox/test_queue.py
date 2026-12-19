@@ -136,15 +136,13 @@ def test_queue_lists_every_kind(client, db_session):
     assert f'href="/?item=p{p_id}"' in body
     assert "RETRYING" in body
     assert "attempt 2 of 4" in body
-    assert "UNPARSED SMS" in body
+    # Single-kind groups name the kind in their header, not on each row.
+    assert "Unparsed · 1" in body
     assert f'href="/?item=u{unparsed.id}"' in body
-    assert "SUGGESTION" in body
+    assert "To approve · 1" in body
     assert f'href="/?item=s{s_id}"' in body
-    # The tally line counts each kind; the header counts rows plus the token row.
-    assert "<b>2</b> dead letters" in body
-    assert "<b>1</b> retrying" in body
-    assert "<b>1</b> unparsed" in body
-    assert "<b>1</b> suggestion" in body
+    # Group headers count their rows; the header counts rows plus the token row.
+    assert "Failed · 3" in body
     assert '<span class="count">5</span>' in body
 
 
