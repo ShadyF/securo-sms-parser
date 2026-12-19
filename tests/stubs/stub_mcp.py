@@ -43,6 +43,8 @@ class StubState:
         # Securo reference lists the LLM fallback classifies against (#15).
         self.categories: list[dict] = []
         self.accounts: list[dict] = []
+        # Linked transfer pairs (#21), as frozensets of two transaction ids.
+        self.transfer_pairs: list[frozenset] = []
         self._txn_seq = 0
         self._payee_seq = 0
         self._cat_seq = 0
@@ -107,7 +109,7 @@ def _create(state: StubState, arguments: dict) -> str:
             "account_id": arguments.get("account_id"),
             "payee_id": None,
             "notes": arguments.get("notes"),
-            # The rule's optional category rides on the create (#18 decision).
+            # The SMS's category rides on the create (#21).
             "category_id": arguments.get("category_id"),
         }
     )
@@ -115,6 +117,18 @@ def _create(state: StubState, arguments: dict) -> str:
 
 
 def _dispatch(state: StubState, name: str, arguments: dict) -> dict:
+    if name == "propose_link_transfer":
+        # The real tool pairs exactly one debit and one credit.
+        ids = arguments.get("transaction_ids") or []
+        legs = [t for t in state.transactions if t["id"] in ids]
+        if len(legs) != 2 or {t["type"] for t in legs} != {"debit", "credit"}:
+            return {"error": "need one debit and one credit"}
+        state.transfer_pairs.append(frozenset(ids))
+        return {"kind": "link_transfer", "applied": True}
+    if name == "list_transfer_candidates":
+        anchor = arguments.get("transaction_id")
+        linked = any(anchor in pair for pair in state.transfer_pairs)
+        return {"anchor": {"id": anchor}, "linked": linked, "items": []}
     if name == "propose_create_transaction":
         if state.malformed_create:
             return {}

@@ -15,7 +15,10 @@ from app.models import Rule
 from app.rules.admin import create_rule
 
 # Synthetic; the repo is public, never real account names or ids.
-ACCOUNTS = [{"id": "acct-1", "name": "Everyday Card", "currency": "EGP"}]
+ACCOUNTS = [
+    {"id": "acct-1", "name": "Everyday Card", "currency": "EGP"},
+    {"id": "acct-2", "name": "Savings", "currency": "EGP"},
+]
 CATEGORIES = [{"id": "cat-1", "name": "Groceries"}]
 VALID = r"pay (?P<amount>[\d.]+) to (?P<description>.+)"
 NESTED = r"pay (?P<amount>(\d+,?)+\.\d{2})"
@@ -89,13 +92,14 @@ def test_dead_account_id_is_rejected(client):
     assert resp.status_code == 422
 
 
-def test_editor_shows_the_live_category_list(client):
+def test_editor_has_transfer_and_no_category(client):
     body = client.get(f"/rules/{_first_rule_id()}/edit").text
-    assert 'name="category_id"' in body
-    assert "Groceries" in body
+    assert 'name="category_id"' not in body
+    assert 'name="is_transfer"' in body
+    assert 'name="to_account_id"' in body
 
 
-def test_save_stores_the_chosen_category(client):
+def test_save_stores_a_transfer_rule(client):
     resp = client.post(
         "/rules",
         data={
@@ -103,7 +107,7 @@ def test_save_stores_the_chosen_category(client):
             "regex": VALID,
             "account_id": "acct-1",
             "rule_type": "outflow",
-            "category_id": "cat-1",
+            "to_account_id": "acct-2",
         },
     )
     assert resp.status_code == 200
@@ -114,11 +118,11 @@ def test_save_stores_the_chosen_category(client):
             .order_by(Rule.position)
             .all()[-1]
         )
-        assert last.category_id == "cat-1"
+        assert last.to_account_id == "acct-2"
+    assert "Transfer → " in resp.text
 
 
-def test_stale_category_id_is_rejected(client):
-    # The category list is live; an id not in it must not save.
+def test_transfer_to_the_same_account_is_refused(client):
     resp = client.post(
         "/rules",
         data={
@@ -126,8 +130,22 @@ def test_stale_category_id_is_rejected(client):
             "regex": VALID,
             "account_id": "acct-1",
             "rule_type": "outflow",
-            "category_id": "cat-99",
+            "to_account_id": "acct-1",
         },
     )
     assert resp.status_code == 422
-    assert "Category" in resp.text
+
+
+def test_stale_destination_account_is_rejected(client):
+    resp = client.post(
+        "/rules",
+        data={
+            "sender": "38388",
+            "regex": VALID,
+            "account_id": "acct-1",
+            "rule_type": "outflow",
+            "to_account_id": "acct-99",
+        },
+    )
+    assert resp.status_code == 422
+    assert "Destination account" in resp.text

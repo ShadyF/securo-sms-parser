@@ -114,12 +114,13 @@ def test_no_rules_no_transaction():
     assert find_transaction([], BODY) is None
 
 
-def test_category_id_rides_on_the_transaction():
-    # The rule's optional Securo category reaches the write path (#18).
-    txn = find_transaction([rule(1, category_id="cat-1")], BODY)
-    assert txn.category_id == "cat-1"
-    # A rule without a category writes without one.
-    assert find_transaction([rule(1)], BODY).category_id is None
+def test_transfer_destination_rides_on_the_transaction():
+    # A transfer rule's destination reaches the write path (#21); the engine
+    # never sets a category, the category step does.
+    txn = find_transaction([rule(1, to_account_id="acct-2")], BODY)
+    assert txn.to_account_id == "acct-2"
+    assert txn.category_id is None
+    assert find_transaction([rule(1)], BODY).to_account_id is None
 
 
 # --- parse_amount: one helper, Decimal out, None on junk ---
@@ -269,13 +270,13 @@ def test_evaluate_reports_match_and_skip_reasons():
 
 def test_trial_returns_the_transaction_the_regex_would_write():
     result = trial(REGEX, "inflow", "acct-2", BODY, received_at=RECEIVED,
-                   category_id="cat-1")
+                   to_account_id="acct-3")
 
     assert result.reason == ""
     txn = result.transaction
     assert txn.type == "inflow"
     assert txn.account_id == "acct-2"
-    assert txn.category_id == "cat-1"
+    assert txn.to_account_id == "acct-3"
     assert txn.date == "2026-06-15"
     # A trial is transient: no rule row backs it.
     assert txn.rule_id is None

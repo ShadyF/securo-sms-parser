@@ -29,7 +29,9 @@ def test_messages_table_fields(engine):
 def test_rules_table_fields(engine):
     # fx_fee_percent is gone: amounts are written as captured (#11 decision).
     columns = _columns(engine, "rules")
-    assert {"id", "sender", "position", "regex", "type", "account_id", "to_account_id", "account_currency", "category_id"} <= columns
+    assert {"id", "sender", "position", "regex", "type", "account_id", "to_account_id", "account_currency"} <= columns
+    # Rules carry no category (#21): the category is picked per SMS.
+    assert "category_id" not in columns
     assert "fx_fee_percent" not in columns
 
 
@@ -41,7 +43,13 @@ def test_writes_table_fields(engine):
         "status",
         "attempts",
         "last_error",
+        "txn_to_account_id",
+        "securo_transfer_leg_id",
     } <= _columns(engine, "writes")
+
+
+def test_payee_categories_table_fields(engine):
+    assert {"payee_key", "category_id"} <= _columns(engine, "payee_categories")
 
 
 def test_llm_parses_table_fields(engine):

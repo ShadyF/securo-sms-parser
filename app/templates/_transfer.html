@@ -1,0 +1,21 @@
+{# The Transfer control shared by every rule form (#21): a checkbox that
+   reveals the Destination account. The select is disabled while Transfer is
+   off, so the form sends no to_account_id and the server reads "normal rule". #}
+{% macro transfer_field(accounts, acc_ok, to_value) -%}
+<div class="fld xfer">
+  <label class="chk"><input type="checkbox" name="is_transfer" value="1" {% if to_value %}checked{% endif %}
+    onchange="var s=this.closest('.xfer').querySelector('.xfer-to');s.hidden=!this.checked;s.querySelector('select').disabled=!this.checked"> Transfer to another account</label>
+  <label class="xfer-to" {% if not to_value %}hidden{% endif %}><span>Destination account</span>
+    {% if acc_ok %}
+    <select class="inp" name="to_account_id" {% if not to_value %}disabled{% endif %}>
+      {% for a in accounts %}
+      <option value="{{ a['id'] }}" {% if a['id'] == to_value %}selected{% endif %}>{{ a['name'] }}</option>
+      {% endfor %}
+    </select>
+    {% else %}
+    <select class="inp" disabled></select>
+    <span class="hint">Accounts could not be loaded</span>
+    {% endif %}
+  </label>
+</div>
+{%- endmacro %}

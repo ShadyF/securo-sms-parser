@@ -158,11 +158,11 @@ def test_edit_sender_change_appends_to_new_sender(db_session):
     assert [r.id for r in ordered(db_session, "BETA")] == [existing.id, moved.id]
 
 
-def test_category_is_stored_and_clears_when_dropped(db_session):
-    # The optional Securo category (#18) stores on create and clears on edit.
-    rule = create(db_session, category_id="cat-1")
+def test_transfer_destination_is_stored_and_clears_when_dropped(db_session):
+    # The transfer destination (#21) stores on create and clears on edit.
+    rule = create(db_session, to_account_id="acct-2")
     db_session.commit()
-    assert rule.category_id == "cat-1"
+    assert rule.to_account_id == "acct-2"
 
     rules_admin.edit_rule(
         db_session,
@@ -174,4 +174,9 @@ def test_category_is_stored_and_clears_when_dropped(db_session):
     )
     db_session.commit()
 
-    assert rule.category_id is None
+    assert rule.to_account_id is None
+
+
+def test_transfer_to_the_same_account_is_refused(db_session):
+    with pytest.raises(rules_admin.RuleError):
+        create(db_session, to_account_id="acct-1")

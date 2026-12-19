@@ -13,7 +13,7 @@ import redis
 from rq import Queue, Retry
 
 import app.config as config
-from app.pipeline import llm, notify, token_episode
+from app.pipeline import categorize, llm, notify, token_episode
 from app.db import db_session
 from app.web.inbox import keys
 from app.models import LlmParse, Message, Rule, Suggestion, Write
@@ -76,6 +76,7 @@ def stored_transaction(write: Write) -> Optional[Transaction]:
         description=write.txn_description,
         payee=write.txn_payee,
         category_id=write.txn_category_id,
+        to_account_id=write.txn_to_account_id,
         rule_id=write.rule_id,
     )
 
@@ -91,6 +92,7 @@ def _store_transaction(write: Write, rule_id: Optional[int], txn: Transaction) -
     write.txn_description = txn.description
     write.txn_payee = txn.payee
     write.txn_category_id = txn.category_id
+    write.txn_to_account_id = txn.to_account_id
 
 
 def store_parsed_transaction(
@@ -235,6 +237,10 @@ def parse_message(message_id: int) -> None:
             # never writes to Securo; it stores a suggestion for approval.
             _llm_fallback(session, message, rules)
             return
+
+        # The SMS gets its own category (#21): payee memory, then the LLM;
+        # no fit leaves it empty for the owner to set in Securo.
+        categorize.assign_category(session, message, transaction)
 
         message.status = "parsed"
         # Store the parsed transaction on the write row (#8): the write job
@@ -467,6 +473,11 @@ def write_message(message_id: int) -> None:
             for (txn_id,) in session.query(Write.securo_transaction_id).filter(
                 Write.securo_transaction_id.isnot(None)
             )
+        } | {
+            leg_id
+            for (leg_id,) in session.query(Write.securo_transfer_leg_id).filter(
+                Write.securo_transfer_leg_id.isnot(None)
+            )
         }
         session.commit()
 
@@ -495,6 +506,13 @@ def write_message(message_id: int) -> None:
             check_existing,
             claimed,
         )
+        # A transfer rule (#21) also writes the opposite leg on the
+        # destination account and links the two as one transfer.
+        leg_id = None
+        if transaction.to_account_id:
+            leg_id = _deliver_transfer_leg(
+                client, transaction, message_id, txn_id, check_existing, claimed
+            )
     except McpAuthError as exc:
         # An expired JWT cannot be fixed by retrying: dead-letter at once.
         # The token-expired event decision lives in the token episode module.
@@ -520,7 +538,7 @@ def write_message(message_id: int) -> None:
             )
         raise
 
-    _record_success(message_id, txn_id)
+    _record_success(message_id, txn_id, leg_id)
 
 
 def _create_payload(transaction: Transaction, message_id: int) -> dict:
@@ -543,10 +561,51 @@ def _create_payload(transaction: Transaction, message_id: int) -> dict:
     }
     if transaction.currency:
         payload["currency"] = transaction.currency
-    # The rule's optional category rides on every create (#18 decision).
+    # This SMS's category (#21), from the category step.
     if transaction.category_id:
         payload["category_id"] = transaction.category_id
     return payload
+
+
+def _deliver_transfer_leg(
+    client: McpClient,
+    transaction: Transaction,
+    message_id: int,
+    first_id: str,
+    check_existing: bool,
+    claimed: set,
+) -> str:
+    """Write the transfer's opposite leg, then link both legs in Securo.
+
+    The leg carries its own notes tag, so a retry adopts it like the first
+    leg instead of creating a second copy.
+    """
+    # The mirror of the first leg: same money and date, opposite direction,
+    # on the destination account, with the first leg's category.
+    leg = Transaction(
+        account_id=transaction.to_account_id,
+        type="inflow" if transaction.type == "outflow" else "outflow",
+        date=transaction.date,
+        amount=transaction.amount,
+        currency=transaction.currency,
+        description=transaction.description,
+        payee=transaction.payee,
+        category_id=transaction.category_id,
+    )
+    payload = _create_payload(leg, message_id)
+    payload["notes"] = f"{TAG_PREFIX}{message_id}:to"
+    leg_id = _deliver(client, leg, payload, check_existing, claimed)
+
+    # A retry may follow a successful link: Securo reports an existing pair
+    # through the candidates call, so the link runs only once.
+    if check_existing:
+        found = client.call_tool("list_transfer_candidates", {"transaction_id": first_id})
+        if isinstance(found, dict) and found.get("linked"):
+            return leg_id
+    client.call_tool(
+        "propose_link_transfer", {"transaction_ids": [first_id, leg_id], "apply": True}
+    )
+    return leg_id
 
 
 def _deliver(
@@ -634,11 +693,12 @@ def _record_failure(message_id: int, error: str, dead: bool, kind: str) -> None:
             write.status = "dead"
 
 
-def _record_success(message_id: int, txn_id: str) -> None:
+def _record_success(message_id: int, txn_id: str, leg_id: Optional[str] = None) -> None:
     with db_session() as session:
         write = session.query(Write).filter(Write.message_id == message_id).one()
         write.status = "succeeded"
         write.securo_transaction_id = txn_id
+        write.securo_transfer_leg_id = leg_id
         write.last_error = None
         write.error_kind = None
         message = session.get(Message, message_id)

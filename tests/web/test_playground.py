@@ -166,8 +166,8 @@ def test_propose_returns_regex_and_preselects(client, db_session, stub_llm):
     # The LLM's account and kind preselect the save fields.
     assert 'value="acct-1" selected' in body
     assert 'value="outflow" checked' in body or ('value="outflow"' in body and "checked" in body)
-    # The LLM's category name preselects the category field (#18 field).
-    assert 'value="cat-1" selected' in body
+    # Rules carry no category (#21): the save section has no category field.
+    assert 'name="category_id"' not in body
     # The proposal is kept client-side for "Reset to proposal".
     assert REGEX_HTML in body
 
@@ -418,7 +418,7 @@ def test_save_appends_rule_at_end_and_redirects(client, db_session):
             "regex": REGEX,
             "account_id": "acct-2",
             "rule_type": "inflow",
-            "category_id": "cat-2",
+            "to_account_id": "acct-1",
         },
     )
     assert resp.status_code == 200
@@ -434,7 +434,7 @@ def test_save_appends_rule_at_end_and_redirects(client, db_session):
     assert rules[-1].regex == REGEX
     assert rules[-1].account_id == "acct-2"
     assert rules[-1].type == "inflow"
-    assert rules[-1].category_id == "cat-2"
+    assert rules[-1].to_account_id == "acct-1"
 
 
 def test_save_blocked_until_regex_matches(client, db_session):

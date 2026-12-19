@@ -31,20 +31,21 @@ def create_rule(
     regex: str,
     account_id: str,
     rule_type: str,
-    category_id: str = "",
+    to_account_id: str = "",
 ) -> Rule:
     """Add a rule at the end of its sender's order."""
     sender = sender.strip()
     # Reject invalid input before it can reach the table.
     _validate_inputs(sender, regex, account_id, rule_type)
+    _validate_transfer(account_id, to_account_id)
     rule = Rule(
         sender=sender,
         position=_next_position(session, sender),
         regex=regex,
         type=rule_type,
         account_id=account_id,
-        # Optional Securo category: empty means the rule carries none.
-        category_id=category_id or None,
+        # A destination account makes the rule a transfer (#21).
+        to_account_id=to_account_id or None,
     )
     # Flush so the row id exists and the order is written before the caller renders.
     session.add(rule)
@@ -60,11 +61,12 @@ def edit_rule(
     regex: str,
     account_id: str,
     rule_type: str,
-    category_id: str = "",
+    to_account_id: str = "",
 ) -> Rule:
     """Update a rule's fields; its position within the sender stays put."""
     sender = sender.strip()
     _validate_inputs(sender, regex, account_id, rule_type)
+    _validate_transfer(account_id, to_account_id)
     rule = session.get(Rule, rule_id)
     if rule is None:
         raise RuleError("Rule not found.")
@@ -76,9 +78,15 @@ def edit_rule(
     rule.regex = regex
     rule.account_id = account_id
     rule.type = rule_type
-    rule.category_id = category_id or None
+    rule.to_account_id = to_account_id or None
     session.flush()
     return rule
+
+
+def _validate_transfer(account_id: str, to_account_id: str) -> None:
+    """A transfer moves money between two different accounts."""
+    if to_account_id and to_account_id == account_id:
+        raise RuleError("A transfer needs a destination account other than the rule's account.")
 
 
 def move_rule(session: Session, rule_id: int, direction: str) -> Rule:

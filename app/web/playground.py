@@ -2,7 +2,7 @@
 save it as an SMS rule.
 
 The playground is part of the SMS rules page and reuses its pieces: the
-account/category pickers and the named-group line from app.web.rules_page, the
+account picker and the named-group line from app.web.rules_page, the
 highlighting from app.web.sms_browser, the LLM chain from app.pipeline.llm, and the save path
 through app.rules.admin.create_rule. Nothing is stored before save: no
 message row, no parse row, no suggestion row (user decision on #17).
@@ -173,15 +173,9 @@ def _context(request: Request, session, **overrides) -> dict:
         "max_len": MAX_PATTERN_LENGTH,
         "max_groups": MAX_CAPTURE_GROUPS,
     }
-    # The account/category lists feed the save section and the LLM prompt.
+    # The account list feeds the save section.
     accounts, acc_ok = securo_lists.accounts()
-    categories, cat_ok = securo_lists.categories()
-    ctx.update(
-        accounts=accounts,
-        acc_ok=acc_ok,
-        categories=categories,
-        cat_ok=cat_ok,
-    )
+    ctx.update(accounts=accounts, acc_ok=acc_ok)
     ctx.update(
         sender_value="",
         body_value="",
@@ -189,10 +183,9 @@ def _context(request: Request, session, **overrides) -> dict:
         proposal_value="",
         llm_kind_value="",
         account_value="",
-        cat_value="",
+        to_value="",
         type_value="outflow",
         acct_suggested=False,
-        cat_suggested=False,
         received_value="",
         error=None,
         hint=None,
@@ -245,7 +238,7 @@ def propose(
     proposal: str = Form(default=""),
     account_id: str = Form(default=""),
     rule_type: str = Form(default="outflow"),
-    category_id: str = Form(default=""),
+    to_account_id: str = Form(default=""),
     received: str = Form(default=""),
 ):
     """Ask the first configured provider for a regex. Runs in the request
@@ -254,11 +247,11 @@ def propose(
     if not providers:
         return _propose_error(request, sender, body, regex, proposal, received,
                               "Unavailable: no LLM provider is configured.",
-                              account_id, rule_type, category_id)
+                              account_id, rule_type, to_account_id)
     if not body.strip():
         return _propose_error(request, sender, body, regex, proposal, received,
                               "Paste an SMS to ask the LLM for a regex.",
-                              account_id, rule_type, category_id)
+                              account_id, rule_type, to_account_id)
 
     with db_session() as session:
         sender = sender.strip()
@@ -279,20 +272,19 @@ def propose(
         except llm.LlmError as exc:
             return _propose_error(request, sender, body, regex, proposal, received,
                                   f"{exc} Try again, or write the regex by hand.",
-                                  account_id, rule_type, category_id)
+                                  account_id, rule_type, to_account_id)
 
     proposed = result.get("proposed_regex")
     if not isinstance(proposed, str) or not proposed.strip():
         return _propose_error(request, sender, body, regex, proposal, received,
                               "The answer has no proposed_regex. "
                               "Try again, or write the regex by hand.",
-                              account_id, rule_type, category_id)
+                              account_id, rule_type, to_account_id)
 
     # The answer becomes preselection fields through the shared normalizer;
     # the suggested hint is honest only when a name actually matched.
     fields = llm.normalize_answer(result, account_list, category_list)
     matched_account = fields["account_id"]
-    matched_cat = fields["category_id"]
     kind = fields["kind"] or ""
     # A refund is a credit: the rule type is inflow (user decision on #17).
     type_value = llm.rule_type_for(kind)
@@ -304,10 +296,9 @@ def propose(
             regex_value=proposed, proposal_value=proposed,
             llm_kind_value=kind,
             account_value=matched_account or account_id,
-            cat_value=matched_cat or category_id,
+            to_value=to_account_id,
             type_value=type_value,
             acct_suggested=bool(matched_account),
-            cat_suggested=bool(matched_cat),
             rule_count=len(rules),
             received_value=received,
         )
@@ -318,7 +309,7 @@ def propose(
 
 
 def _propose_error(request, sender, body, regex, proposal, received, note,
-                   account_id, rule_type, category_id):
+                   account_id, rule_type, to_account_id):
     """A failed propose keeps the form as it was and reports under section 1
     (design note); the regex field keeps what it had."""
     with db_session() as session:
@@ -327,7 +318,7 @@ def _propose_error(request, sender, body, regex, proposal, received, note,
             sender_value=sender.strip(), body_value=body,
             regex_value=regex, proposal_value=proposal,
             account_value=account_id, type_value=rule_type,
-            cat_value=category_id, act_note=note, received_value=received,
+            to_value=to_account_id, act_note=note, received_value=received,
         )
         return templates.TemplateResponse(
             request, "playground/_propose_err.html", ctx, status_code=422
@@ -368,7 +359,7 @@ def save(
     regex: str = Form(default=""),
     account_id: str = Form(default=""),
     rule_type: str = Form(default=""),
-    category_id: str = Form(default=""),
+    to_account_id: str = Form(default=""),
     llm_kind: str = Form(default=""),
     proposal: str = Form(default=""),
     received: str = Form(default=""),
@@ -377,7 +368,6 @@ def save(
     and append-at-end placement as #14 (user decisions on #17)."""
     with db_session() as session:
         accounts, acc_ok = securo_lists.accounts()
-        categories, cat_ok = securo_lists.categories()
         try:
             # A declined answer can never become a rule (user decision).
             if llm_kind == "declined":
@@ -407,17 +397,17 @@ def save(
                 raise RuleError("Securo account is required.")
             if securo_lists.stale_pick(accounts, acc_ok, account_id):
                 raise RuleError("Securo account is required.")
-            if category_id and securo_lists.stale_pick(
-                categories, cat_ok, category_id
+            if to_account_id and securo_lists.stale_pick(
+                accounts, acc_ok, to_account_id
             ):
-                raise RuleError("Category no longer exists in Securo's list.")
+                raise RuleError("Destination account no longer exists in Securo's list.")
             create_rule(
                 session,
                 sender=sender,
                 regex=regex,
                 account_id=account_id,
                 rule_type=rule_type,
-                category_id=category_id,
+                to_account_id=to_account_id,
             )
         except RuleError as exc:
             ctx = _context(
@@ -426,7 +416,7 @@ def save(
                 proposal_value=proposal,
                 llm_kind_value=llm_kind,
                 account_value=account_id, type_value=rule_type,
-                cat_value=category_id, error=str(exc), hint=exc.hint,
+                to_value=to_account_id, error=str(exc), hint=exc.hint,
                 received_value=received,
             )
             return templates.TemplateResponse(

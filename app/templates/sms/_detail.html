@@ -18,6 +18,9 @@
     </div>
     <dl class="facts">
       <div><dt>Account</dt><dd>{{ names.get(t.account_id, t.account_id) }}</dd></div>
+      {% if t.to_account_id %}
+      <div><dt>Transfer</dt><dd>Transfer → {{ names.get(t.to_account_id, t.to_account_id) }}</dd></div>
+      {% endif %}
       <div><dt>Category</dt><dd>{{ names.get(t.category_id, t.category_id) if t.category_id else 'None' }}</dd></div>
       <div><dt>Parsed by</dt><dd>{{ 'Rule #%d' % detail.rule.position if detail.rule else 'LLM' }}</dd></div>
     </dl>

@@ -1,6 +1,7 @@
 {# The detail pane for one suggestion: the review form, or the outcome panel
    after a decision. A decision response also re-swaps the queue out of band. #}
 {% from "inbox/_macros.html" import approval_bar, test_result %}
+{% from "_transfer.html" import transfer_field %}
 {% if done %}
 <section class="pane-det" id="pane-det" aria-label="{{ 'Approved' if done.status == 'approved' else done.status.title() }}">
   <div class="done" role="status">
@@ -46,7 +47,7 @@
     </header>
     <div class="db">
       {# Receipt first (approved design): what approval writes, with the
-         account, category and type picks inside the same card. #}
+         account, type and transfer picks inside the same card. #}
       <section class="rcpt" aria-label="Approval writes this to Securo">
         <div>
           <p class="rcpt-lbl">Approving writes this to Securo</p>
@@ -73,21 +74,6 @@
             {% endif %}
           </label>
           <div class="rcpt-two">
-            <label class="fld"><span>Category</span>
-              {% if d.cat_ok %}
-              <select class="inp" name="category_id">
-                <option value="">None</option>
-                {% for c in d.categories %}
-                <option value="{{ c['id'] }}" {% if c['id'] == d.category_value %}selected{% endif %}>{{ c['name'] }}</option>
-                {% endfor %}
-              </select>
-              {% else %}
-              {# Unavailable: keep the effective category instead of dropping it. #}
-              {% if d.category_value %}<input type="hidden" name="category_id" value="{{ d.category_value }}">{% endif %}
-              <select class="inp" disabled></select>
-              <span class="hint">Categories could not be loaded</span>
-              {% endif %}
-            </label>
             <div class="fld"><span>Type</span>
               <div class="seg" role="radiogroup">
                 <label>
@@ -99,9 +85,7 @@
               </div>
             </div>
           </div>
-          {% if d.new_name %}
-          <label class="chk"><input type="checkbox" name="create_category" value="1"> Create “{{ d.new_name }}” as a new category</label>
-          {% endif %}
+          {{ transfer_field(d.accounts, d.acc_ok, d.to_value) }}
         </div>
       </section>
 

@@ -1,10 +1,10 @@
 """Suggestion approval: the decision that makes a proposed rule live (#18).
 
-Approve runs the shared #14 validator on the regex, resolves the category
-(an existing pick, or a confirmed new creation via propose_create_category),
-creates the rule at the end of the sender's order, and re-runs the
-originating SMS plus every other unparsed/suggestion SMS of the sender the
-new rule matches — those write to Securo and their pending suggestions close.
+Approve runs the shared #14 validator on the regex, creates the rule at the
+end of the sender's order, and re-runs the originating SMS plus every other
+unparsed/suggestion SMS of the sender the new rule matches — their pending
+suggestions close. The re-run is a fresh parse job per message, so each SMS
+gets its own category through the category step (#21) before it writes.
 Reject records the decision and is final. Nothing here renders; the UI
 module calls these and turns the outcome into panels.
 """
@@ -14,14 +14,10 @@ from typing import Optional, TypedDict
 
 from sqlalchemy.orm import Session
 
-import app.config as config
-from app.securo import lists as securo_lists
-from app.pipeline.jobs import store_parsed_transaction
 from app.models import LlmParse, Message, Suggestion
 from app.rules.validation import validate_regex_with_hint
 from app.rules.admin import RULE_TYPES, RuleError, create_rule
 from app.rules.engine import evaluate, trial
-from app.securo.mcp import McpClient, McpError
 
 # Messages eligible for the re-run on approval: they match no live rule yet.
 RERUN_STATUSES = ("unparsed", "suggestion")
@@ -47,37 +43,6 @@ def _pending_suggestion_for(session: Session, message_id: int) -> Optional[Sugge
     )
 
 
-def proposed_category_name(parse: Optional[LlmParse]) -> str:
-    """The LLM's proposed new category name, empty when one exists or none."""
-    if parse is None or not isinstance(parse.parsed, dict):
-        return ""
-    return parse.parsed.get("proposed_category") or ""
-
-
-def _create_category(client: McpClient, name: str) -> str:
-    """Create the new Securo category; adopt an existing row on a race."""
-    try:
-        created = client.call_tool("propose_create_category", {"name": name, "apply": True})
-    except McpError as exc:
-        if exc.payload.get("error") != "duplicate_category_name":
-            raise
-        # Another caller created it in the meantime: adopt the existing id.
-        items = client.call_tool("list_categories", {}).get("items") or []
-        existing = next(
-            (c for c in items if str(c.get("name", "")).lower() == name.lower()),
-            None,
-        )
-        if existing is None:
-            raise
-        # The live list changed: the pickers must see the adopted row (#2 fix).
-        securo_lists.forget("list_categories")
-        return str(existing["id"])
-    # The live list changed: the pickers must see the new category within the
-    # cache window, or editing the rule right after would clear its pick.
-    securo_lists.forget("list_categories")
-    return str(created["id"])
-
-
 def approve_suggestion(
     session: Session,
     suggestion_id: int,
@@ -85,13 +50,11 @@ def approve_suggestion(
     account_id: str,
     regex: str,
     rule_type: str,
-    category_id: str = "",
-    create_category: bool = False,
-    client: Optional[McpClient] = None,
+    to_account_id: str = "",
 ) -> Optional[ApprovalResult]:
     """Make the proposal live and re-run matching messages.
 
-    Returns {"rerun": [message ids whose writes to enqueue, originating
+    Returns {"rerun": [message ids whose parse jobs to enqueue, originating
     first], "rule_position": int, "account_id": str}, or None when the
     suggestion is already decided. Raises RuleError on a refusal; the message
     is shown to the user as-is.
@@ -127,18 +90,6 @@ def approve_suggestion(
     if validation_error:
         raise RuleError(validation_error, hint)
 
-    # Category: an existing pick, a confirmed new creation, or none. When the
-    # LLM proposed a new name, the owner must resolve it one way (#18). The
-    # creation itself runs after the regex is proven: a refused regex must
-    # not leave an orphan category in Securo.
-    new_name = proposed_category_name(parse)
-    if category_id and create_category:
-        raise RuleError("Pick a category or create the new one, not both.")
-    if create_category and not new_name:
-        raise RuleError("There is no proposed category name to create.")
-    if not category_id and not create_category and new_name:
-        raise RuleError("Pick an existing category or confirm creating the new one.")
-
     # The edited regex must produce a transaction for its own SMS (#2): a
     # rule that cannot write the message it was proposed for is refused.
     own = trial(
@@ -148,13 +99,6 @@ def approve_suggestion(
     if own is None:
         raise RuleError("The regex does not produce a transaction for this SMS")
 
-    # The resolved category rides on the stored write and the rule (#4 repair).
-    if create_category:
-        if client is None:
-            client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
-        category_id = _create_category(client, new_name)
-        own.category_id = category_id
-
     # The rule joins at the end of the sender's order (#18 decision).
     rule = create_rule(
         session,
@@ -162,20 +106,17 @@ def approve_suggestion(
         regex=regex,
         account_id=account_id,
         rule_type=rule_type,
-        category_id=category_id or "",
+        to_account_id=to_account_id,
     )
 
     suggestion.status = "approved"
     suggestion.decided_at = datetime.now(timezone.utc)
-    message.status = "parsed"
-
-    # The originating SMS writes its own transaction; the write job resends
-    # the stored data (#8), so the transaction is snapshotted here.
-    store_parsed_transaction(session, message.id, rule.id, own)
+    # The originating SMS re-runs through the parse job: the new rule now
+    # matches it, and the category step picks its category (#21).
+    message.status = "accepted"
 
     # The sender's other unparsed/suggestion messages the new rule matches
-    # re-run too, and their pending suggestions close (#18 decision). Each
-    # re-run message gets its stored transaction the same way.
+    # re-run too, and their pending suggestions close (#18 decision).
     rerun = [message.id]
     others = (
         session.query(Message)
@@ -194,8 +135,7 @@ def approve_suggestion(
         if closed is not None:
             closed.status = "superseded"
             closed.decided_at = suggestion.decided_at
-        other.status = "parsed"
-        store_parsed_transaction(session, other.id, rule.id, txn)
+        other.status = "accepted"
         rerun.append(other.id)
 
     session.flush()

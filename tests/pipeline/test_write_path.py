@@ -11,6 +11,7 @@ import redis
 from fastapi.testclient import TestClient
 from rq import Queue
 
+import app.pipeline.categorize
 import app.pipeline.jobs
 import app.securo.mcp
 from app.config import queue_name
@@ -49,6 +50,14 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
     monkeypatch.setenv("REDIS_URL", redis_url)
     q = Queue(queue_name(), connection=redis.Redis.from_url(redis_url))
     q.empty()
+
+    # The category step is covered in test_categorize.py; here it always
+    # settles on one synthetic category so every write goes out.
+    def settle(session, message, txn):
+        if not txn.to_account_id:
+            txn.category_id = "cat-1"
+
+    monkeypatch.setattr(app.pipeline.categorize, "assign_category", settle)
     db_session.add(
         Rule(
             sender="ALERTS-BANK",
@@ -83,8 +92,8 @@ def test_accepted_sms_is_written_through_mcp(pipeline, redis_url, db_session, st
     assert payload["date"] == "2026-06-15"
     assert payload["apply"] is True
     assert payload["currency"] == "USD"
-    # The rule carries no category: the create sends none (#18).
-    assert "category_id" not in payload
+    # The category step's pick rides on the create (#21).
+    assert payload["category_id"] == "cat-1"
 
     # Missing payee: created, then linked to the transaction.
     assert stub_mcp.calls_named("propose_create_payee") == [
@@ -248,19 +257,57 @@ def test_retry_never_adopts_another_messages_transaction(
     assert [write.securo_transaction_id for write in writes] == ["txn-1", "txn-2"]
 
 
-def test_rule_category_rides_on_the_write(pipeline, redis_url, db_session, stub_mcp):
+def test_transfer_rule_writes_both_legs_and_links_them(
+    pipeline, redis_url, db_session, stub_mcp
+):
     client, _ = pipeline
-    # The pipeline rule has no category; give it one (#18 decision).
+    # A transfer rule (#21) names the destination account.
     rule = db_session.query(Rule).one()
-    rule.category_id = "cat-1"
+    rule.to_account_id = "acct-2"
     db_session.commit()
 
     forward_sms(client, TOKEN, BODY)
     run_one_job_cycle(redis_url)
 
+    # The debit on the rule's account, then the mirrored credit on the
+    # destination, each with its own notes tag.
     creates = stub_mcp.calls_named("propose_create_transaction")
-    assert creates[0]["category_id"] == "cat-1"
-    assert stub_mcp.transactions[0]["category_id"] == "cat-1"
+    assert [(c["account_id"], c["type"]) for c in creates] == [
+        ("acct-1", "debit"),
+        ("acct-2", "credit"),
+    ]
+    message_id = db_session.query(Message).one().id
+    assert creates[1]["notes"] == f"securo-sms-parser:{message_id}:to"
+    assert creates[1]["amount"] == creates[0]["amount"]
+
+    # Both legs are linked once, and the write row records both ids.
+    assert stub_mcp.calls_named("propose_link_transfer") == [
+        {"transaction_ids": ["txn-1", "txn-2"], "apply": True}
+    ]
+    write = db_session.query(Write).one()
+    assert write.status == "succeeded"
+    assert (write.securo_transaction_id, write.securo_transfer_leg_id) == ("txn-1", "txn-2")
+
+
+def test_transfer_retry_adopts_both_legs_and_links_once(
+    pipeline, redis_url, db_session, stub_mcp
+):
+    client, _ = pipeline
+    rule = db_session.query(Rule).one()
+    rule.to_account_id = "acct-2"
+    db_session.commit()
+    # Both legs and the link land, then the payee update fails: the retry
+    # must adopt both legs and skip the link instead of duplicating.
+    stub_mcp.fail_update_times = 1
+
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    write = db_session.query(Write).one()
+    assert write.status == "succeeded"
+    assert len(stub_mcp.transactions) == 2
+    assert len(stub_mcp.transfer_pairs) == 1
+    assert write.securo_transfer_leg_id is not None
 
 
 # --- #19: notifications and token episodes on the write path ---

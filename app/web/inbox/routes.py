@@ -322,15 +322,13 @@ def approve_route(
     regex: str = Form(...),
     rule_type: str = Form(...),
     account_id: str = Form(default=""),
-    category_id: str = Form(default=""),
-    create_category: str = Form(default=""),
+    to_account_id: str = Form(default=""),
 ):
     form = {
         "regex": regex,
         "rule_type": rule_type,
         "account_id": account_id,
-        "category_id": category_id,
-        "create_category": create_category == "1",
+        "to_account_id": to_account_id,
     }
     result = None
     with db_session() as session:
@@ -344,19 +342,17 @@ def approve_route(
                 d["accounts"], d["acc_ok"], account_id
             ):
                 raise RuleError("Securo account is required.")
-            if category_id and securo_lists.stale_pick(
-                d["categories"], d["cat_ok"], category_id
+            if to_account_id and securo_lists.stale_pick(
+                d["accounts"], d["acc_ok"], to_account_id
             ):
-                raise RuleError("Category no longer exists in Securo's list.")
+                raise RuleError("Destination account no longer exists in Securo's list.")
             result = approve_suggestion(
                 session,
                 suggestion_id,
                 account_id=account_id,
                 regex=regex,
                 rule_type=rule_type,
-                category_id=category_id,
-                create_category=form["create_category"],
-                client=securo_lists.client(),
+                to_account_id=to_account_id,
             )
         except RuleError as exc:
             d.update(error=str(exc), hint=exc.hint)
@@ -372,11 +368,11 @@ def approve_route(
             if _is_htmx(request)
             else _redirect_home(session, keys.suggestion_key(suggestion_id))
         )
-    # Commit done: each re-run message resends the transaction stored at
-    # approval (#8). Both paths enqueue: the plain form post must not lose
-    # the writes.
+    # Commit done: each re-run message goes through the parse job, which picks
+    # its category and creates the write (#21). Both paths enqueue: the plain
+    # form post must not lose the messages.
     for message_id in rerun:
-        jobs.enqueue_write(message_id)
+        jobs.enqueue_parse(message_id)
     if redirect is not None:
         return redirect
     return templates.TemplateResponse(
@@ -411,19 +407,19 @@ def ask_again_route(
     regex: str = Form(default=""),
     rule_type: str = Form(default=""),
     account_id: str = Form(default=""),
-    category_id: str = Form(default=""),
+    to_account_id: str = Form(default=""),
 ):
     """Ask the LLM for a new regex, telling it why the current one fails.
 
     Runs in the request because the owner waits for it, like the playground's
     propose. The new regex replaces the stored proposal; the owner's type,
-    account and category picks stay.
+    account and transfer picks stay.
     """
     form = {
         "regex": regex,
         "rule_type": rule_type,
         "account_id": account_id,
-        "category_id": category_id,
+        "to_account_id": to_account_id,
     }
     with db_session() as session:
         suggestion = session.get(Suggestion, suggestion_id)
@@ -462,7 +458,9 @@ def ask_again_route(
         try:
             content = llm.chat(
                 providers[0],
-                llm.build_messages(message, rules, d["categories"], d["accounts"], feedback),
+                llm.build_messages(
+                    message, rules, securo_lists.categories()[0], d["accounts"], feedback
+                ),
             )
             proposed = llm.parse_answer(content).get("proposed_regex")
             if not isinstance(proposed, str) or not proposed.strip():

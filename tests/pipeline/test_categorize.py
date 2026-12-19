@@ -1,0 +1,195 @@
+"""The category step (#21): payee memory first, then one LLM pick, else none.
+
+Service tests with the Securo list and the LLM call stubbed in-process; no
+real endpoint is contacted. Synthetic payees and category names only; the
+repo is public.
+"""
+
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+import app.pipeline.categorize as categorize
+import app.pipeline.jobs as jobs
+from app.models import Message, PayeeCategory, Rule, Write
+from app.pipeline import llm
+from app.rules.engine import Transaction
+
+CATEGORIES = [
+    {"id": "cat-1", "name": "Dining"},
+    {"id": "cat-2", "name": "Transfers"},
+]
+PROVIDER = {"name": "stub", "base_url": "http://stub", "model": "m", "api_key": "k"}
+BODY = "Card 1234 charged 500.00 USD at CAFE  NILE on 15-06-26"
+REGEX = (
+    r"charged (?P<amount>[\d.]+) (?P<currency>\w{3}) at (?P<payee>.+) on "
+    r"(?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
+)
+
+
+@pytest.fixture
+def env(monkeypatch):
+    """Live category list and one LLM provider whose answers a test scripts."""
+    state = {"categories": (CATEGORIES, True), "answers": [], "calls": 0}
+    monkeypatch.setattr(categorize.securo_lists, "categories", lambda: state["categories"])
+    monkeypatch.setattr(categorize.config, "llm_providers", lambda: [PROVIDER])
+
+    def chat(provider, messages):
+        state["calls"] += 1
+        answer = state["answers"].pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(categorize.llm, "chat", chat)
+    return state
+
+
+def txn(**overrides) -> Transaction:
+    fields = dict(
+        account_id="acct-1",
+        type="outflow",
+        date="2026-06-15",
+        amount=Decimal("500.00"),
+        currency="USD",
+        description="CAFE  NILE",
+        payee="CAFE  NILE",
+    )
+    fields.update(overrides)
+    return Transaction(**fields)
+
+
+def message() -> Message:
+    return Message(sender="ALERTS-BANK", body=BODY, status="accepted")
+
+
+def test_payee_key_folds_case_and_spaces():
+    assert categorize.payee_key(txn()) == "cafe nile"
+    # Without a payee the description is the key.
+    assert categorize.payee_key(txn(payee=None, description="ATM  Cash")) == "atm cash"
+
+
+def test_transfer_takes_the_transfers_category_without_asking(db_session, env):
+    t = txn(to_account_id="acct-2")
+
+    categorize.assign_category(db_session, message(), t)
+    assert t.category_id == "cat-2"
+    assert env["calls"] == 0
+
+
+def test_payee_memory_answers_without_the_llm(db_session, env):
+    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
+    db_session.commit()
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+    assert t.category_id == "cat-1"
+    assert env["calls"] == 0
+
+
+def test_llm_pick_is_used_and_remembered(db_session, env):
+    env["answers"] = [json.dumps({"category": "Dining"})]
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+    db_session.commit()
+
+    assert t.category_id == "cat-1"
+    assert db_session.query(PayeeCategory).one().category_id == "cat-1"
+
+
+def test_memory_pointing_at_a_deleted_category_asks_the_llm(db_session, env):
+    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-gone"))
+    db_session.commit()
+    env["answers"] = [json.dumps({"category": "Dining"})]
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+    db_session.commit()
+
+    assert t.category_id == "cat-1"
+    assert db_session.query(PayeeCategory).one().category_id == "cat-1"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        json.dumps({"category": None}),
+        json.dumps({"category": "Not A Securo Category"}),
+        llm.LlmError("provider HTTP 500"),
+    ],
+)
+def test_no_fit_leaves_the_category_empty(db_session, env, answer):
+    env["answers"] = [answer]
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+    assert t.category_id is None
+    assert db_session.query(PayeeCategory).count() == 0
+
+
+def test_unavailable_category_list_leaves_it_empty(db_session, env):
+    env["categories"] = ([], False)
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+    assert t.category_id is None
+    assert env["calls"] == 0
+
+
+def test_no_llm_provider_leaves_it_empty(db_session, env, monkeypatch):
+    monkeypatch.setattr(categorize.config, "llm_providers", lambda: [])
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+    assert t.category_id is None
+
+
+def test_parse_job_writes_without_a_category_when_nothing_fits(
+    db_session, env, monkeypatch
+):
+    # The rule matches, but no category fits: the write goes out with none,
+    # and the owner sets it in Securo (owner decision).
+    env["answers"] = [json.dumps({"category": None})]
+    enqueued = []
+    monkeypatch.setattr(jobs, "enqueue_write", enqueued.append)
+    db_session.add(
+        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", account_id="acct-1")
+    )
+    msg = Message(
+        sender="ALERTS-BANK", body=BODY, status="accepted",
+        received_at=datetime(2026, 6, 15, tzinfo=timezone.utc),
+    )
+    db_session.add(msg)
+    db_session.commit()
+
+    jobs.parse_message(msg.id)
+
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert (write.status, write.txn_category_id) == ("pending", None)
+    assert write.txn_amount == Decimal("500.00")
+    assert db_session.get(Message, msg.id).status == "parsed"
+    assert enqueued == [msg.id]
+
+
+def test_parse_job_writes_when_the_category_is_known(db_session, env, monkeypatch):
+    enqueued = []
+    monkeypatch.setattr(jobs, "enqueue_write", enqueued.append)
+    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
+    db_session.add(
+        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", account_id="acct-1")
+    )
+    msg = Message(sender="ALERTS-BANK", body=BODY, status="accepted")
+    db_session.add(msg)
+    db_session.commit()
+
+    jobs.parse_message(msg.id)
+
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert (write.status, write.txn_category_id) == ("pending", "cat-1")
+    assert db_session.get(Message, msg.id).status == "parsed"
+    assert enqueued == [msg.id]

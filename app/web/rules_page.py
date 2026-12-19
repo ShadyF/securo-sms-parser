@@ -56,6 +56,9 @@ def _rules_for(session, sender: str | None, names: dict) -> list[dict]:
             "account_id": r.account_id,
             # An account id with no live name still shows, as the raw id.
             "account_name": names.get(r.account_id, r.account_id),
+            "to_account_id": r.to_account_id or "",
+            # A transfer rule names its destination; a normal rule shows none.
+            "to_account_name": names.get(r.to_account_id, r.to_account_id) if r.to_account_id else "",
         }
         for r in rules
     ]
@@ -97,7 +100,6 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
     """The shared template contract: senders, the selected sender's rules, the
     account list, and the empty form-state keys every response re-fills."""
     accounts, available = securo_lists.accounts()
-    categories, cat_ok = securo_lists.categories()
     names = _account_names(accounts)
     senders = _senders(session)
     original = sender
@@ -111,8 +113,6 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "rules": _rules_for(session, sender, names),
         "accounts": accounts,
         "acc_ok": available,
-        "categories": categories,
-        "cat_ok": cat_ok,
         "total": sum(s["count"] for s in senders),
         "open_id": None,
         "is_new": False,
@@ -120,7 +120,7 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "regex_value": "",
         "sender_value": original or "",
         "account_value": "",
-        "cat_value": "",
+        "to_value": "",
         "type_value": "outflow",
         "groups": [],
         "join_position": 1,
@@ -163,7 +163,7 @@ def edit_rule_form(request: Request, rule_id: int):
             regex_value=rule.regex,
             sender_value=rule.sender,
             account_value=rule.account_id,
-            cat_value=rule.category_id or "",
+            to_value=rule.to_account_id or "",
             type_value=rule.type,
             groups=group_lines(rule.regex),
         )
@@ -177,7 +177,7 @@ def save_new_rule(
     regex: str = Form(...),
     account_id: str = Form(default=""),
     rule_type: str = Form(...),
-    category_id: str = Form(default=""),
+    to_account_id: str = Form(default=""),
 ):
     with db_session() as session:
         ctx = _base_context(request, session, sender)
@@ -186,18 +186,18 @@ def save_new_rule(
             # A stale or deleted account id must not save; the picker list is live.
             if securo_lists.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
                 raise RuleError("Securo account is required.")
-            # The category is optional, but a stale id must not save either.
-            if category_id and securo_lists.stale_pick(
-                ctx["categories"], ctx["cat_ok"], category_id
+            # A transfer's destination must be live too; empty means a normal rule.
+            if to_account_id and securo_lists.stale_pick(
+                ctx["accounts"], ctx["acc_ok"], to_account_id
             ):
-                raise RuleError("Category no longer exists in Securo's list.")
+                raise RuleError("Destination account no longer exists in Securo's list.")
             create_rule(
                 session,
                 sender=sender,
                 regex=regex,
                 account_id=account_id,
                 rule_type=rule_type,
-                category_id=category_id,
+                to_account_id=to_account_id,
             )
         except RuleError as exc:
             ctx.update(
@@ -205,7 +205,7 @@ def save_new_rule(
                 regex_value=regex,
                 sender_value=sender,
                 account_value=account_id,
-                cat_value=category_id,
+                to_value=to_account_id,
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
@@ -234,7 +234,7 @@ def save_edit_rule(
     regex: str = Form(...),
     account_id: str = Form(default=""),
     rule_type: str = Form(...),
-    category_id: str = Form(default=""),
+    to_account_id: str = Form(default=""),
 ):
     with db_session() as session:
         rule = session.get(Rule, rule_id)
@@ -247,11 +247,11 @@ def save_edit_rule(
             # A stale or deleted account id must not save; the picker list is live.
             if securo_lists.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
                 raise RuleError("Securo account is required.")
-            # The category is optional, but a stale id must not save either.
-            if category_id and securo_lists.stale_pick(
-                ctx["categories"], ctx["cat_ok"], category_id
+            # A transfer's destination must be live too; empty means a normal rule.
+            if to_account_id and securo_lists.stale_pick(
+                ctx["accounts"], ctx["acc_ok"], to_account_id
             ):
-                raise RuleError("Category no longer exists in Securo's list.")
+                raise RuleError("Destination account no longer exists in Securo's list.")
             edit_rule(
                 session,
                 rule_id,
@@ -259,7 +259,7 @@ def save_edit_rule(
                 regex=regex,
                 account_id=account_id,
                 rule_type=rule_type,
-                category_id=category_id,
+                to_account_id=to_account_id,
             )
         except RuleError as exc:
             ctx.update(
@@ -268,7 +268,7 @@ def save_edit_rule(
                 regex_value=regex,
                 sender_value=sender,
                 account_value=account_id,
-                cat_value=category_id,
+                to_value=to_account_id,
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),

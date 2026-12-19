@@ -67,12 +67,11 @@ class Rule(Base):
     type: Mapped[str] = mapped_column(Text)
     # Securo account id; never a literal in code or docs.
     account_id: Mapped[str] = mapped_column(Text)
+    # Transfer rule (#21): the owner's other Securo account that receives the
+    # opposite leg. Null means a plain rule; set means the rule is a transfer.
     to_account_id: Mapped[Optional[str]] = mapped_column(Text)
     # Informational metadata only (spec #11); not used by write logic.
     account_currency: Mapped[Optional[str]] = mapped_column(Text)
-    # Optional Securo category id (#18 decision): stored on the rule and sent
-    # on every write; null when the rule carries no category.
-    category_id: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class Write(Base):
@@ -99,9 +98,14 @@ class Write(Base):
     txn_currency: Mapped[Optional[str]] = mapped_column(Text)
     txn_description: Mapped[Optional[str]] = mapped_column(Text)
     txn_payee: Mapped[Optional[str]] = mapped_column(Text)
-    # The rule's category at parse time, snapshot with the rest (#8).
+    # This SMS's category (#21): from the payee memory or the LLM. Null when
+    # nothing fits; the owner then sets it in Securo.
     txn_category_id: Mapped[Optional[str]] = mapped_column(Text)
+    # A transfer rule's destination account, snapshot with the rest (#21).
+    txn_to_account_id: Mapped[Optional[str]] = mapped_column(Text)
     securo_transaction_id: Mapped[Optional[str]] = mapped_column(Text)
+    # The transfer's second leg in Securo, on the destination account.
+    securo_transfer_leg_id: Mapped[Optional[str]] = mapped_column(Text)
     # pending, succeeded, dead, discarded (owner discard, #19).
     status: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -109,6 +113,20 @@ class Write(Base):
     # The failure class (#7): auth | timeout | no_transaction | other. The
     # queue and token screens query this column instead of scanning text.
     error_kind: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class PayeeCategory(Base):
+    """Payee memory (#21): the category a payee's SMS gets without asking."""
+
+    __tablename__ = "payee_categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # The payee (or description) lowercased with spaces collapsed.
+    payee_key: Mapped[str] = mapped_column(Text, unique=True)
+    category_id: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class LlmParse(Base):

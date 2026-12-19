@@ -30,8 +30,11 @@ class Transaction:
     currency: Optional[str]
     description: str
     payee: Optional[str]
-    # The rule's optional Securo category id; sent on every create (#18).
+    # This SMS's Securo category (#21); the category step fills it after
+    # the match, so the engine always leaves it empty.
     category_id: Optional[str] = None
+    # A transfer rule's destination account (#21); None for a plain rule.
+    to_account_id: Optional[str] = None
     # The id of the rule that produced it; None for transient preview rules.
     rule_id: Optional[int] = None
 
@@ -151,7 +154,7 @@ def _evaluate_rules(rules: Sequence, body: str, received_at: Optional[datetime])
                     currency=groups.get("currency"),
                     description=description,
                     payee=payee,
-                    category_id=rule.category_id,
+                    to_account_id=rule.to_account_id or None,
                     rule_id=rule.id,
                 ),
                 "",
@@ -211,7 +214,7 @@ def trial(
     account_id: str,
     body: str,
     received_at: Optional[datetime] = None,
-    category_id: str = "",
+    to_account_id: str = "",
 ) -> Evaluation:
     """One regex tried as if it were a rule: cap first, then the engine.
 
@@ -230,6 +233,6 @@ def trial(
         regex=regex,
         type=rule_type,
         account_id=account_id,
-        category_id=category_id,
+        to_account_id=to_account_id or None,
     )
     return _evaluate_rules([rule], body, received_at)

@@ -4,7 +4,7 @@
   <div class="rr">
     <span class="pos">{{ pos }}</span>
     <span class="rx">{{ rule.regex | highlight }}</span>
-    <span class="acct">{{ rule.account_name }}</span>
+    <span class="acct">{{ rule.account_name }}{% if rule.to_account_id %} · Transfer → {{ rule.to_account_name }}{% endif %}</span>
     {% set out = rule.type == 'outflow' %}
     <span class="ty {{ 'out' if out else 'in' }}">
       <svg class="i" aria-hidden="true"><use href="#i-{{ 'out' if out else 'in' }}"/></svg>

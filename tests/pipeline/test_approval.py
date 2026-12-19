@@ -1,8 +1,9 @@
 """Approval service contract (#18): approve makes the rule live and re-runs;
-reject records and is final. Pure service tests on transient-free rows; the
-Securo category creation runs against a fake client, never the real endpoint.
+reject records and is final. Pure service tests on transient-free rows; no
+Securo endpoint is contacted. Since #21 rules carry no category: approval
+hands the re-run messages to the parse job, which picks each SMS's category.
 
-Synthetic senders, regexes, and category names only; the repo is public.
+Synthetic senders and regexes only; the repo is public.
 """
 
 import pytest
@@ -10,30 +11,11 @@ import pytest
 import app.pipeline.approval as approval
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.rules.admin import RuleError
-from app.securo.mcp import McpError
 
 SENDER = "ALERTS-BANK"
 REGEX = r"charged (?P<amount>[\d.]+) (?P<currency>\w{3}) at (?P<payee>.+) on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
 BODY = "Card 1234 charged 500.00 USD at CAFE on 15-06-26"
 NESTED = r"charged (?P<amount>(\d+,?)+)"
-
-
-class FakeClient:
-    """Records call_tool arguments; answers from a per-name result queue.
-
-    A queued Exception is raised, so tests can script MCP failures.
-    """
-
-    def __init__(self, results: dict[str, list]):
-        self.results = {name: list(items) for name, items in results.items()}
-        self.calls: list[tuple[str, dict]] = []
-
-    def call_tool(self, name: str, arguments: dict) -> dict:
-        self.calls.append((name, arguments))
-        answer = self.results[name].pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
 
 
 def seed(
@@ -76,8 +58,6 @@ def approve(session, suggestion, **overrides):
         account_id="acct-1",
         regex=REGEX,
         rule_type="outflow",
-        category_id="",
-        create_category=False,
     )
     fields.update(overrides)
     return approval.approve_suggestion(session, suggestion.id, **fields)
@@ -88,20 +68,22 @@ def test_approve_creates_the_rule_at_the_end_with_the_picks(db_session):
     db_session.add(Rule(sender=SENDER, position=1, regex=REGEX, type="outflow", account_id="acct-1"))
     db_session.commit()
 
-    result = approve(db_session, suggestion, category_id="cat-1")
+    result = approve(db_session, suggestion)
 
     rule = db_session.query(Rule).filter(Rule.sender == SENDER).order_by(Rule.position).all()[-1]
-    assert (rule.regex, rule.type, rule.account_id, rule.category_id) == (
+    assert (rule.regex, rule.type, rule.account_id, rule.to_account_id) == (
         REGEX,
         "outflow",
         "acct-1",
-        "cat-1",
+        None,
     )
     assert rule.position == 2  # appends at the end of the sender's order
     assert result["rerun"] == [message.id]
     assert result["rule_position"] == 2
     assert suggestion.status == "approved" and suggestion.decided_at is not None
-    assert message.status == "parsed"
+    # The parse job writes it later; approval stores no write row (#21).
+    assert message.status == "accepted"
+    assert db_session.query(Write).count() == 0
 
 
 def test_approve_reruns_matching_unparsed_and_closes_their_suggestions(db_session):
@@ -130,7 +112,7 @@ def test_approve_reruns_matching_unparsed_and_closes_their_suggestions(db_sessio
     result = approve(db_session, suggestion)
 
     assert sorted(result["rerun"]) == sorted([message.id, match.id])
-    assert match.status == "parsed"
+    assert match.status == "accepted"
     assert closed.status == "superseded" and closed.decided_at is not None
     assert no_match.status == "unparsed"
     assert other_sender.status == "suggestion"
@@ -156,55 +138,21 @@ def test_approve_requires_an_account(db_session):
     assert "account" in str(exc.value).lower()
 
 
-def test_approve_creates_the_proposed_category_on_confirm(db_session):
-    suggestion, _ = seed(db_session, suggested_category="", proposed_category="Returns")
-    client = FakeClient({"propose_create_category": [{"id": "cat-9", "name": "Returns"}]})
+def test_approve_stores_a_transfer_destination(db_session):
+    suggestion, _ = seed(db_session)
 
-    approve(db_session, suggestion, create_category=True, client=client)
+    approve(db_session, suggestion, to_account_id="acct-2")
 
-    assert client.calls == [
-        ("propose_create_category", {"name": "Returns", "apply": True})
-    ]
-    rule = db_session.query(Rule).one()
-    assert rule.category_id == "cat-9"
-    # The stored write carries the resolved category, not the empty pick the
-    # evaluation started with (#4 repair).
-    write = db_session.query(Write).one()
-    assert write.txn_category_id == "cat-9"
+    assert db_session.query(Rule).one().to_account_id == "acct-2"
 
 
-def test_approve_adopts_an_existing_category_on_a_duplicate_race(db_session):
-    suggestion, _ = seed(db_session, suggested_category="", proposed_category="Returns")
-    client = FakeClient(
-        {
-            "propose_create_category": [McpError("dup", {"error": "duplicate_category_name"})],
-            "list_categories": [{"items": [{"id": "cat-1", "name": "returns"}]}],
-        }
-    )
-    # The fake raises the queued McpError instance.
-    approve(db_session, suggestion, create_category=True, client=client)
+def test_approve_refuses_a_transfer_to_the_same_account(db_session):
+    suggestion, _ = seed(db_session)
 
-    rule = db_session.query(Rule).one()
-    assert rule.category_id == "cat-1"
-
-
-def test_approve_resolves_the_category_choice(db_session):
-    suggestion, _ = seed(db_session, suggested_category="", proposed_category="Returns")
-
-    # Neither pick nor confirm: the owner must resolve it.
     with pytest.raises(RuleError):
-        approve(db_session, suggestion)
-    # Both at once is a contradiction.
-    with pytest.raises(RuleError):
-        approve(db_session, suggestion, category_id="cat-1", create_category=True)
+        approve(db_session, suggestion, to_account_id="acct-1")
 
-
-def test_approve_without_a_proposed_new_category_needs_no_choice(db_session):
-    suggestion, _ = seed(db_session, suggested_category="Groceries")
-
-    approve(db_session, suggestion, category_id="cat-1")
-
-    assert db_session.query(Rule).one().category_id == "cat-1"
+    assert db_session.query(Rule).count() == 0
 
 
 def test_approve_is_a_noop_once_decided(db_session):
@@ -227,20 +175,3 @@ def test_reject_records_the_decision_and_is_final(db_session):
     assert approval.approve_suggestion(
         db_session, suggestion.id, account_id="acct-1", regex=REGEX, rule_type="outflow"
     ) is None
-
-def test_approve_refused_regex_creates_no_category(db_session):
-    # The category is created only once the regex is proven: a regex that
-    # yields no transaction for the SMS must not leave an orphan in Securo
-    # (#Oracle 3). The call log stays empty.
-    suggestion, _ = seed(db_session, suggested_category="", proposed_category="Returns")
-    client = FakeClient({"propose_create_category": [{"id": "cat-9", "name": "Returns"}]})
-
-    with pytest.raises(RuleError):
-        approve(
-            db_session, suggestion,
-            regex=r"invoiced (?P<amount>[\d.]+)",
-            create_category=True, client=client,
-        )
-
-    assert client.calls == []
-    assert db_session.query(Rule).count() == 0

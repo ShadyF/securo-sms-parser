@@ -17,6 +17,7 @@ import app.web.inbox.routes as routes
 import app.main as main_module
 import app.securo.lists
 from app.db import db_session
+
 from app.models import LlmParse, Message, Rule, Suggestion
 from helpers import serve_stub
 from stubs.stub_llm import StubLlmState, make_stub_llm_app
@@ -43,6 +44,14 @@ def writes(monkeypatch):
     """Record enqueue_write calls instead of touching Redis."""
     enqueued = []
     monkeypatch.setattr(routes.jobs, "enqueue_write", enqueued.append)
+    return enqueued
+
+
+@pytest.fixture
+def parses(monkeypatch):
+    """Record enqueue_parse calls instead of touching Redis."""
+    enqueued = []
+    monkeypatch.setattr(routes.jobs, "enqueue_parse", enqueued.append)
     return enqueued
 
 
@@ -124,7 +133,8 @@ def test_detail_renders_the_review(client, db_session):
     assert "LLM · openrouter" in body
     assert "New" in body  # verdict badge
     assert 'name="regex"' in body
-    assert "Groceries" in body  # suggested category preselects
+    assert 'name="category_id"' not in body  # rules carry no category (#21)
+    assert 'name="to_account_id"' in body
     assert "THIS SMS" in body  # the test run tags the originating message
     assert f"/sms?sms={mid}" not in body  # the review form carries no done links
     # The queue follows the selection out of band (design: .sel moves).
@@ -157,7 +167,7 @@ def test_invalid_regex_state(client, db_session):
     assert "disabled" in body  # Approve is off
 
 
-def test_approve_creates_the_rule_and_reports(client, db_session, writes):
+def test_approve_creates_the_rule_and_reports(client, db_session, parses):
     sid, mid = seed(db_session)
     resp = client.post(
         f"/suggestions/{sid}/approve",
@@ -170,12 +180,12 @@ def test_approve_creates_the_rule_and_reports(client, db_session, writes):
     # The queue row leaves in the same response, out of band.
     assert 'hx-swap-oob="true"' in resp.text
     assert "Inbox empty." in resp.text
-    # The write is queued after the commit, for the originating message.
-    assert writes == [mid]
+    # The parse job is queued after the commit, for the originating message.
+    assert parses == [mid]
     assert db_session.query(Rule).count() == 1
 
 
-def test_approve_reruns_matching_messages(client, db_session, writes):
+def test_approve_reruns_matching_messages(client, db_session, parses):
     sid, mid = seed(db_session)
     match = Message(sender=SENDER, body=BODY.replace("CAFE", "KIOSK"), status="unparsed")
     db_session.add(match)
@@ -199,7 +209,7 @@ def test_approve_reruns_matching_messages(client, db_session, writes):
         headers={"hx-request": "true"},
     )
     assert resp.status_code == 200
-    assert sorted(writes) == sorted([mid, match.id])
+    assert sorted(parses) == sorted([mid, match.id])  # approval enqueues parse, not write
     assert "1 other message" in resp.text  # the re-run count is reported
 
 
@@ -256,34 +266,27 @@ def test_approve_rejects_a_stale_account(client, db_session):
     assert db_session.query(Rule).count() == 0
 
 
-def test_approve_creates_the_proposed_category(client, db_session, monkeypatch, writes):
-    # The LLM proposed a new name; the owner confirmed the checkbox.
+def test_approve_stores_a_transfer_rule(client, db_session, parses):
     sid, _ = seed(db_session)
-    parse = db_session.query(LlmParse).one()
-    parse.parsed = {"proposed_regex": REGEX, "verdict": "new", "proposed_category": "Returns"}
-    db_session.commit()
-
-    calls = []
-
-    class FakeClient:
-        def call_tool(self, name, arguments):
-            calls.append((name, arguments))
-            return {"id": "cat-9", "name": "Returns"}
-
-    monkeypatch.setattr(app.securo.lists, "client", lambda: FakeClient())
     resp = client.post(
         f"/suggestions/{sid}/approve",
-        data={
-            "regex": REGEX,
-            "rule_type": "outflow",
-            "account_id": "acct-1",
-            "create_category": "1",
-        },
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "acct-1", "to_account_id": "acct-2"},
         headers={"hx-request": "true"},
     )
     assert resp.status_code == 200
-    assert calls == [("propose_create_category", {"name": "Returns", "apply": True})]
-    assert db_session.query(Rule).one().category_id == "cat-9"
+    assert db_session.query(Rule).one().to_account_id == "acct-2"
+
+
+def test_approve_refuses_a_transfer_to_the_same_account(client, db_session, parses):
+    sid, _ = seed(db_session)
+    resp = client.post(
+        f"/suggestions/{sid}/approve",
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "acct-1", "to_account_id": "acct-1"},
+        headers={"hx-request": "true"},
+    )
+    assert resp.status_code == 422
+    assert db_session.query(Rule).count() == 0
+    assert parses == []
 
 
 def test_reject_reports_and_is_final(client, db_session, writes):
@@ -301,7 +304,7 @@ def test_reject_reports_and_is_final(client, db_session, writes):
     assert db_session.query(Rule).count() == 0
 
 
-def test_decisions_redirect_without_js(client, db_session, writes):
+def test_decisions_redirect_without_js(client, db_session, parses):
     sid1, mid1 = seed(db_session)
     # A different sender: approving sid1 supersedes same-sender suggestions.
     sid2, _ = seed(db_session, regex=REGEX.replace(r"\w{3}", r"[A-Z]{3}"), sender="SHOPS-STORE")
@@ -312,8 +315,8 @@ def test_decisions_redirect_without_js(client, db_session, writes):
     )
     assert resp.status_code == 303
     assert resp.headers["location"] == f"/?item=s{sid2}"  # the other pending stays
-    # The plain form post must not lose the writes (AC2 without JS).
-    assert writes == [mid1]
+    # The plain form post must not lose the parse jobs (AC2 without JS).
+    assert parses == [mid1]
 
     resp = client.post(f"/suggestions/{sid2}/reject", follow_redirects=False)
     assert resp.status_code == 303
@@ -336,7 +339,7 @@ def test_captured_currency_is_escaped(client, db_session):
     assert "&lt;svg" in out  # the escaped form shows in summary and test rows
 
 
-def test_approve_twice_reports_the_recorded_decision(client, db_session, writes):
+def test_approve_twice_reports_the_recorded_decision(client, db_session, parses):
     # Two tabs: the second decision must not race the unique index or the queue.
     sid, mid = seed(db_session)
     first = client.post(
@@ -352,54 +355,8 @@ def test_approve_twice_reports_the_recorded_decision(client, db_session, writes)
     )
     assert second.status_code == 200
     assert "Approved in another tab" in second.text
-    assert writes == [mid]  # the second decision enqueues nothing
+    assert parses == [mid]  # the second decision enqueues nothing
     assert db_session.query(Rule).count() == 1
-
-def test_approve_category_creation_refreshes_the_cached_list(client, db_session, monkeypatch, writes):
-    # The picker cache must not serve a stale list after the approve created
-    # the category: forget() drops the entry, so the edit page that follows
-    # sees the new row instead of a "None" pick (#Oracle 2).
-    sid, _ = seed(db_session)
-    parse = db_session.query(LlmParse).one()
-    parse.parsed = {"proposed_regex": REGEX, "verdict": "new", "proposed_category": "Returns"}
-    db_session.commit()
-
-    calls = []
-
-    class FakeClient:
-        def call_tool(self, name, arguments):
-            calls.append((name, arguments))
-            if name == "list_categories":
-                return {"items": CATEGORIES}
-            return {"id": "cat-9", "name": "Returns"}
-
-    mcp = FakeClient()
-    monkeypatch.setattr(app.securo.lists, "client", lambda: mcp)
-    # Undo the autouse bypass: the real cached path must run, and the cache
-    # must hold the pre-create list before the approve.
-    monkeypatch.setattr(
-        app.securo.lists, "categories",
-        lambda: (app.securo.lists.get_list("list_categories", mcp), True),
-    )
-    assert app.securo.lists.categories() == (CATEGORIES, True)
-    assert "list_categories" in app.securo.lists._cache
-    calls.clear()  # the pre-populate fetch is not part of the approve
-
-    resp = client.post(
-        f"/suggestions/{sid}/approve",
-        data={
-            "regex": REGEX,
-            "rule_type": "outflow",
-            "account_id": "acct-1",
-            "create_category": "1",
-        },
-        headers={"hx-request": "true"},
-    )
-    assert resp.status_code == 200
-    assert calls == [("propose_create_category", {"name": "Returns", "apply": True})]
-    # The entry is gone: the next read refetches and sees "Returns".
-    assert "list_categories" not in app.securo.lists._cache
-
 
 # --- Ask LLM again ----------------------------------------------------------
 

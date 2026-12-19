@@ -1,5 +1,6 @@
-{# Right column, bottom: where the saved rule sends transactions. The account, category, and type fields carry
-   the LLM's suggestions as preselected values (#18 category field included).
+{% from "_transfer.html" import transfer_field %}
+{# Right column, bottom: where the saved rule sends transactions. The account and type fields carry
+   the LLM's suggestions as preselected values; Transfer starts off (#21).
    A declined answer shows why it cannot become a rule (user decision). #}
 <section class="sec pg-card pg-save" id="pg-save"{% if right_oob %} hx-swap-oob="true"{% endif %}>
   <div class="sec-h"><h3>Save to</h3></div>
@@ -32,22 +33,6 @@
       </div>
       {% endif %}
     </label>
-    <label class="fld"><span>Category</span>
-      {% if cat_ok %}
-      <select class="inp" name="category_id">
-        <option value="">None</option>
-        {% for c in categories %}
-        <option value="{{ c['id'] }}" {% if c['id'] == cat_value %}selected{% endif %}>{{ c['name'] }}</option>
-        {% endfor %}
-      </select>
-      {% if cat_suggested %}<span class="hint">Suggested by the LLM</span>{% endif %}
-      {% else %}
-      {# Unavailable: keep the suggested category instead of dropping it. #}
-      {% if cat_value %}<input type="hidden" name="category_id" value="{{ cat_value }}">{% endif %}
-      <select class="inp" disabled></select>
-      <span class="hint">Categories could not be loaded</span>
-      {% endif %}
-    </label>
     <div class="fld"><span>Type</span>
       <div class="seg" role="radiogroup">
         <label>
@@ -58,5 +43,6 @@
           <svg class="i" aria-hidden="true"><use href="#i-in"/></svg>Inflow</label>
       </div>
     </div>
+    {{ transfer_field(accounts, acc_ok, to_value) }}
   </div>
 </section>

@@ -53,32 +53,22 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
     account_value = form.get("account_id")
     if account_value is None:
         account_value = suggestion.suggested_account_id or ""
-    category_value = form.get("category_id")
+    # The Transfer pick: empty means a normal rule (#21).
+    to_value = form.get("to_account_id") or ""
 
     accounts, acc_ok = securo_lists.accounts()
-    categories, cat_ok = securo_lists.categories()
     if acc_ok and account_value and account_value not in {a["id"] for a in accounts}:
         account_value = ""
-    # The suggested category name preselects the matching live pick.
-    suggested_name = suggestion.suggested_category or ""
-    suggested_category_id = next(
-        (c["id"] for c in categories if c["name"] == suggested_name), ""
-    )
-    if category_value is None:
-        category_value = suggested_category_id
 
     validation_error, validation_hint = validate_regex_with_hint(regex)
     valid = validation_error is None
-
-    parsed = parse.parsed if isinstance(parse.parsed, dict) else {}
-    new_name = parsed.get("proposed_category") or ""
 
     # The write preview runs the engine's trial on the effective regex; a
     # regex without date groups falls back to the SMS receive date.
     txn = (
         trial(
             regex, rule_type, account_value, message.body,
-            received_at=message.received_at, category_id=category_value or "",
+            received_at=message.received_at, to_account_id=to_value,
         ).transaction
         if valid
         else None
@@ -107,7 +97,7 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         row_txn = (
             trial(
                 regex, rule_type, account_value, row.body,
-                received_at=row.received_at, category_id=category_value or "",
+                received_at=row.received_at, to_account_id=to_value,
             ).transaction
             if valid
             else None
@@ -140,24 +130,15 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         "new": f"A shape no existing rule for {message.sender} covers",
     }.get(suggestion.verdict, "Proposed by the LLM for this sender")
 
-    # The category cell: a live pick's name, the proposed new name, or none.
-    cat_name = cat_sub = ""
-    if category_value:
-        cat_name = next(
-            (c["name"] for c in categories if c["id"] == category_value), category_value
-        )
-        cat_sub = (
-            "Suggested from Securo's list"
-            if category_value == suggested_category_id
-            else "From the pick"
-        )
-
     # The account cell: the live name of the effective pick.
     acc_name = ""
     if account_value:
         acc_name = next(
             (a["name"] for a in accounts if a["id"] == account_value), account_value
         )
+
+    # The destination cell of a transfer rule: the live name of the pick.
+    to_name = next((a["name"] for a in accounts if a["id"] == to_value), to_value)
 
     # The write preview leads with the amount, per the design's .tpl grid.
     write_preview = None
@@ -174,12 +155,7 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
             "date": date_label(txn.date),
             "description": txn.description,
             "payee": txn.payee or "—",
-            "category": {
-                "value": category_value,
-                "new": new_name,
-                "name": cat_name,
-                "sub": cat_sub,
-            },
+            "to_name": to_name,
             "account": {"value": account_value, "name": acc_name},
         }
 
@@ -208,12 +184,9 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         "test_window": TEST_WINDOW_DAYS,
         "accounts": accounts,
         "acc_ok": acc_ok,
-        "categories": categories,
-        "cat_ok": cat_ok,
         "account_value": account_value,
         "suggested_account_id": suggestion.suggested_account_id or "",
-        "category_value": category_value or "",
-        "new_name": new_name,
+        "to_value": to_value,
         "type_value": rule_type,
         "approve_disabled": (not valid) or (not acc_ok) or (not account_value) or (txn is None),
         # Locked stays off whatever the owner picks; a missing pick is fixable.
@@ -248,7 +221,8 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
         headline = f"Approved · rule {result['rule_position']} for {message.sender if message else ''} is live"
         story = (
             f"The SMS from {message.received_at.strftime('%d %b') if message else ''} "
-            f"re-ran through the rule engine as rule {result['rule_position']} and went to Securo."
+            f"re-ran through the rule engine as rule {result['rule_position']}. "
+            "It is queued to parse; its category is picked per SMS."
         )
     elif suggestion.status == "approved":
         headline = "Approved in another tab"
@@ -260,7 +234,8 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
         headline = f"Decided elsewhere · {suggestion.status}"
         story = "This suggestion was decided while your tab was open. The recorded decision stands."
 
-    delivery = write.status if write else "pending"
+    # The parse job creates the write row, so right after approval none exists.
+    delivery = write.status if write else "queued"
     delivery_tone = {"succeeded": "ok", "dead": "bad"}.get(delivery, "amb")
     return {
         "status": suggestion.status,
@@ -302,7 +277,7 @@ def dead_letter_write_context(session, write_id: int) -> dict:
     account_id = txn.account_id if txn else (rule.account_id if rule else "")
     account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id or "—")
     category_name = ""
-    category_id = txn.category_id if txn else (rule.category_id if rule else None)
+    category_id = txn.category_id if txn else None
     if category_id:
         categories, _ = securo_lists.categories()
         category_name = next((c["name"] for c in categories if c["id"] == category_id), category_id)
@@ -337,6 +312,13 @@ def dead_letter_write_context(session, write_id: int) -> dict:
             "payee": txn.payee or "—",
             "category": category_name or "None",
         }
+        # A transfer rule's write names the destination instead of a pick.
+        if txn.to_account_id:
+            to_name = next(
+                (a["name"] for a in accounts if a["id"] == txn.to_account_id),
+                txn.to_account_id,
+            )
+            write_preview["category"] = f"Transfer → {to_name}"
 
     return {
         "job_label": "Write job",

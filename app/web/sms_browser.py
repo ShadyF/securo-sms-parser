@@ -29,7 +29,7 @@ LIST_LIMIT = 200
 # Message status vocabulary (spec #11 data model); drives the filter select.
 STATUSES = [
     "accepted", "parsed", "written", "duplicate",
-    "unparsed", "suggestion", "rejected", "skipped_declined",
+    "unparsed", "suggestion", "rejected", "skipped_declined"
 ]
 # Status -> CSS tone class for dots, badges and status words. "dead" is a
 # delivery outcome shown at message level: a written message whose Securo
@@ -227,6 +227,7 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
                 "payee": write.txn_payee or write.txn_description,
                 "account_id": write.txn_account_id,
                 "category_id": write.txn_category_id,
+                "to_account_id": write.txn_to_account_id,
             }
             if write and write.txn_amount is not None
             else None

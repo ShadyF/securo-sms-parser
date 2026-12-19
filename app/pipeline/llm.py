@@ -68,6 +68,28 @@ def build_messages(
     ]
 
 
+# The category step (#21): one SMS that a rule already parsed, one name back.
+CATEGORY_PROMPT = """You pick the spending category for one bank transaction for a personal finance app.
+Reply with one JSON object and nothing else: {"category": "<name>"} using a name from the provided Securo categories exactly as written, or {"category": null} when none clearly fits."""
+
+
+def build_category_messages(message, txn, categories: list) -> list:
+    """The category prompt: the SMS, the parsed fields, and Securo's names."""
+    names = [c.get("name") for c in categories if c.get("name")]
+    user = (
+        f"SMS body: {message.body}\n"
+        f"Direction: {txn.type}\n"
+        f"Amount: {txn.amount} {txn.currency or ''}\n"
+        f"Payee: {txn.payee or '(none)'}\n"
+        f"Description: {txn.description}\n"
+        f"Securo categories: {', '.join(names) or '(none)'}"
+    )
+    return [
+        {"role": "system", "content": CATEGORY_PROMPT},
+        {"role": "user", "content": user},
+    ]
+
+
 def regex_feedback(regex: str, reason: str) -> str:
     """The note a repeated ask carries: the failed regex and why it failed."""
     return (

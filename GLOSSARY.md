@@ -5,7 +5,7 @@ An SMS-to-Securo pipeline service: bank alert SMS forwarded from a phone are par
 ## Language
 
 **SMS rule**:
-A regex bound to one sender that maps its message format to a transaction template: target Securo account, debit/credit type, and named extraction groups. Rules are ordered per sender; the first match wins.
+A regex bound to one sender that maps its message format to a transaction template: target Securo account, debit/credit type, and named extraction groups. A rule carries no category: the category is picked per SMS (see **Payee memory**). Rules are ordered per sender; the first match wins.
 _Avoid_: parser, pattern, config entry
 
 **Duplicate**:
@@ -19,6 +19,14 @@ _Avoid_: new format, drift
 **Unparsed SMS**:
 An SMS that matched no **SMS rule** and that the LLM also failed to parse. Stored and notified; never written to Securo.
 _Avoid_: failed SMS, miss
+
+**Transfer rule**:
+An **SMS rule** with a Transfer flag and a destination account. Its SMS moves money between two of the owner's own Securo accounts: the write creates this leg on the rule's account and the opposite-type leg on the destination, links both, and never asks for a category.
+_Avoid_: internal move, two-way rule
+
+**Payee memory**:
+The stored `payee → category` pairs. Every category the LLM picks is saved. A later SMS from the same payee takes the remembered category with no LLM call. When no category fits, the SMS is written with no category and the owner sets it in Securo.
+_Avoid_: category cache, payee map
 
 **Securo list**:
 A live account or category list fetched from Securo through MCP and cached in-process for the pickers. A save refuses a stale pick: an id that left the live list.
