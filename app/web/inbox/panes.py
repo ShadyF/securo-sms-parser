@@ -429,7 +429,15 @@ def unparsed_context(session, message_id: int) -> dict:
             else "No rules for this sender yet"
         ),
         "tried": tried,
-        "parsed_json": json.dumps(parse.parsed) if parse and parse.parsed else "—",
+        # The LLM's own one-line reason leads the pane; the raw output folds
+        # below, indented and with non-Latin text left readable.
+        "llm_note": (parse.parsed or {}).get("notes") if parse else None,
+        "verdict": (parse.parsed or {}).get("verdict") if parse else None,
+        "parsed_json": (
+            json.dumps(parse.parsed, ensure_ascii=False, indent=2)
+            if parse and parse.parsed
+            else "—"
+        ),
         "parsed_at": parse.created_at.strftime("%d %b %H:%M") if parse and parse.created_at else "",
         "dismiss_url": f"/unparsed/{message_id}/dismiss",
     }

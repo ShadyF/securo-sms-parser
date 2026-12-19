@@ -1,40 +1,51 @@
-{# Detail pane (#19): an Unparsed SMS — the rules that were tried, the stored
-   LLM output, the links out, and the Dismiss action (owner decision: the row
-   leaves via Dismiss; the SMS keeps status unparsed). #}
+{# Detail pane (#19): an Unparsed SMS. Receipt-first like the other panes:
+   one card says what happened and why, then the SMS, then the rules tried
+   and the raw LLM output folded away. Dismiss is the common action (owner
+   decision: the row leaves via Dismiss; the SMS keeps status unparsed). #}
 <section class="pane-det" id="pane-det" aria-label="Unparsed SMS from {{ d.sender }}">
   <form action="{{ d.dismiss_url }}" method="post"
         hx-post="{{ d.dismiss_url }}" hx-target=".pane-det" hx-swap="outerHTML">
-    <header class="dh">
-      <h2>{{ d.sender }} <small class="rcv">received {{ d.received }}</small></h2>
-      <div class="meta">
-        <span class="badge mut">Unparsed SMS</span>
-        <span class="badge pur"><svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>LLM · {{ d.provider }}</span>
-        <span class="why">No SMS rule matched and the LLM could not parse it. Nothing went to Securo.</span>
+    <header class="dh split">
+      <div>
+        <h2>{{ d.sender }} <small class="rcv">received {{ d.received }}</small></h2>
       </div>
+      <span class="badge mut">Unparsed SMS</span>
     </header>
     <div class="db">
-      <div class="sec"><h3>Incoming SMS</h3></div>
-      <p class="box">{{ d.body }}</p>
+      <section class="rcpt" aria-label="What happened">
+        <div>
+          <p class="rcpt-lbl">Nothing went to Securo</p>
+          <p class="rcpt-head">The LLM found no transaction it could write</p>
+          {% if d.llm_note %}<p class="rcpt-sub">“{{ d.llm_note }}”</p>{% endif %}
+          <p class="rcpt-meta">{% if d.tried %}No rule matched ({{ d.tried | length }} tried){% else %}No rules for {{ d.sender }} yet{% endif %} · LLM · {{ d.provider }}{% if d.verdict %} · {{ d.verdict }}{% endif %}</p>
+        </div>
+      </section>
 
-      <div class="sec"><h3>SMS rules tried</h3><span>{{ d.rules_note }}</span></div>
-      {% if d.tried %}
-      <ol class="ht tried">
-        {% for row in d.tried %}
-        <li><span class="when">rule {{ row.position }}</span><span class="hb">{{ row.excerpt }}</span><span class="res no">no match</span></li>
-        {% endfor %}
-      </ol>
-      {% else %}
-      <p class="why">No rules exist for {{ d.sender }} yet.</p>
-      {% endif %}
+      <h3>SMS</h3>
+      <p class="box" dir="auto">{{ d.body }}</p>
 
-      <div class="sec"><h3>Stored LLM output</h3><span>{{ d.provider }}{% if d.parsed_at %} · {{ d.parsed_at }}{% endif %}</span></div>
-      <pre class="box">{{ d.parsed_json }}</pre>
+      <div class="folds">
+        {% if d.tried %}
+        <details>
+          <summary>{{ d.tried | length }} {{ 'rule' if d.tried | length == 1 else 'rules' }} tried · none matched</summary>
+          <ol class="ht tried">
+            {% for row in d.tried %}
+            <li><span class="when">rule {{ row.position }}</span><span class="hb">{{ row.excerpt }}</span><span class="res no">no match</span></li>
+            {% endfor %}
+          </ol>
+        </details>
+        {% endif %}
+        <details>
+          <summary>Raw LLM output{% if d.parsed_at %} · {{ d.parsed_at }}{% endif %}</summary>
+          <pre class="box">{{ d.parsed_json }}</pre>
+        </details>
+      </div>
     </div>
     <footer class="bar">
-      <p>If this SMS is a transaction, add an SMS rule for {{ d.sender }}.</p>
+      <p>Not a transaction? Dismiss it. Is one? Build a rule for {{ d.sender }}.</p>
       <a class="btn" href="/sms?sms={{ d.message_id }}">Open SMS</a>
-      <a class="btn" href="/rules/playground">Open in regex playground</a>
-      <button class="btn" type="submit"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Dismiss</button>
+      <a class="btn" href="/rules/playground?sender={{ d.sender | urlencode }}&body={{ d.body | urlencode }}"><svg class="i" aria-hidden="true"><use href="#i-flask"/></svg>Build a rule</a>
+      <button class="btn pri" type="submit"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Dismiss</button>
     </footer>
   </form>
 </section>

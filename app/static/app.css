@@ -122,6 +122,8 @@ mark { color: inherit; border-radius: .2em; padding: 0 .12em; }
 .rcpt > div { flex: 1 1 14rem; }
 .rcpt-amt { font-size: 1.625rem; font-weight: 600; }
 .rcpt-sub { color: var(--mut); }
+.rcpt-head { font-size: 1.0625rem; font-weight: 600; margin-bottom: .2rem; }
+.rcpt-meta { color: var(--mut); font-size: .75rem; margin-top: .4rem; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1.25rem; font-size: .8125rem; }
 .facts div { display: contents; }
 .facts dt { color: var(--mut); }
@@ -274,6 +276,8 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .ht .hb { font: .78rem/1.5 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ht .res { display: inline-flex; align-items: center; gap: .3rem; font-variant-numeric: tabular-nums; }
 .ht .res.ok { color: var(--ok); } .ht .res.no { color: var(--mut); }
+/* The settings result box shares the .res name; rows keep plain text. */
+.ht li .res { border: 0; padding: 0; background: none; border-radius: 0; }
 .ht .now { color: var(--mut); font-size: .75rem; text-align: right; }
 .tag { font-size: .6875rem; color: var(--amb); font-weight: 600; margin-left: .35rem; }
 .tally { display: flex; gap: 1.25rem; font-size: .8125rem; color: var(--mut); flex-wrap: wrap; }

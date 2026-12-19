@@ -215,13 +215,16 @@ def test_parse_dead_letter_detail(client, db_session):
 def test_unparsed_detail_shows_rules_tried_and_output(client, db_session):
     message = _message(db_session, hours_ago=3)
     _rule(db_session)
-    _parse(db_session, message, attempts=1, last_error=None, parsed={"kind": None, "verdict": None})
+    _parse(db_session, message, attempts=1, last_error=None, parsed={"kind": None, "verdict": None, "notes": "نص تجريبي"})
 
     body = client.get(f"/?item=u{message.id}").text
     assert "Unparsed SMS" in body
-    assert "SMS rules tried" in body
+    # The LLM's note leads, and the raw output keeps non-Latin text readable.
+    assert "“نص تجريبي”" in body
+    assert body.count("نص تجريبي") == 2  # the card and the raw output
+    assert "1 rule tried · none matched" in body
     assert "no match" in body
-    assert "Stored LLM output" in body
+    assert "Raw LLM output" in body
     assert "Open SMS" in body
     assert "/rules/playground" in body
     assert "Dismiss" in body
