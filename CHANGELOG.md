@@ -1,3 +1,16 @@
+# [1.2.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.1.0...v1.2.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **rules:** move the sender highlight when a sender is picked ([4fb60b1](https://github.com/ShadyF/securo-sms-parser/commit/4fb60b140c4be876177c4f3d6c932ad83cace5213a46ae09242a8cc9fee8a2d8))
+
+
+### Features
+
+* **playground:** two-column workbench; re-test when the account changes ([da9e66e](https://github.com/ShadyF/securo-sms-parser/commit/da9e66eed3effd42206a95abfe4ee28ab6cc201260d532d2f3af24c3c3285a77))
+* **ui:** receipt-first SMS detail and suggestion review; group the inbox queue ([35fa007](https://github.com/ShadyF/securo-sms-parser/commit/35fa0075bfa95772a8e564402d570758567e616e8dc11a5026b53a484edf977f))
+
 # [1.1.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.0.0...v1.1.0) (2026-12-19)
 
 
