@@ -1,0 +1,5 @@
+{# Response to an HTMX sender select or cancel: the detail pane, plus the sender
+   list out of band so the selected row moves with it. #}
+{% include "rules/_pane.html" %}
+{% set senders_oob = true %}
+{% include "rules/_senders.html" %}

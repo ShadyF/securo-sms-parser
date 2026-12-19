@@ -135,10 +135,10 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
 def rules_page(request: Request, sender: str | None = None):
     with db_session() as session:
         ctx = _base_context(request, session, sender)
-    # HTMX (sender select, cancel) swaps just the detail pane; a direct load is
-    # the whole page.
+    # HTMX (sender select, cancel) swaps the detail pane and refreshes the sender
+    # list out of band so the highlight follows; a direct load is the whole page.
     if request.headers.get("hx-request"):
-        return templates.TemplateResponse(request, "rules/_pane.html", ctx)
+        return templates.TemplateResponse(request, "rules/_select_response.html", ctx)
     return templates.TemplateResponse(request, "rules/index.html", ctx)
 
 

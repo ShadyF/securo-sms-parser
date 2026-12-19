@@ -58,6 +58,14 @@ def test_sms_nav_keeps_active_state(client):
     assert 'href="/sms" class="on"' in body
 
 
+def test_sender_select_moves_the_highlight(client):
+    # An HTMX select swaps only the detail pane, so the sender list must come
+    # back out of band with the picked row marked (regression guard).
+    body = client.get("/rules?sender=38388", headers={"hx-request": "true"}).text
+    assert 'id="pane-list" aria-label="Senders" hx-swap-oob="true"' in body
+    assert '<li class="sel">\n      <a class="srow" href="/rules?sender=38388"' in body
+
+
 def test_edit_form_opens(client):
     body = client.get(f"/rules/{_first_rule_id()}/edit").text
     assert "Editing" in body
