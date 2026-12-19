@@ -1,3 +1,10 @@
+# [1.6.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.5.0...v1.6.0) (2026-12-19)
+
+
+### Features
+
+* **settings:** switch to turn LLM categorization on and off ([c85ae76](https://github.com/ShadyF/securo-sms-parser/commit/c85ae76af73f18acd0f66854618ece7699862af8e407d833a032ef73124feb58))
+
 # [1.5.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.4.0...v1.5.0) (2026-12-19)
 
 
