@@ -1,3 +1,10 @@
+# [1.5.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.4.0...v1.5.0) (2026-12-19)
+
+
+### Features
+
+* category per SMS from payee memory or the LLM, and transfer rules ([c130935](https://github.com/ShadyF/securo-sms-parser/commit/c1309359675f7204139d8fbd6313d24fc80aadfc8b50d0682a8fc4fd9a4cadb9)), closes [#21](https://github.com/ShadyF/securo-sms-parser/issues/21)
+
 # [1.4.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.3.0...v1.4.0) (2026-12-19)
 
 
