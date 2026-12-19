@@ -1,3 +1,10 @@
+## [1.2.1](https://github.com/ShadyF/securo-sms-parser/compare/v1.2.0...v1.2.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **inbox:** show transaction dates as 16 Jun 2026, like the SMS receipt ([95bf0fa](https://github.com/ShadyF/securo-sms-parser/commit/95bf0fa1cf097f3a13558768a186878b653ec5749eab15d2f9455bd7fa36beec))
+
 # [1.2.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.1.0...v1.2.0) (2026-12-19)
 
 
