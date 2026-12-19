@@ -15,7 +15,7 @@ from markupsafe import escape
 from app.pipeline import jobs
 from app.securo import lists as securo_lists
 from app.pipeline import token_episode
-from app.web.sms_browser import display_status, highlight_body, matched_rule, regex_legend
+from app.web.sms_browser import date_label, display_status, highlight_body, matched_rule, regex_legend
 from app.web.inbox import keys
 from app.web.inbox.queue import VERDICTS, VERDICT_FALLBACK, items, money
 from app.pipeline.llm import rule_type_for
@@ -171,7 +171,7 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         write_preview = {
             "amount": money(txn, refund_display),
             "amount_sub": amount_sub,
-            "date": txn.date,
+            "date": date_label(txn.date),
             "description": txn.description,
             "payee": txn.payee or "—",
             "category": {
@@ -331,7 +331,7 @@ def dead_letter_write_context(session, write_id: int) -> dict:
         write_preview = {
             "amount": money(txn, refund),
             "amount_sub": amount_sub,
-            "date": txn.date,
+            "date": date_label(txn.date),
             "account": account_name,
             "description": txn.description,
             "payee": txn.payee or "—",

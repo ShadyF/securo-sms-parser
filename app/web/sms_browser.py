@@ -177,7 +177,7 @@ def llm_parse_info(session: Session, message_id: int) -> Optional[dict]:
     }
 
 
-def _date_label(value: Optional[str]) -> str:
+def date_label(value: Optional[str]) -> str:
     """A stored YYYY-MM-DD date as "13 Dec 2026"; anything else as stored."""
     try:
         return datetime.strptime(value or "", "%Y-%m-%d").strftime("%d %b %Y")
@@ -223,7 +223,7 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
                 "amount": "{:,.2f}".format(write.txn_amount),
                 "currency": write.txn_currency,
                 "type": write.txn_type,
-                "date": _date_label(write.txn_date),
+                "date": date_label(write.txn_date),
                 "payee": write.txn_payee or write.txn_description,
                 "account_id": write.txn_account_id,
                 "category_id": write.txn_category_id,
