@@ -1,3 +1,10 @@
+## [1.2.2](https://github.com/ShadyF/securo-sms-parser/compare/v1.2.1...v1.2.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **inbox:** keep CSS on reload; add a favicon ([a7a27f1](https://github.com/ShadyF/securo-sms-parser/commit/a7a27f19f96b37947d5972b6945d2296c0e22c5e9d86214ab1af7f4c5ca0ad5e))
+
 ## [1.2.1](https://github.com/ShadyF/securo-sms-parser/compare/v1.2.0...v1.2.1) (2026-12-19)
 
 
