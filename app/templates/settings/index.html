@@ -3,7 +3,7 @@
 {% block body %}
 <section class="pane-list" aria-label="Settings sections">
   <header class="lh"><h1>Settings</h1></header>
-  <p class="lh-sub">Effective configuration · read-only</p>
+  <p class="lh-sub">Effective configuration · read-only except categorization</p>
   <ul class="rows">
     {% for row in index %}
     <li><a class="ix" href="#{{ row.anchor }}">
@@ -62,6 +62,22 @@
         </li>
         {% endfor %}
       </ol>
+    </section>
+    <section id="categorize">
+      <div class="sec"><h3>Categorization</h3><span>Stored in the app · takes effect on the next SMS</span></div>
+      {# The one setting flipped here: plain form post, redirect back. #}
+      {% if llm_categorize is none %}
+      <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>The switch could not be read.</strong>
+      <p>The database did not answer. The category step treats the switch as on until it can read it.</p></div>
+      {% else %}
+      <form method="post" action="/settings/categorize">
+        <div class="nt">
+          <label class="chk"><input type="checkbox" name="llm" value="on" {% if llm_categorize %}checked{% endif %}> Let the LLM pick a category for new payees</label>
+          <button type="submit" class="btn">Save</button>
+        </div>
+      </form>
+      <p class="why">{% if llm_categorize %}A payee seen before reuses its remembered category. A new payee costs one LLM call; when nothing fits, the SMS goes to Securo with no category.{% else %}A payee seen before still reuses its remembered category. A new payee goes to Securo with no category, and no LLM call is made.{% endif %} Transfers always take the Transfers category.</p>
+      {% endif %}
     </section>
     <section id="notify">
       <div class="sec"><h3>Notifications</h3><span>apprise → ntfy{% if targets %} · {{ targets|length }} target{{ 's' if targets|length != 1 }}{% endif %}</span></div>

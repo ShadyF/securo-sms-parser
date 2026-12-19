@@ -115,6 +115,15 @@ class Write(Base):
     error_kind: Mapped[Optional[str]] = mapped_column(Text)
 
 
+class AppSetting(Base):
+    """An owner setting flipped in the app; a missing row means the default."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+
+
 class PayeeCategory(Base):
     """Payee memory (#21): the category a payee's SMS gets without asking."""
 

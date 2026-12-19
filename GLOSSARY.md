@@ -25,7 +25,7 @@ An **SMS rule** with a Transfer flag and a destination account. Its SMS moves mo
 _Avoid_: internal move, two-way rule
 
 **Payee memory**:
-The stored `payee → category` pairs. Every category the LLM picks is saved. A later SMS from the same payee takes the remembered category with no LLM call. When no category fits, the SMS is written with no category and the owner sets it in Securo.
+The stored `payee → category` pairs. Every category the LLM picks is saved. A later SMS from the same payee takes the remembered category with no LLM call. When no category fits, the SMS is written with no category and the owner sets it in Securo. The **LLM categorization** switch on the Settings page turns the LLM pick off; the payee memory still applies.
 _Avoid_: category cache, payee map
 
 **Securo list**:

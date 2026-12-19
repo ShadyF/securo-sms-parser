@@ -2,8 +2,9 @@
 server-side, the LLM provider status from config only, the Securo token
 expiry decoded without verification, and the notification test.
 
-Read-only: every value comes from the environment at request time; nothing
-here owns pipeline state. The raw secret never reaches the template. URLs
+Read-only except one switch: every other value comes from the environment
+at request time. The LLM categorization switch (#21 follow-up) is stored in
+the app_settings table and flipped here. The raw secret never reaches the template. URLs
 keep scheme, host, path, and user name and mask only the password or token
 part (approved design). The provider status mirrors config.llm_providers():
 the first configured provider runs, there is no fallback on error, and no
@@ -18,13 +19,14 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.responses import RedirectResponse
 
 from app import config
-from app.pipeline import notify
+from app.db import db_session
+from app.pipeline import categorize, notify
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
@@ -221,7 +223,11 @@ def _kv_row(name: str, value: str, why: str, why_tone: str = "", secret: bool = 
     return {"name": name, "none": True}
 
 
-def build_view(test: Optional[str] = None, reason: Optional[str] = None) -> dict:
+def build_view(
+    test: Optional[str] = None,
+    reason: Optional[str] = None,
+    llm_categorize: Optional[bool] = True,
+) -> dict:
     """Everything the page renders, read from the environment at request
     time. test/reason carry the last notification-test result after a plain
     form post redirected back (?test=sent|failed)."""
@@ -250,6 +256,17 @@ def build_view(test: Optional[str] = None, reason: Optional[str] = None) -> dict
     else:
         index.append(
             ("llm", "LLM providers", "ok", f"{active['label']} active · {configured_count} of {total} configured")
+        )
+    if llm_categorize is None:
+        index.append(("categorize", "Categorization", "amb", "Switch unreadable · database down"))
+    else:
+        index.append(
+            (
+                "categorize",
+                "Categorization",
+                "ok",
+                "LLM picks new payees" if llm_categorize else "LLM off · payee memory only",
+            )
         )
     if not targets:
         index.append(("notify", "Notifications", "bad", "APPRISE_URLS not set"))
@@ -357,6 +374,7 @@ def build_view(test: Optional[str] = None, reason: Optional[str] = None) -> dict
         "header": header,
         "providers": cards,
         "llm_note": active is None,
+        "llm_categorize": llm_categorize,
         "targets": targets,
         "public_base_set": bool(public_base),
         "notify_rows": [
@@ -417,15 +435,40 @@ def _htmx(request: Request) -> bool:
     return "hx-request" in request.headers
 
 
+def read_switch() -> Optional[bool]:
+    """The LLM categorization switch, or None when the database is down.
+
+    The page must render without a database: it is where a missing
+    DATABASE_URL shows up, so an unreadable switch is reported, not raised.
+    """
+    try:
+        with db_session() as session:
+            return categorize.llm_enabled(session)
+    except Exception:
+        return None
+
+
 @router.get("/settings")
 def settings_page(request: Request, test: str | None = None, reason: str | None = None):
     # The query carries the last test result after a plain form post; values
-    # are read from the env at request time, never stored.
+    # are read from the env at request time, the switch from the database.
+    llm_categorize = read_switch()
     return templates.TemplateResponse(
         request,
         "settings/index.html",
-        {**build_view(test=test, reason=reason), "nav_active": "settings"},
+        {
+            **build_view(test=test, reason=reason, llm_categorize=llm_categorize),
+            "nav_active": "settings",
+        },
     )
+
+
+@router.post("/settings/categorize")
+def categorize_switch(request: Request, llm: str = Form(default="")):
+    """Flip LLM categorization; an unticked checkbox posts nothing, so off."""
+    with db_session() as session:
+        categorize.set_llm_enabled(session, llm == "on")
+    return RedirectResponse("/settings#categorize", status_code=303)
 
 
 @router.post("/settings/notify-test")

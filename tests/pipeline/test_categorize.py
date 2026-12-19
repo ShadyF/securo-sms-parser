@@ -193,3 +193,28 @@ def test_parse_job_writes_when_the_category_is_known(db_session, env, monkeypatc
     assert (write.status, write.txn_category_id) == ("pending", "cat-1")
     assert db_session.get(Message, msg.id).status == "parsed"
     assert enqueued == [msg.id]
+
+
+def test_switch_off_skips_the_llm_but_keeps_the_memory(db_session, env):
+    categorize.set_llm_enabled(db_session, False)
+    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
+    db_session.commit()
+
+    # A remembered payee still gets its category.
+    known = txn()
+    categorize.assign_category(db_session, message(), known)
+    assert known.category_id == "cat-1"
+
+    # A new payee goes out with none, and the LLM is never called.
+    new = txn(payee="KIOSK", description="KIOSK")
+    categorize.assign_category(db_session, message(), new)
+    assert new.category_id is None
+    assert env["calls"] == 0
+
+
+def test_switch_defaults_on_and_turns_back_on(db_session):
+    assert categorize.llm_enabled(db_session) is True
+    categorize.set_llm_enabled(db_session, False)
+    assert categorize.llm_enabled(db_session) is False
+    categorize.set_llm_enabled(db_session, True)
+    assert categorize.llm_enabled(db_session) is True

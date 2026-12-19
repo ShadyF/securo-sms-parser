@@ -14,9 +14,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.config as app_config
+import app.db as app_db
 import app.pipeline.notify as notify_module
 import app.web.settings as settings_ui_module
 from app.main import app
+
+# The real reader, kept before the autouse fixture stubs it.
+real_read_switch = settings_ui_module.read_switch
 
 HTMX = {"hx-request": "true"}
 
@@ -75,6 +79,9 @@ def _env(monkeypatch):
     monkeypatch.setenv("SECURO_MCP_TOKEN", fake_jwt(30))
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
+    # The synthetic DATABASE_URL points nowhere: the switch reads as on
+    # unless a test opts into the real database.
+    monkeypatch.setattr(settings_ui_module, "read_switch", lambda: True)
 
 
 # --- the apprise stub: records the send, answers with per-service results ---
@@ -404,3 +411,27 @@ def client_text(client):
         return response.text
 
     return get
+
+
+# --- the LLM categorization switch (#21 follow-up) ---
+
+
+def test_categorization_switch_turns_off_and_on(client, db_session, database_url, monkeypatch):
+    # The switch lives in the database: point the app back at the real one,
+    # on a fresh engine, and read the switch for real.
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(app_db, "_engine", None)
+    monkeypatch.setattr(app_db, "_session_factory", None)
+    monkeypatch.setattr(settings_ui_module, "read_switch", real_read_switch)
+    page = client.get("/settings").text
+    assert "LLM picks new payees" in page  # on by default
+
+    # An unticked checkbox posts nothing: the switch turns off.
+    resp = client.post("/settings/categorize", data={}, follow_redirects=False)
+    assert resp.status_code == 303
+    page = client.get("/settings").text
+    assert "LLM off · payee memory only" in page
+    assert 'name="llm" value="on" checked' not in page
+
+    client.post("/settings/categorize", data={"llm": "on"})
+    assert "LLM picks new payees" in client.get("/settings").text

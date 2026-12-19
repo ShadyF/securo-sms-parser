@@ -75,3 +75,6 @@ def test_suggestions_table_fields(engine):
         "status",
         "decided_at",
     } <= _columns(engine, "suggestions")
+
+def test_app_settings_table_fields(engine):
+    assert {"key", "value"} <= _columns(engine, "app_settings")
