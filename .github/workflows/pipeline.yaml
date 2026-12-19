@@ -10,6 +10,8 @@ on:
       - "v*"
   pull_request:
 
+# This repo uses SHA-256 object IDs; actions/checkout supports them from
+# v6.0.3, so older majors fail with "couldn't find remote ref".
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
@@ -45,7 +47,7 @@ jobs:
       DATABASE_URL: postgresql+psycopg://securo:securo@localhost:5432/securo
       REDIS_URL: redis://localhost:6379/0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
@@ -68,7 +70,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
