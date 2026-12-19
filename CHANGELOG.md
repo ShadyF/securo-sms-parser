@@ -1,3 +1,10 @@
+# [1.3.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.2.2...v1.3.0) (2026-12-19)
+
+
+### Features
+
+* **inbox:** show the SMS text in unparsed rows; dismiss them on hover ([bc22e13](https://github.com/ShadyF/securo-sms-parser/commit/bc22e13145979ffbfd4434c57aba58023d6ae592b7da56e6928ff0b6b29c31e9))
+
 ## [1.2.2](https://github.com/ShadyF/securo-sms-parser/compare/v1.2.1...v1.2.2) (2026-12-19)
 
 
