@@ -1,3 +1,15 @@
+# [1.4.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.3.0...v1.4.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **web:** make browsers revalidate static assets so new CSS loads ([ee72c8b](https://github.com/ShadyF/securo-sms-parser/commit/ee72c8bb0de635381d2daaccce82c67b32e205e8fb3e7e05beb69700ee9f68d1))
+
+
+### Features
+
+* **inbox:** receipt-first unparsed SMS pane with readable LLM output ([24a3de6](https://github.com/ShadyF/securo-sms-parser/commit/24a3de6e319ee47e4517db7e44a4c4a91e637b892c6f4a0a9492b9f45a19abf0))
+
 # [1.3.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.2.2...v1.3.0) (2026-12-19)
 
 
