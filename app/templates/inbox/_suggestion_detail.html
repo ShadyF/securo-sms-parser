@@ -58,6 +58,7 @@
         <textarea class="inp{% if not d.valid %} bad{% endif %}" name="regex" rows="2"
           {% if not d.valid %}aria-invalid="true" aria-describedby="prop-error"{% endif %}>{{ d.regex }}</textarea>
       </label>
+      {% if d.llm_note %}<p class="why" role="status">{{ d.llm_note }}</p>{% endif %}
       {% if d.error %}
       <div class="verr" id="prop-error" role="alert">
         <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
@@ -153,6 +154,12 @@
       </label>
       {# Reject must work without a pick (decision #5): formnovalidate lets it
          past the account select's required rule. #}
+      {# Ask again sends the current regex and why it fails; it can take up
+         to 30 seconds, so the button turns off while it waits. #}
+      <button class="btn" type="submit" formaction="/suggestions/{{ d.id }}/ask-again" formnovalidate
+              hx-post="/suggestions/{{ d.id }}/ask-again" hx-target=".pane-det" hx-swap="outerHTML"
+              hx-disabled-elt="this" title="Ask the LLM for a new regex. This can take up to 30 seconds.">
+        <svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>Ask LLM again</button>
       <button class="btn rej" type="submit" formaction="/suggestions/{{ d.id }}/reject" formnovalidate><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Reject</button>
       <button class="btn pri" type="submit" {% if d.approve_disabled %}disabled{% endif %}{% if d.approve_locked %} data-locked="1"{% endif %}><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Approve and write SMS</button>
     </footer>

@@ -17,7 +17,7 @@ from app.pipeline import llm, notify, token_episode
 from app.db import db_session
 from app.web.inbox import keys
 from app.models import LlmParse, Message, Rule, Suggestion, Write
-from app.rules.engine import Transaction, evaluate, find_transaction
+from app.rules.engine import Transaction, evaluate, find_transaction, trial
 from app.securo.mcp import McpAuthError, McpClient, McpError
 
 # Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
@@ -358,10 +358,16 @@ def _llm_fallback(session, message, rules) -> None:
         session.commit()
         notify.event_unparsed(message.sender, message.id)
     else:
+        # A regex that misses its own SMS gets one corrected ask before the
+        # owner sees it, so the suggestion pane rarely opens on a dead end.
+        proposed_regex = _self_checked_regex(
+            provider, message, rules, categories, accounts, fields
+        )
+
         # The pending suggestion waits for approval; nothing is written yet.
         suggestion = Suggestion(
             parse_id=parse.id,
-            proposed_regex=fields["proposed_regex"],
+            proposed_regex=proposed_regex,
             suggested_account_id=fields["account_id"],
             suggested_type=kind,
             suggested_category=fields["category"],
@@ -377,6 +383,45 @@ def _llm_fallback(session, message, rules) -> None:
             notify.event_suggestion_waiting(message.sender, suggestion.id)
         else:
             notify.event_format_variation(message.sender, suggestion.id)
+
+
+def _regex_failure(regex: str, kind: Optional[str], message) -> Optional[str]:
+    """Why a proposed regex yields no transaction for its SMS; None when it works."""
+    evaluation = trial(
+        regex, llm.rule_type_for(kind), "", message.body, received_at=message.received_at
+    )
+    if evaluation.transaction is not None:
+        return None
+    if evaluation.reason == "no rule matched":
+        return "it does not match this SMS, so no transaction comes out"
+    return evaluation.reason
+
+
+def _self_checked_regex(provider, message, rules, categories, accounts, fields) -> str:
+    """The proposed regex, re-asked once with feedback when it misses its SMS.
+
+    The retry is best effort: a failed call or a retry that still misses keeps
+    the first proposal, and the owner can still ask again from the Inbox.
+    """
+    regex = fields["proposed_regex"]
+    reason = _regex_failure(regex, fields["kind"], message)
+    if reason is None:
+        return regex
+
+    # One extra call with the failed regex and the reason in the prompt.
+    try:
+        feedback = llm.regex_feedback(regex, reason)
+        answer = llm.parse_answer(
+            llm.chat(provider, llm.build_messages(message, rules, categories, accounts, feedback))
+        )
+    except llm.LlmError:
+        return regex
+
+    # Only a retry that actually works replaces the first proposal.
+    retry = answer.get("proposed_regex")
+    if isinstance(retry, str) and _regex_failure(retry, fields["kind"], message) is None:
+        return retry
+    return regex
 
 
 def write_message(message_id: int) -> None:

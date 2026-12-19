@@ -38,8 +38,13 @@ class LlmError(Exception):
     """The provider call failed or answered unparseable JSON (retryable)."""
 
 
-def build_messages(message, rules, categories: list, accounts: list) -> list:
-    """The prompt payload: the SMS, the sender's rules, and Securo's lists."""
+def build_messages(
+    message, rules, categories: list, accounts: list, feedback: Optional[str] = None
+) -> list:
+    """The prompt payload: the SMS, the sender's rules, and Securo's lists.
+
+    ``feedback`` tells a repeated ask why the last proposal failed.
+    """
     rule_lines = [f"{rule.regex} | {rule.type}" for rule in rules] or ["(none)"]
     category_names = [c.get("name") for c in categories if c.get("name")]
     account_names = [a.get("name") for a in accounts if a.get("name")]
@@ -54,10 +59,23 @@ def build_messages(message, rules, categories: list, accounts: list) -> list:
         f"Securo categories: {', '.join(category_names) or '(none)'}\n"
         f"Securo accounts: {', '.join(account_names) or '(none)'}"
     )
+    # A repeated ask carries the failed proposal so the LLM corrects it.
+    if feedback:
+        user += f"\n{feedback}"
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
+
+
+def regex_feedback(regex: str, reason: str) -> str:
+    """The note a repeated ask carries: the failed regex and why it failed."""
+    return (
+        f"Your previous proposed_regex was:\n{regex}\n"
+        f"It failed: {reason}. Copy the literal text of the SMS exactly, "
+        "including repeated spaces, or use \\s+ where spacing may vary, "
+        "and propose a corrected regex."
+    )
 
 
 def chat(provider: dict, messages: list) -> str:

@@ -27,7 +27,9 @@ from app.web.inbox.panes import (
     unparsed_context,
 )
 from app.web.inbox.queue import items, tallies, token_condition
-from app.models import LlmParse, Message, Suggestion, Write
+import app.config as config
+from app.models import LlmParse, Message, Rule, Suggestion, Write
+from app.pipeline import llm
 from app.securo import lists as securo_lists
 from app.rules.admin import RuleError
 
@@ -380,6 +382,85 @@ def reject_route(request: Request, suggestion_id: int):
         request,
         "inbox/_suggestion_detail.html",
         {"request": request, "done": done, "queue": queue, "queue_oob": True},
+    )
+
+
+@router.post("/suggestions/{suggestion_id}/ask-again")
+def ask_again_route(
+    request: Request,
+    suggestion_id: int,
+    regex: str = Form(default=""),
+    rule_type: str = Form(default=""),
+    account_id: str = Form(default=""),
+    category_id: str = Form(default=""),
+):
+    """Ask the LLM for a new regex, telling it why the current one fails.
+
+    Runs in the request because the owner waits for it, like the playground's
+    propose. The new regex replaces the stored proposal; the owner's type,
+    account and category picks stay.
+    """
+    form = {
+        "regex": regex,
+        "rule_type": rule_type,
+        "account_id": account_id,
+        "category_id": category_id,
+    }
+    with db_session() as session:
+        suggestion = session.get(Suggestion, suggestion_id)
+        if suggestion is None:
+            raise HTTPException(status_code=404)
+
+        # Decided in another tab: show the recorded outcome instead.
+        if suggestion.status != "pending":
+            done = done_context(session, suggestion_id, None)
+            return templates.TemplateResponse(
+                request,
+                "inbox/_suggestion_detail.html",
+                {"request": request, "done": done, "queue": items(session), "queue_oob": True},
+            )
+
+        # The pane's own checks name what is wrong with the current regex.
+        d = review_context(session, suggestion_id, form=form)
+        providers = config.llm_providers()
+        if not providers:
+            d.update(llm_note="Unavailable: no LLM provider is configured.")
+            return templates.TemplateResponse(
+                request, "inbox/_suggestion_detail.html", {"request": request, "d": d}, status_code=422
+            )
+        if not d["valid"]:
+            reason = d["error"]
+        elif d["write_preview"] is None:
+            reason = "it does not match this SMS, so no transaction comes out"
+        else:
+            reason = "the owner asked for a different regex"
+        feedback = llm.regex_feedback(regex, reason)
+
+        # Ask the first provider with the same inputs the pipeline used.
+        parse = session.get(LlmParse, suggestion.parse_id)
+        message = session.get(Message, parse.message_id)
+        rules = session.query(Rule).filter(Rule.sender == message.sender).all()
+        try:
+            content = llm.chat(
+                providers[0],
+                llm.build_messages(message, rules, d["categories"], d["accounts"], feedback),
+            )
+            proposed = llm.parse_answer(content).get("proposed_regex")
+            if not isinstance(proposed, str) or not proposed.strip():
+                raise llm.LlmError("The answer has no proposed_regex.")
+        except llm.LlmError as exc:
+            d.update(llm_note=f"{exc} Try again, or edit the regex by hand.")
+            return templates.TemplateResponse(
+                request, "inbox/_suggestion_detail.html", {"request": request, "d": d}, status_code=422
+            )
+
+        # Store the new proposal so a reload shows it, then re-run the checks.
+        suggestion.proposed_regex = proposed
+        session.commit()
+        d = review_context(session, suggestion_id, form={**form, "regex": proposed})
+        d.update(llm_note=f"New regex from {providers[0]['name']}.")
+    return templates.TemplateResponse(
+        request, "inbox/_suggestion_detail.html", {"request": request, "d": d}
     )
 
 

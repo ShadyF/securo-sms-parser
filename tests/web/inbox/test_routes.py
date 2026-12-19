@@ -6,6 +6,8 @@ contacted.
 Synthetic senders, regexes, and ids only; the repo is public.
 """
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from markupsafe import escape
@@ -16,6 +18,8 @@ import app.main as main_module
 import app.securo.lists
 from app.db import db_session
 from app.models import LlmParse, Message, Rule, Suggestion
+from helpers import serve_stub
+from stubs.stub_llm import StubLlmState, make_stub_llm_app
 
 # Synthetic; the repo is public, never real account names or ids.
 ACCOUNTS = [{"id": "acct-1", "name": "Everyday Card"}, {"id": "acct-2", "name": "Travel"}]
@@ -379,3 +383,56 @@ def test_approve_category_creation_refreshes_the_cached_list(client, db_session,
     assert calls == [("propose_create_category", {"name": "Returns", "apply": True})]
     # The entry is gone: the next read refetches and sees "Returns".
     assert "list_categories" not in app.securo.lists._cache
+
+
+# --- Ask LLM again ----------------------------------------------------------
+
+
+@pytest.fixture
+def stub_llm(monkeypatch):
+    """Stub OpenAI-compatible provider; the only LLM provider configured."""
+    for name in ("LLM_OPENROUTER_API_KEY", "LLM_SECURO_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    state = StubLlmState()
+    thread, server, port = serve_stub(make_stub_llm_app(state))
+    monkeypatch.setenv("LLM_OPENAI_BASE_URL", f"http://127.0.0.1:{port}/v1")
+    monkeypatch.setenv("LLM_OPENAI_API_KEY", "synthetic-stub-key")
+    monkeypatch.setenv("LLM_OPENAI_MODEL", "stub-model")
+    yield state
+    server.should_exit = True
+    thread.join(timeout=5)
+
+
+def test_ask_again_replaces_a_failing_regex(client, db_session, stub_llm):
+    # The stored regex misses its SMS; the LLM hears why and answers a fix.
+    broken = r"charged (?P<amount>[\d.]+) (?P<currency>\w{3}) at (?P<payee>.+) in"
+    sid, _ = seed(db_session, regex=broken)
+    stub_llm.responses = [json.dumps({"proposed_regex": REGEX})]
+    resp = client.post(
+        f"/suggestions/{sid}/ask-again",
+        data={"regex": broken, "rule_type": "outflow", "account_id": "acct-1"},
+        headers={"hx-request": "true"},
+    )
+    assert resp.status_code == 200
+    prompt = stub_llm.calls[0]["messages"][1]["content"]
+    assert broken in prompt
+    assert "does not match this SMS" in prompt
+    assert "New regex from openai." in resp.text
+    assert "500.00 USD" in resp.text  # the write preview runs on the new regex
+    db_session.expire_all()
+    assert db_session.get(Suggestion, sid).proposed_regex == REGEX
+
+
+def test_ask_again_llm_error_keeps_the_regex(client, db_session, stub_llm):
+    sid, _ = seed(db_session)
+    stub_llm.responses = ["not json at all"]
+    resp = client.post(
+        f"/suggestions/{sid}/ask-again",
+        data={"regex": "keep-me", "rule_type": "outflow", "account_id": "acct-1"},
+        headers={"hx-request": "true"},
+    )
+    assert resp.status_code == 422
+    assert "Try again, or edit the regex by hand." in resp.text
+    assert "keep-me" in resp.text
+    db_session.expire_all()
+    assert db_session.get(Suggestion, sid).proposed_regex == REGEX

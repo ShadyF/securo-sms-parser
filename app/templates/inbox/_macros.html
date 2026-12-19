@@ -19,7 +19,7 @@
 {# The approval bar says why Approve is on or off (design: the text carries it). #}
 {% macro approval_bar(valid, accounts_ok, account_value) -%}
 {%- if not valid -%}
-This regex cannot go live. <b>Reject</b> records the decision; the SMS stays stored.
+This regex cannot go live. Edit it, <b>Ask LLM again</b>, or <b>Reject</b>; the SMS stays stored.
 {%- elif not accounts_ok -%}
 <b>Securo accounts could not be loaded.</b> Retry, then approve.
 {%- elif account_value -%}

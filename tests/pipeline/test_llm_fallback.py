@@ -25,6 +25,13 @@ TOKEN = "synthetic-test-token"
 # Synthetic SMS shapes; the repo is public, never real bank text.
 BODY = "Payment of AED 42.50 to CAFE on 2026-12-01 received"
 
+# A regex that yields a transaction for BODY, and one that misses it.
+GOOD_REGEX = (
+    r"Payment of (?P<currency>[A-Z]{3}) (?P<amount>[\d.]+) to (?P<payee>.+?)"
+    r" on (?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2}) received"
+)
+MISSING_REGEX = r"Payment of (?P<currency>[A-Z]{3}) (?P<amount>[\d.]+) to (?P<payee>.+?) at"
+
 PARSED_JSON = json.dumps(
     {
         "verdict": "new",
@@ -36,7 +43,7 @@ PARSED_JSON = json.dumps(
         "category": "Groceries",
         "proposed_category": None,
         "account": "Main",
-        "proposed_regex": r"Payment of .* on \d{4}-\d{2}-\d{2} received",
+        "proposed_regex": GOOD_REGEX,
     }
 )
 
@@ -554,3 +561,41 @@ def test_normalize_failure_is_recorded_not_unhandled(
     # recorded kind instead of vanishing unhandled.
     assert parse.attempts == 4
     assert parse.status == "dead"
+
+
+def test_a_regex_that_misses_its_sms_is_asked_again_once(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm
+):
+    # The first answer's regex misses the SMS; the retry hears why and fixes it.
+    first = json.loads(PARSED_JSON)
+    first["proposed_regex"] = MISSING_REGEX
+    stub_llm.responses = [json.dumps(first), PARSED_JSON]
+
+    client, _ = pipeline
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    assert len(stub_llm.calls) == 2
+    prompt = stub_llm.calls[1]["messages"][1]["content"]
+    assert MISSING_REGEX in prompt
+    assert "does not match this SMS" in prompt
+    assert db_session.query(Suggestion).one().proposed_regex == GOOD_REGEX
+
+
+def test_a_retry_that_still_misses_keeps_the_first_regex(
+    pipeline, redis_url, db_session, stub_mcp, stub_llm
+):
+    # Both answers miss: the suggestion keeps the first proposal, no third call.
+    first = json.loads(PARSED_JSON)
+    first["proposed_regex"] = MISSING_REGEX
+    second = dict(first, proposed_regex=MISSING_REGEX + " again")
+    stub_llm.responses = [json.dumps(first), json.dumps(second)]
+
+    client, _ = pipeline
+    forward_sms(client, TOKEN, BODY)
+    run_one_job_cycle(redis_url)
+
+    assert len(stub_llm.calls) == 2
+    message = db_session.query(Message).one()
+    assert message.status == "suggestion"
+    assert db_session.query(Suggestion).one().proposed_regex == MISSING_REGEX
