@@ -57,19 +57,28 @@ def redis_url() -> str:
 # no episode, so a flag from one test never leaks into the next.
 @pytest.fixture(autouse=True)
 def _clean_token_flag():
-    from app import token_state
+    from app.pipeline import token_episode
 
     def clear():
         try:
             redis_lib.Redis.from_url(
                 os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
-            ).delete(token_state.KEY)
+            ).delete(token_episode.KEY)
         except redis_lib.RedisError:
             pass
 
     clear()
     yield
     clear()
+
+
+# The picker lists are process-shared state too: start every test with no
+# cached entry, so a list from one test never leaks into the next.
+@pytest.fixture(autouse=True)
+def _clean_securo_lists():
+    from app.securo import lists as securo_lists
+
+    securo_lists._cache.clear()
 
 
 @pytest.fixture(scope="session")

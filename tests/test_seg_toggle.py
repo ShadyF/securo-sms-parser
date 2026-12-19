@@ -14,12 +14,13 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+import app.web.inbox.panes
 import app.main as main_module
-import app.rules_ui
-import app.suggestions_ui
+import app.web.rules_page
+import app.securo.lists
 from app.db import db_session
 from app.models import LlmParse, Message, Suggestion
-from app.rules_admin import create_rule
+from app.rules.admin import create_rule
 
 # Synthetic; the repo is public, never real account names or ids.
 ACCOUNTS = [{"id": "acct-1", "name": "Everyday Card"}]
@@ -36,10 +37,8 @@ SEG_RE = re.compile(r'<div class="seg".*?</div>', re.S)
 def _env(monkeypatch):
     monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
     monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
-    monkeypatch.setattr(app.rules_ui, "get_accounts", lambda client, now=None: ACCOUNTS)
-    monkeypatch.setattr(app.rules_ui, "get_categories", lambda client, now=None: CATEGORIES)
-    monkeypatch.setattr(app.suggestions_ui, "_accounts", lambda: (ACCOUNTS, True))
-    monkeypatch.setattr(app.suggestions_ui, "_categories", lambda: (CATEGORIES, True))
+    monkeypatch.setattr(app.securo.lists, "accounts", lambda: (ACCOUNTS, True))
+    monkeypatch.setattr(app.securo.lists, "categories", lambda: (CATEGORIES, True))
 
 
 def test_seg_highlight_follows_the_checked_radio():

@@ -1,0 +1,56 @@
+{% if detail %}
+<header class="dh">
+  <h2>{{ detail.sender }}</h2>
+  <p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }} ·
+    <span class="badge {{ tones[detail.display] }}">{% if detail.display == "written" %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ detail.display }}</span>
+  </p>
+</header>
+<div class="db">
+  <h3>Incoming SMS</h3>
+  <p class="box">{{ detail.body_html }}</p>
+
+  <h3>Parse result</h3>
+  {% if detail.rule %}
+  <span class="rule-chip"><svg class="i" aria-hidden="true"><use href="#i-braces"/></svg>rule #{{ detail.rule.position }} · {{ detail.rule.type }} · account {{ detail.rule.account_id }}</span>
+  <pre class="box">{{ detail.rule.regex|highlight }}</pre>
+  {% if legend %}
+  <ul class="leg">
+    {% for name, value, tone in legend %}<li><i style="background:var(--{{ tone }})"></i>{{ name }} <b>{{ value }}</b></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% elif detail.llm %}
+  {% if detail.llm.verdict %}
+  <p>Parsed by LLM ({{ detail.llm.provider }}): {{ detail.llm.verdict }}</p>
+  {% elif detail.llm.status == "dead" %}
+  <p class="err">LLM parse dead-lettered{% if detail.llm.last_error %}: {{ detail.llm.last_error }}{% endif %}</p>
+  {% elif detail.llm.last_error %}
+  <p class="err">The worker is retrying the LLM parse.</p>
+  {% endif %}
+  {% elif detail.status == "accepted" %}
+  <p class="empty">Queued for parsing.</p>
+  {% elif detail.status == "duplicate" %}
+  <p class="empty">Duplicate — stored, not reprocessed.</p>
+  {% else %}
+  <p class="empty">No SMS rule matched.</p>
+  {% endif %}
+  {% if detail.status == "unparsed" %}
+  <a class="btn" href="/rules/playground?sender={{ detail.sender | urlencode }}&body={{ detail.body | urlencode }}">
+    <svg class="i" aria-hidden="true"><use href="#i-flask"/></svg>Open in playground
+  </a>
+  {% endif %}
+
+  <h3>Securo delivery</h3>
+  {% if detail.write %}
+  <dl class="tpl">
+    <div><dt>Transaction</dt><dd class="mono">{{ detail.write.securo_transaction_id or "—" }}</dd></div>
+    <div><dt>Status</dt><dd><span class="st {{ write_tones[detail.write.status] }}">{{ detail.write.status }}</span></dd></div>
+    <div><dt>Attempts</dt><dd class="amt">{{ detail.write.attempts }}</dd></div>
+  </dl>
+  {% if detail.write.last_error %}<p class="err">{{ detail.write.last_error }}</p>{% endif %}
+  {% else %}
+  <p class="empty">Not sent to Securo.</p>
+  {% endif %}
+</div>
+{% else %}
+<p class="empty">Select a message.</p>
+{% endif %}

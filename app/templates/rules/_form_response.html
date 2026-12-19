@@ -1,0 +1,6 @@
+{# Response for opening the editor: the whole ordered list with exactly one open
+   editor (so a second open replaces the first) plus the action bar as an
+   out-of-band swap. Targets #rl, replacing the list in place. #}
+{% include "rules/_ol.html" %}
+{% import "rules/_macros.html" as bar %}
+{{ bar.bar(true, is_new, sender, rule_pos, rules | length, error, true) }}

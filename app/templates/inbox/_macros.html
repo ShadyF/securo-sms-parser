@@ -1,0 +1,84 @@
+{# Inbox fragments (#18, #19): the small HTML pieces the queue rows and the
+   detail panes carry. Python passes plain values; the macros own the markup,
+   so no HTML is built in app code. #}
+
+{# The captured amount on a suggestion queue row. #}
+{% macro amount_span(value) -%}
+<span class="amt">{{ value }}</span>
+{%- endmacro %}
+
+{# One test-run result: the matched amount, or no match. #}
+{% macro test_result(matched, value) -%}
+{%- if matched -%}
+<span class="res ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{{ value }}</span>
+{%- else -%}
+<span class="res no">no match</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# The approval bar says why Approve is on or off (design: the text carries it). #}
+{% macro approval_bar(valid, accounts_ok, account_value) -%}
+{%- if not valid -%}
+This regex cannot go live. <b>Reject</b> records the decision; the SMS stays stored.
+{%- elif not accounts_ok -%}
+<b>Securo accounts could not be loaded.</b> Retry, then approve.
+{%- elif account_value -%}
+Approving makes the rule live and writes <b>this SMS</b> to Securo.
+{%- else -%}
+<b>Pick a Securo account</b> to approve. The LLM suggested none.
+{%- endif -%}
+{%- endmacro %}
+
+{# The category cell: a live pick's name, the proposed new name, or none. #}
+{% macro category_cell(value, new_name, name, sub) -%}
+{%- if value -%}
+{{ name }}<span class="sub">{{ sub }}</span>
+{%- elif new_name -%}
+<span class="newcat"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>{{ new_name }}</span><span class="sub">No Securo category fits · proposed new name</span>
+{%- else -%}
+None<span class="sub">Optional</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# The account cell: the live name of the effective pick, or the not-picked line. #}
+{% macro account_cell(value, name) -%}
+{%- if value -%}
+{{ name }}<span class="sub">From the pick below</span>
+{%- else -%}
+Not picked yet<span class="sub">The LLM suggested none</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# The suggestion write preview: the amount leads, per the design's .tpl grid. #}
+{% macro suggestion_write(write) -%}
+<div class="big"><dt>Amount</dt><dd>{{ write.amount }}<span class="sub">{{ write.amount_sub }}</span></dd></div>
+<div><dt>Date</dt><dd>{{ write.date }}</dd></div>
+<div><dt>Category</dt><dd>{{ category_cell(write.category.value, write.category.new, write.category.name, write.category.sub) }}</dd></div>
+<div><dt>Description</dt><dd>{{ write.description }}</dd></div>
+<div><dt>Payee</dt><dd>{{ write.payee }}</dd></div>
+<div><dt>Account</dt><dd>{{ account_cell(write.account.value, write.account.name) }}</dd></div>
+{%- endmacro %}
+
+{# The failed write preview on a dead-letter pane: from the stored transaction. #}
+{% macro failed_write(write) -%}
+<div class="big"><dt>Amount</dt><dd>{{ write.amount }}<span class="sub">{{ write.amount_sub }}</span></dd></div>
+<div><dt>Date</dt><dd>{{ write.date }}</dd></div>
+<div><dt>Account</dt><dd>{{ write.account }}</dd></div>
+<div><dt>Description</dt><dd>{{ write.description }}</dd></div>
+<div><dt>Payee</dt><dd>{{ write.payee }}</dd></div>
+<div><dt>Category</dt><dd>{{ write.category }}</dd></div>
+{%- endmacro %}
+
+{# The dead-letter action bar: what Retry and Discard do (#19). #}
+{% macro dead_letter_bar(kind) -%}
+{%- if kind == "write" -%}
+<b>Retry</b> runs the write job again. <b>Discard</b> takes it off this list; nothing goes to Securo.
+{%- else -%}
+<b>Retry</b> runs the parse job again: the SMS rules first, then the LLM. <b>Discard</b> takes it off this list; nothing goes to Securo.
+{%- endif -%}
+{%- endmacro %}
+
+{# The 401 line, with the link to the token row while the episode stands. #}
+{% macro token_refused(active) -%}
+Securo refused the token. Not retried.{% if active %} <a href="/?item=token">Securo token expired</a>.{% endif %}
+{%- endmacro %}

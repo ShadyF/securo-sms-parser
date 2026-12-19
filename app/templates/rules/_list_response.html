@@ -1,0 +1,9 @@
+{# Response after a save or a move: the closed list, the bar, and — when a new
+   sender appeared — the sender list so its row shows up. #}
+{% include "rules/_ol.html" %}
+{% import "rules/_macros.html" as bar %}
+{% set bar_open = open_id or is_new %}
+{{ bar.bar(bar_open, is_new, sender, rule_pos, rules | length, error, true) }}
+{% if new_sender %}
+{% include "rules/_senders.html" %}
+{% endif %}

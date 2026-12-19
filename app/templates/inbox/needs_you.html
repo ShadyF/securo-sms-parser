@@ -1,0 +1,19 @@
+{# The Inbox (#18, extended by #19): the queue pane of every
+   waiting kind and the detail pane of one item. Selection arrives as
+   ?item=<key>; the default is the newest waiting row. #}
+{% extends "base.html" %}
+{% block title %}Inbox · Securo SMS{% endblock %}
+{% block body %}
+{% include "inbox/_suggestion_queue.html" %}
+{% if detail_kind == "suggestion" %}
+{% include "inbox/_suggestion_detail.html" %}
+{% elif detail_kind in ("write", "parse") %}
+{% include "inbox/_detail_dead_letter.html" %}
+{% elif detail_kind == "unparsed" %}
+{% include "inbox/_detail_unparsed.html" %}
+{% elif detail_kind == "token" %}
+{% include "inbox/_detail_token.html" %}
+{% else %}
+{% include "inbox/_outcome.html" %}
+{% endif %}
+{% endblock %}

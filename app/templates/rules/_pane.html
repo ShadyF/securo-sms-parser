@@ -1,0 +1,17 @@
+{# The detail pane: sender header with the add action, the ordered list, and the
+   action bar. Swapped whole when a sender is selected or an edit is cancelled. #}
+<section class="pane-det" id="pane-det" aria-label="Rules for {{ sender }}">
+  <header class="dh split">
+    <div>
+      <h2>{{ sender if sender else 'SMS rules' }}</h2>
+      <p>{{ rules | length }} {{ 'rule' if rules | length == 1 else 'rules' }} · checked top to bottom, the first match wins</p>
+    </div>
+    <button class="btn" type="button" hx-get="/rules/new?sender={{ sender }}" hx-target="#rl" hx-swap="outerHTML"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add rule</button>
+  </header>
+  <div class="db">
+    <div class="cols"><span>#</span><span>Regex</span><span>Securo account</span><span>Type</span><span></span></div>
+    {% include "rules/_ol.html" %}
+  </div>
+  {% import "rules/_macros.html" as bar %}
+  {{ bar.bar(open_id or is_new, is_new, sender, rule_pos, rules | length, error, false) }}
+</section>

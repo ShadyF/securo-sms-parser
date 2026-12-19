@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}SMS — Securo SMS{% endblock %}
+{% block body %}
+<div id="panes">
+<section class="pane-list" aria-label="Messages">
+  <header class="lh"><h1>SMS</h1><span class="count">{{ total }}</span></header>
+  <form class="filters" method="get" action="/sms" hx-get="/sms" hx-target="#panes" hx-select="#panes" hx-swap="outerHTML" hx-push-url="true">
+    <label>Sender
+      <select name="sender">
+        <option value="">All senders</option>
+        {% for s in senders %}<option value="{{ s }}"{% if s == sender %} selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Status
+      <select name="status">
+        <option value="">All statuses</option>
+        {% for st in statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if selected %}<input type="hidden" name="sms" value="{{ selected }}">{% endif %}
+  </form>
+  <ul class="rows">
+    {% for message in messages %}
+    <li class="{% if selected == message.id %}sel{% endif %}{% if message.status == 'duplicate' %} dim{% endif %}" data-id="{{ message.id }}">
+      <a class="row" href="/sms?sms={{ message.id }}{% if sender %}&sender={{ sender }}{% endif %}{% if status %}&status={{ status }}{% endif %}">
+        <i class="s {{ message.tone }}"></i>
+        <span class="nm">{{ message.sender }}</span>
+        <span class="when">{{ message.received_at.strftime("%d %b %H:%M") }} <b class="{{ message.tone }}">{{ message.display }}</b></span>
+      </a>
+    </li>
+    {% else %}
+    <li class="empty">No messages{% if sender or status %} match the filters{% endif %}.</li>
+    {% endfor %}
+  </ul>
+</section>
+<section class="pane-det" aria-label="Message detail">
+  {% include "sms/_detail.html" %}
+</section>
+</div>
+{% endblock %}

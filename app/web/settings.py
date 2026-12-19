@@ -1,0 +1,451 @@
+"""Settings page (#20): the effective configuration with secrets masked
+server-side, the LLM provider status from config only, the Securo token
+expiry decoded without verification, and the notification test.
+
+Read-only: every value comes from the environment at request time; nothing
+here owns pipeline state. The raw secret never reaches the template. URLs
+keep scheme, host, path, and user name and mask only the password or token
+part (approved design). The provider status mirrors config.llm_providers():
+the first configured provider runs, there is no fallback on error, and no
+provider is ever called from this page.
+"""
+
+import base64
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from typing import Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, Request
+from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
+from starlette.responses import RedirectResponse
+
+from app import config
+from app.pipeline import notify
+
+router = APIRouter()
+templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
+
+# Mask shapes from the approved design: a standalone secret and a token-only
+# URL userinfo get eight dots, a password inside a URL gets four. The lock
+# icon marks every masked part.
+SECRET_MASK = "••••••••"
+URL_MASK = "••••"
+LOCK = '<svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>'
+SECRET_MASK_HTML = Markup(f'{LOCK}<span class="msk">{SECRET_MASK}</span>')
+URL_MASK_HTML = Markup(f'{LOCK}<span class="msk">{URL_MASK}</span>')
+
+SECRETS_NOTE = Markup(
+    'Secrets show as <span class="mono">••••••••</span>; they never reach the browser.'
+)
+
+# Amber warning window for the Securo token expiry (owner decision).
+TOKEN_WARN_DAYS = 14
+
+
+def mask_url(value: str) -> Markup:
+    """One URL or comma-separated URLs: scheme, host, path, and user name
+    stay; the password or token part is masked. Fail closed: a URL that
+    cannot be parsed is fully masked, never shown raw."""
+    out = []
+    for url in (u.strip() for u in value.split(",") if u.strip()):
+        out.append(_mask_one(url))
+    return Markup(", ".join(str(part) for part in out))
+
+
+def _mask_one(url: str) -> Markup:
+    head, sep, tail = url.partition("://")
+    if not sep:
+        return SECRET_MASK_HTML
+    # The authority ends at the first path, query, or fragment marker.
+    cut = len(tail)
+    for ch in "/?#":
+        index = tail.find(ch)
+        if index != -1:
+            cut = min(cut, index)
+    authority, rest = tail[:cut], tail[cut:]
+    if "@" not in authority:
+        return Markup(escape(url))
+    userinfo, _, hostinfo = authority.rpartition("@")
+    if ":" in userinfo:
+        # user:password — keep the user name, mask the password.
+        masked = Markup(escape(userinfo.partition(":")[0])) + ":" + URL_MASK_HTML + escape("@")
+    else:
+        # A bare userinfo is the credential itself (the ntfy token): mask all.
+        masked = SECRET_MASK_HTML + escape("@")
+    return Markup(escape(head)) + "://" + masked + escape(hostinfo) + escape(rest)
+
+
+def _looks_like_jwt(token: str) -> bool:
+    return len(token.split(".")) == 3
+
+
+def jwt_expiry(token: str) -> Optional[datetime]:
+    """The JWT exp claim decoded server-side, without verifying the signature
+    (owner decision). None when the token is not a JWT or carries no usable
+    exp: the page then shows plain state, never a crash."""
+    if not _looks_like_jwt(token):
+        return None
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+        return datetime.fromtimestamp(float(claims["exp"]), timezone.utc)
+    except (ValueError, TypeError, KeyError, OverflowError, OSError):
+        return None
+
+
+def token_expiry(token: str) -> Optional[dict]:
+    """The expiry facts for the token row and the index: {"exp", "days",
+    "tone", "text"}, or None when no exp claim is readable. Amber under
+    TOKEN_WARN_DAYS; expired reads expired."""
+    exp = jwt_expiry(token)
+    if exp is None:
+        return None
+    delta = exp - datetime.now(timezone.utc)
+    days = delta.days  # full days remaining, floored
+    if days < 0:
+        # Expired: count the full days elapsed, truncated toward zero.
+        ago = int(-delta.total_seconds() // 86400)
+        return {
+            "exp": exp,
+            "days": days,
+            "tone": "bad",
+            "text": f"expired {ago} day{'s' if ago != 1 else ''} ago",
+        }
+    if days == 0:
+        text = f"expires {exp:%d %b %Y} · today"
+    else:
+        text = f"expires {exp:%d %b %Y} · in {days} day{'s' if days != 1 else ''}"
+    return {"exp": exp, "days": days, "tone": "amb" if days < TOKEN_WARN_DAYS else "", "text": text}
+
+
+def _spec_vars(spec: dict) -> list:
+    """The spec's variables as settings rows: base URL first when it comes
+    from an env var, then key (a secret) and model. A fixed base URL has no
+    row here; the card adds it when configured."""
+    rows = []
+    if spec["base_url_var"]:
+        rows.append((spec["base_url_var"], False))
+    rows.append((spec["key_var"], True))
+    rows.append((spec["model_var"], False))
+    return rows
+
+
+def _provider_cards() -> list:
+    """The chain as cards, rendered from config.LLM_PROVIDERS so the page and
+    the worker read one spec. The first configured provider is active (jobs.py
+    uses providers[0]); the others are standby; an unconfigured card names
+    what is missing. Configured state comes from config.llm_providers() so
+    the page and the worker agree; the variable list only feeds the rows."""
+    configured_names = {p["name"] for p in config.llm_providers()}
+    cards = []
+    active_found = False
+    for spec in config.LLM_PROVIDERS:
+        rows = []
+        missing = []
+        for name, secret in _spec_vars(spec):
+            value = os.environ.get(name, "")
+            if value:
+                rows.append(
+                    {
+                        "name": name,
+                        "value": SECRET_MASK_HTML if secret else escape(value),
+                        "why": "set",
+                        "why_tone": "",
+                        "none": False,
+                    }
+                )
+            else:
+                missing.append(name)
+                rows.append({"name": name, "none": True})
+        configured = spec["name"] in configured_names
+        if configured and spec["base_url_var"] is None:
+            # The base URL is fixed in code, not an env var.
+            rows.append(
+                {
+                    "name": "base URL",
+                    "value": escape(config.OPENROUTER_BASE_URL),
+                    "why": "fixed in code",
+                    "why_tone": "",
+                    "none": False,
+                }
+            )
+        if configured and not active_found:
+            state, role, card_class = "active", "Handles every LLM parse", "on"
+            active_found = True
+        elif configured:
+            state = "standby"
+            card_class = ""
+            prior = [c["label"] for c in cards if c["configured"]]
+            if len(prior) == 1:
+                role = f"Used only if {prior[0]} is not configured"
+            else:
+                role = "Used only if both above are not configured"
+        else:
+            state, card_class = "off", "off"
+            count = len(missing)
+            if count == 1:
+                role = f"Skipped: {missing[0]} is missing"
+            elif count == 2:
+                role = "Skipped: both variables are missing"
+            else:
+                role = "Skipped: all three variables are missing"
+        cards.append(
+            {
+                "label": spec["label"],
+                "state": state,
+                "role": role,
+                "card_class": card_class,
+                "configured": configured,
+                "rows": rows,
+            }
+        )
+    return cards
+
+
+def _kv_row(name: str, value: str, why: str, why_tone: str = "", secret: bool = False, value_html=None) -> dict:
+    """One variable row; an unset value renders as the missing state. value_html
+    overrides the rendered value (masked URLs); it must be Markup."""
+    if value or value_html is not None:
+        return {
+            "name": name,
+            "value": value_html if value_html is not None else (SECRET_MASK_HTML if secret else escape(value)),
+            "why": why,
+            "why_tone": why_tone,
+            "none": False,
+        }
+    return {"name": name, "none": True}
+
+
+def build_view(test: Optional[str] = None, reason: Optional[str] = None) -> dict:
+    """Everything the page renders, read from the environment at request
+    time. test/reason carry the last notification-test result after a plain
+    form post redirected back (?test=sent|failed)."""
+    cards = _provider_cards()
+    active = next((c for c in cards if c["state"] == "active"), None)
+    configured_count = sum(1 for c in cards if c["configured"])
+
+    targets = config.apprise_targets()
+    mcp_url = os.environ.get("SECURO_MCP_URL", "")
+    mcp_token = os.environ.get("SECURO_MCP_TOKEN", "")
+    expiry = token_expiry(mcp_token) if mcp_token else None
+    ingest_token = os.environ.get("INGEST_API_TOKEN", "")
+    db_url = os.environ.get("DATABASE_URL", "")
+    # Redis has a working default in config, so unset still shows a value.
+    redis_url_set = bool(os.environ.get("REDIS_URL", ""))
+    redis_display = config.redis_url()
+    queue_set = bool(os.environ.get("QUEUE", ""))
+    queue_value = os.environ.get("QUEUE") or "default"
+    public_base = os.environ.get("PUBLIC_BASE_URL", "")
+
+    # The section index: one row per section, dot and one-line health.
+    total = len(config.LLM_PROVIDERS)
+    index = []
+    if active is None:
+        index.append(("llm", "LLM providers", "bad", "None configured"))
+    else:
+        index.append(
+            ("llm", "LLM providers", "ok", f"{active['label']} active · {configured_count} of {total} configured")
+        )
+    if not targets:
+        index.append(("notify", "Notifications", "bad", "APPRISE_URLS not set"))
+    else:
+        summary = f"{len(targets)} apprise target{'s' if len(targets) != 1 else ''}"
+        if test == "sent":
+            summary += " · test sent"
+        index.append(("notify", "Notifications", "ok", summary))
+    securo_missing = [
+        name
+        for name, value in (("SECURO_MCP_URL", mcp_url), ("SECURO_MCP_TOKEN", mcp_token))
+        if not value
+    ]
+    if securo_missing:
+        index.append(
+            ("securo", "Securo MCP", "bad", " · ".join(f"{n} not set" for n in securo_missing))
+        )
+    elif expiry and expiry["days"] < 0:
+        index.append(("securo", "Securo MCP", "bad", "token expired"))
+    elif expiry and expiry["days"] < TOKEN_WARN_DAYS:
+        when = "today" if expiry["days"] == 0 else f"in {expiry['days']} days"
+        index.append(("securo", "Securo MCP", "amb", f"token expires {when}"))
+    else:
+        index.append(("securo", "Securo MCP", "ok", "URL and token set"))
+    if not ingest_token:
+        index.append(("ingest", "Ingest API", "bad", "INGEST_API_TOKEN not set"))
+    else:
+        index.append(("ingest", "Ingest API", "ok", "Token set"))
+    # Only DATABASE_URL has no working default: Redis falls back to config.
+    storage_missing = [] if db_url else ["DATABASE_URL"]
+    if storage_missing:
+        index.append(
+            ("storage", "Storage and queue", "bad", " · ".join(f"{n} not set" for n in storage_missing))
+        )
+    else:
+        index.append(
+            (
+                "storage",
+                "Storage and queue",
+                "ok",
+                f"Postgres, Redis, queue {queue_value}" if queue_set else "Postgres, Redis, queue default",
+            )
+        )
+    index = [{"anchor": a, "name": n, "tone": t, "summary": s} for a, n, t, s in index]
+
+    # The header badge: problems are red, a partly configured chain amber,
+    # everything set green (approved design frames 1-3).
+    problems = []
+    if active is None:
+        problems.append("No LLM provider")
+    if not targets:
+        problems.append("notifications off")
+    if not mcp_url:
+        problems.append("Securo MCP URL missing")
+    if not mcp_token:
+        problems.append("Securo MCP token missing")
+    if not ingest_token:
+        problems.append("ingest token missing")
+    if not db_url:
+        problems.append("database URL missing")
+    if problems:
+        count = len(problems)
+        header = {
+            "tone": "bad",
+            "text": f"{count} problem{'s' if count != 1 else ''}",
+            "meta": " · ".join(problems),
+        }
+    elif configured_count < total:
+        count = total - configured_count
+        header = {
+            "tone": "amb",
+            "text": f"{count} provider{'s' if count != 1 else ''} not configured",
+            "meta": SECRETS_NOTE,
+        }
+    else:
+        header = {"tone": "ok", "text": "All variables set", "meta": SECRETS_NOTE}
+
+    # The notification-test result slot: empty until a test runs, or filled
+    # from the query after a plain form post (no JS keeps its result too).
+    result = None
+    if test == "sent":
+        result = {"state": "sent", "targets": len(targets), "sent": len(targets)}
+    elif test == "failed":
+        result = {"state": "failed", "targets": None, "sent": 0, "errors": [reason] if reason else []}
+
+    # The Securo token row: the expiry text replaces the plain "set" state
+    # when an exp claim is readable; a JWT without exp still says JWT.
+    if not mcp_token:
+        token_row = _kv_row("SECURO_MCP_TOKEN", "", "")
+    elif expiry:
+        token_row = {
+            "name": "SECURO_MCP_TOKEN",
+            "value": SECRET_MASK_HTML,
+            "why": expiry["text"],
+            "why_tone": expiry["tone"],
+            "none": False,
+        }
+    elif _looks_like_jwt(mcp_token):
+        token_row = _kv_row("SECURO_MCP_TOKEN", mcp_token, "set · JWT", secret=True)
+    else:
+        token_row = _kv_row("SECURO_MCP_TOKEN", mcp_token, "set", secret=True)
+
+    return {
+        "index": index,
+        "header": header,
+        "providers": cards,
+        "llm_note": active is None,
+        "targets": targets,
+        "public_base_set": bool(public_base),
+        "notify_rows": [
+            _kv_row(
+                "APPRISE_URLS",
+                "",
+                f"{len(targets)} target{'s' if len(targets) != 1 else ''}",
+                value_html=mask_url(",".join(targets)) if targets else None,
+            ),
+            _kv_row("PUBLIC_BASE_URL", public_base, "set")
+            if public_base
+            else _kv_row("PUBLIC_BASE_URL", "", ""),
+        ],
+        "securo_rows": [
+            _kv_row("SECURO_MCP_URL", mcp_url, "set") if mcp_url else _kv_row("SECURO_MCP_URL", "", ""),
+            token_row,
+        ],
+        "ingest_rows": [
+            _kv_row("INGEST_API_TOKEN", ingest_token, "set", secret=True)
+            if ingest_token
+            else _kv_row("INGEST_API_TOKEN", "", ""),
+            {
+                "name": "endpoint",
+                "value": escape("POST /sms-transaction"),
+                "why": "fixed path",
+                "why_tone": "",
+                "none": False,
+            },
+        ],
+        "storage_rows": [
+            _kv_row(
+                "DATABASE_URL",
+                "",
+                "set",
+                value_html=mask_url(db_url) if db_url else None,
+            ),
+            _kv_row(
+                "REDIS_URL",
+                "",
+                "set" if redis_url_set else "default value",
+                value_html=mask_url(redis_display),
+            ),
+            {
+                "name": "QUEUE",
+                "value": escape(queue_value),
+                "why": "set" if queue_set else "default value",
+                "why_tone": "",
+                "none": False,
+            },
+        ],
+        "test": test,
+        "result": result,
+        "now": datetime.now(timezone.utc).strftime("%d %b %Y %H:%M"),
+    }
+
+
+def _htmx(request: Request) -> bool:
+    return "hx-request" in request.headers
+
+
+@router.get("/settings")
+def settings_page(request: Request, test: str | None = None, reason: str | None = None):
+    # The query carries the last test result after a plain form post; values
+    # are read from the env at request time, never stored.
+    return templates.TemplateResponse(
+        request,
+        "settings/index.html",
+        {**build_view(test=test, reason=reason), "nav_active": "settings"},
+    )
+
+
+@router.post("/settings/notify-test")
+def notify_test(request: Request):
+    """Send the test notification and show the result in place: HTMX gets the
+    result fragment, a plain form post redirects to the page (approved
+    design). apprise failures are results, not exceptions; an unexpected
+    error still answers with a failed block."""
+    try:
+        outcome = notify.send_test()
+    except Exception:
+        outcome = {"targets": len(config.apprise_targets()), "sent": 0, "ok": False, "errors": []}
+    result = {**outcome, "state": "sent" if outcome["ok"] else "failed"}
+    if _htmx(request):
+        return templates.TemplateResponse(
+            request,
+            "settings/_nt_result.html",
+            {"result": result, "now": datetime.now(timezone.utc).strftime("%d %b %Y %H:%M")},
+        )
+    location = f"/settings?test={result['state']}"
+    if result["state"] == "failed" and result["errors"]:
+        location += f"&reason={quote(result['errors'][0])}"
+    return RedirectResponse(location, status_code=303)

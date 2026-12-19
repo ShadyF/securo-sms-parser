@@ -11,6 +11,8 @@ x-app: &app
     REDIS_URL: redis://redis:6379/0
     # Dev-only synthetic value; real deployments inject it via SOPS.
     INGEST_API_TOKEN: dev-synthetic-token
+    # IANA timezone for SMS receive dates, e.g. Africa/Cairo; defaults to UTC.
+    LOCAL_TZ: ${LOCAL_TZ:-UTC}
     # APPRISE_URLS and PUBLIC_BASE_URL are injected by the deployment (SOPS);
     # dev compose sends no notifications, so the worker stays silent here.
   depends_on:
@@ -31,6 +33,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    # Come back after a Docker daemon restart like web and worker do;
+    # depends_on only orders `compose up`, so without this the app
+    # restarts alone and crash-loops on "failed to resolve host 'postgres'".
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U securo -d securo"]
       interval: 2s
@@ -39,6 +45,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:

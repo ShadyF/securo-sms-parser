@@ -3,15 +3,36 @@
 Status columns are free text: later tickets add statuses without migrations.
 """
 
+import hashlib
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, Text, func
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    func,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     pass
+
+
+def hash_body(body: str) -> str:
+    """Hex SHA-256 of the SMS text: the Duplicate key (migration 0009)."""
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _default_body_hash(context) -> str:
+    # Fill the hash from the row's own body, so every insert path gets one.
+    return hash_body(context.get_current_parameters()["body"])
 
 
 class Message(Base):
@@ -20,6 +41,8 @@ class Message(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     sender: Mapped[str] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text)
+    # Hex SHA-256 of the body; a matching hash makes a forward a Duplicate.
+    body_hash: Mapped[str] = mapped_column(Text, index=True, default=_default_body_hash)
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -62,11 +85,30 @@ class Write(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     # One write row per message: the Securo delivery record for that SMS.
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), unique=True)
+    # The transaction the parse step stored (#8): a retry resends exactly
+    # this data, so editing a rule later cannot change what a retry writes.
+    # A deleted rule nulls the pointer; the stored transaction still stands.
+    rule_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("rules.id", ondelete="SET NULL")
+    )
+    txn_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    # outflow or inflow; the write job maps it to debit/credit at send time.
+    txn_type: Mapped[Optional[str]] = mapped_column(Text)
+    txn_date: Mapped[Optional[str]] = mapped_column(Text)  # YYYY-MM-DD
+    txn_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 2))
+    txn_currency: Mapped[Optional[str]] = mapped_column(Text)
+    txn_description: Mapped[Optional[str]] = mapped_column(Text)
+    txn_payee: Mapped[Optional[str]] = mapped_column(Text)
+    # The rule's category at parse time, snapshot with the rest (#8).
+    txn_category_id: Mapped[Optional[str]] = mapped_column(Text)
     securo_transaction_id: Mapped[Optional[str]] = mapped_column(Text)
     # pending, succeeded, dead, discarded (owner discard, #19).
     status: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
+    # The failure class (#7): auth | timeout | no_transaction | other. The
+    # queue and token screens query this column instead of scanning text.
+    error_kind: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class LlmParse(Base):
@@ -86,6 +128,8 @@ class LlmParse(Base):
     # Owner marks (#19): "discarded" (dead-lettered parse) or "dismissed"
     # (Unparsed SMS); null while the row is active. Free text, no enum.
     status: Mapped[Optional[str]] = mapped_column(Text)
+    # The failure class (#7): auth | timeout | no_provider | other.
+    error_kind: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

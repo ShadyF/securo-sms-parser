@@ -1,0 +1,5 @@
+{# Save rejected: sections 2-4 re-render with the error on the regex field
+   (validator message word for word); the bar explains the fix. #}
+{% include "playground/_lower.html" %}
+{% import "playground/_bar.html" as pg_bar %}
+{{ pg_bar.bar(body_value, regex_value, sender_value, join_position, save_ok, error, llm_kind_value == 'declined', ' hx-swap-oob="true"') }}

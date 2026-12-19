@@ -6,10 +6,16 @@ deployment (homelab SOPS), never from files in this repo.
 
 import os
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 
 def database_url() -> str:
     return os.environ["DATABASE_URL"]
+
+
+def local_tz() -> ZoneInfo:
+    """The app's local timezone; receive dates are read in it (#6)."""
+    return ZoneInfo(os.environ.get("LOCAL_TZ", "UTC"))
 
 
 def redis_url() -> str:
@@ -38,6 +44,11 @@ def public_base_url() -> Optional[str]:
     return value or None
 
 
+def apprise_targets() -> list:
+    """The configured APPRISE_URLS targets, blanks dropped."""
+    return [u.strip() for u in os.environ.get("APPRISE_URLS", "").split(",") if u.strip()]
+
+
 def securo_mcp_url() -> str:
     return os.environ["SECURO_MCP_URL"]
 
@@ -57,40 +68,59 @@ def _configured(name: str) -> Optional[str]:
     return value if value else None
 
 
+# The provider chain in spec order (#11): one entry per provider, the single
+# source for llm_providers() and the settings cards. base_url_var names the
+# env var carrying the base URL, or None when the base URL is fixed in code
+# (OPENROUTER_BASE_URL, read at call time). The key and model always come
+# from env vars; the key is a secret, the model is not.
+LLM_PROVIDERS = [
+    {
+        "name": "openrouter",
+        "label": "OpenRouter",
+        "base_url_var": None,
+        "key_var": "LLM_OPENROUTER_API_KEY",
+        "model_var": "LLM_OPENROUTER_MODEL",
+    },
+    {
+        "name": "openai",
+        "label": "OpenAI-compatible",
+        "base_url_var": "LLM_OPENAI_BASE_URL",
+        "key_var": "LLM_OPENAI_API_KEY",
+        "model_var": "LLM_OPENAI_MODEL",
+    },
+    {
+        "name": "securo",
+        "label": "Securo endpoint",
+        "base_url_var": "LLM_SECURO_BASE_URL",
+        "key_var": "LLM_SECURO_API_KEY",
+        "model_var": "LLM_SECURO_MODEL",
+    },
+]
+
+
 def llm_providers() -> list[dict]:
     """Configured LLM providers in spec order (#11 chain); first wins."""
     providers = []
 
-    # OpenRouter: key and model only; its base URL is fixed.
-    key = _configured("LLM_OPENROUTER_API_KEY")
-    model = _configured("LLM_OPENROUTER_MODEL")
-    if key and model:
-        providers.append(
-            {
-                "name": "openrouter",
-                "base_url": OPENROUTER_BASE_URL,
-                "api_key": key,
-                "model": model,
-            }
+    # A provider counts as configured when its base URL, key, and model are
+    # all set; the fixed base URL is read at call time so tests can redirect.
+    for spec in LLM_PROVIDERS:
+        base = (
+            OPENROUTER_BASE_URL
+            if spec["base_url_var"] is None
+            else _configured(spec["base_url_var"])
         )
-
-    # OpenAI-compatible: base URL, key, and model all required.
-    base = _configured("LLM_OPENAI_BASE_URL")
-    key = _configured("LLM_OPENAI_API_KEY")
-    model = _configured("LLM_OPENAI_MODEL")
-    if base and key and model:
-        providers.append(
-            {"name": "openai", "base_url": base, "api_key": key, "model": model}
-        )
-
-    # Securo's own LLM endpoint: base URL, key, and model all required.
-    base = _configured("LLM_SECURO_BASE_URL")
-    key = _configured("LLM_SECURO_API_KEY")
-    model = _configured("LLM_SECURO_MODEL")
-    if base and key and model:
-        providers.append(
-            {"name": "securo", "base_url": base, "api_key": key, "model": model}
-        )
+        key = _configured(spec["key_var"])
+        model = _configured(spec["model_var"])
+        if base and key and model:
+            providers.append(
+                {
+                    "name": spec["name"],
+                    "base_url": base,
+                    "api_key": key,
+                    "model": model,
+                }
+            )
 
     return providers
 
