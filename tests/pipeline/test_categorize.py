@@ -195,26 +195,35 @@ def test_parse_job_writes_when_the_category_is_known(db_session, env, monkeypatc
     assert enqueued == [msg.id]
 
 
-def test_switch_off_skips_the_llm_but_keeps_the_memory(db_session, env):
-    categorize.set_llm_enabled(db_session, False)
+def test_switch_off_sets_no_category_not_even_for_a_seen_payee(db_session, env):
+    categorize.set_categorization_enabled(db_session, False)
     db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
     db_session.commit()
 
-    # A remembered payee still gets its category.
+    # A seen payee gets no category, and the LLM is never called.
     known = txn()
     categorize.assign_category(db_session, message(), known)
-    assert known.category_id == "cat-1"
+    assert known.category_id is None
 
-    # A new payee goes out with none, and the LLM is never called.
     new = txn(payee="KIOSK", description="KIOSK")
     categorize.assign_category(db_session, message(), new)
     assert new.category_id is None
     assert env["calls"] == 0
 
 
+def test_switch_off_keeps_the_transfers_category(db_session, env):
+    categorize.set_categorization_enabled(db_session, False)
+    db_session.commit()
+    t = txn(to_account_id="acct-2")
+
+    categorize.assign_category(db_session, message(), t)
+    assert t.category_id == "cat-2"
+    assert env["calls"] == 0
+
+
 def test_switch_defaults_on_and_turns_back_on(db_session):
-    assert categorize.llm_enabled(db_session) is True
-    categorize.set_llm_enabled(db_session, False)
-    assert categorize.llm_enabled(db_session) is False
-    categorize.set_llm_enabled(db_session, True)
-    assert categorize.llm_enabled(db_session) is True
+    assert categorize.categorization_enabled(db_session) is True
+    categorize.set_categorization_enabled(db_session, False)
+    assert categorize.categorization_enabled(db_session) is False
+    categorize.set_categorization_enabled(db_session, True)
+    assert categorize.categorization_enabled(db_session) is True

@@ -72,11 +72,11 @@
       {% else %}
       <form method="post" action="/settings/categorize">
         <div class="nt">
-          <label class="chk"><input type="checkbox" name="llm" value="on" {% if llm_categorize %}checked{% endif %}> Let the LLM pick a category for new payees</label>
+          <label class="chk"><input type="checkbox" name="llm" value="on" {% if llm_categorize %}checked{% endif %}> Let the parser set categories</label>
           <button type="submit" class="btn">Save</button>
         </div>
       </form>
-      <p class="why">{% if llm_categorize %}A payee seen before reuses its remembered category. A new payee costs one LLM call; when nothing fits, the SMS goes to Securo with no category.{% else %}A payee seen before still reuses its remembered category. A new payee goes to Securo with no category, and no LLM call is made.{% endif %} Transfers always take the Transfers category.</p>
+      <p class="why">{% if llm_categorize %}A payee seen before reuses its remembered category. A new payee costs one LLM call; when nothing fits, the SMS goes to Securo with no category.{% else %}No categories are set: payee memory and LLM picks are both off, and every SMS goes to Securo with no category.{% endif %} Transfers always take the Transfers category.</p>
       {% endif %}
     </section>
     <section id="notify">

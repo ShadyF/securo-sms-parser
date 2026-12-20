@@ -3,9 +3,9 @@
 After a rule matches, the SMS gets its category in this order:
 
 1. A transfer never asks: both legs take Securo's "Transfers" category.
-2. The payee memory: a payee the owner or the LLM categorized before.
-3. One LLM call that picks a name from Securo's live category list, when
-   the owner's LLM categorization switch is on (Settings page).
+2. With the categorization switch on (Settings page): the payee memory,
+   a payee categorized before; then one LLM call that picks a name from
+   Securo's live category list. With the switch off, no category is set.
 
 When none of them knows, the SMS is written with no category and the owner
 sets it in Securo (owner decision). Every LLM pick is remembered for the
@@ -25,17 +25,17 @@ from app.securo import lists as securo_lists
 from app.securo.mcp import McpClient, McpError
 
 
-# The app_settings key of the LLM categorization switch; on by default.
+# The app_settings key of the categorization switch; on by default.
 LLM_SWITCH = "llm_categorize"
 
 
-def llm_enabled(session: Session) -> bool:
-    """True unless the owner turned LLM categorization off."""
+def categorization_enabled(session: Session) -> bool:
+    """True unless the owner turned categorization off."""
     row = session.get(AppSetting, LLM_SWITCH)
     return row is None or row.value != "off"
 
 
-def set_llm_enabled(session: Session, enabled: bool) -> None:
+def set_categorization_enabled(session: Session, enabled: bool) -> None:
     """Store the owner's switch; the next parsed SMS follows it."""
     value = "on" if enabled else "off"
     row = session.get(AppSetting, LLM_SWITCH)
@@ -101,6 +101,10 @@ def assign_category(session: Session, message, txn: Transaction) -> None:
         )
         return
 
+    # The switch off sets no categories at all: no payee memory, no LLM.
+    if not categorization_enabled(session):
+        return
+
     # Without the live list no pick can be checked: write with no category.
     if not available:
         return
@@ -109,9 +113,6 @@ def assign_category(session: Session, message, txn: Transaction) -> None:
     # The payee memory answers first; a category deleted in Securo is ignored.
     category_id = remembered(session, txn)
     if category_id not in live:
-        # With the switch off, a new payee goes out with no category.
-        if not llm_enabled(session):
-            return
         category_id = _ask_llm(message, txn, categories)
         if category_id is None:
             return

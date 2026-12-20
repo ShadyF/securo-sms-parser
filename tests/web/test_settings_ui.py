@@ -424,14 +424,15 @@ def test_categorization_switch_turns_off_and_on(client, db_session, database_url
     monkeypatch.setattr(app_db, "_session_factory", None)
     monkeypatch.setattr(settings_ui_module, "read_switch", real_read_switch)
     page = client.get("/settings").text
-    assert "LLM picks new payees" in page  # on by default
+    assert "Categorization on" in page  # on by default
 
     # An unticked checkbox posts nothing: the switch turns off.
     resp = client.post("/settings/categorize", data={}, follow_redirects=False)
     assert resp.status_code == 303
     page = client.get("/settings").text
-    assert "LLM off · payee memory only" in page
+    assert "Categorization off" in page
+    assert "No categories are set" in page
     assert 'name="llm" value="on" checked' not in page
 
     client.post("/settings/categorize", data={"llm": "on"})
-    assert "LLM picks new payees" in client.get("/settings").text
+    assert "Categorization on" in client.get("/settings").text

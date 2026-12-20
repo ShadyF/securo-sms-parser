@@ -265,7 +265,7 @@ def build_view(
                 "categorize",
                 "Categorization",
                 "ok",
-                "LLM picks new payees" if llm_categorize else "LLM off · payee memory only",
+                "Categorization on" if llm_categorize else "Categorization off",
             )
         )
     if not targets:
@@ -436,14 +436,14 @@ def _htmx(request: Request) -> bool:
 
 
 def read_switch() -> Optional[bool]:
-    """The LLM categorization switch, or None when the database is down.
+    """The categorization switch, or None when the database is down.
 
     The page must render without a database: it is where a missing
     DATABASE_URL shows up, so an unreadable switch is reported, not raised.
     """
     try:
         with db_session() as session:
-            return categorize.llm_enabled(session)
+            return categorize.categorization_enabled(session)
     except Exception:
         return None
 
@@ -465,9 +465,9 @@ def settings_page(request: Request, test: str | None = None, reason: str | None 
 
 @router.post("/settings/categorize")
 def categorize_switch(request: Request, llm: str = Form(default="")):
-    """Flip LLM categorization; an unticked checkbox posts nothing, so off."""
+    """Flip categorization; an unticked checkbox posts nothing, so off."""
     with db_session() as session:
-        categorize.set_llm_enabled(session, llm == "on")
+        categorize.set_categorization_enabled(session, llm == "on")
     return RedirectResponse("/settings#categorize", status_code=303)
 
 
