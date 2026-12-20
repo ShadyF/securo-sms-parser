@@ -1,3 +1,10 @@
+## [1.6.1](https://github.com/ShadyF/securo-sms-parser/compare/v1.6.0...v1.6.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **categorize:** switch off also disables payee memory ([d081341](https://github.com/ShadyF/securo-sms-parser/commit/d08134134edd88cdb79ba483c1c6a9aa06a8f39bfef7e63154a680c5c718f4bd))
+
 # [1.6.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.5.0...v1.6.0) (2026-12-19)
 
 
