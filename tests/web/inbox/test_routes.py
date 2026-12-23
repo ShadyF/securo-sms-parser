@@ -364,7 +364,7 @@ def test_approve_twice_reports_the_recorded_decision(client, db_session, parses)
 @pytest.fixture
 def stub_llm(monkeypatch):
     """Stub OpenAI-compatible provider; the only LLM provider configured."""
-    for name in ("LLM_OPENROUTER_API_KEY", "LLM_SECURO_API_KEY"):
+    for name in ("LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL"):
         monkeypatch.delenv(name, raising=False)
     state = StubLlmState()
     thread, server, port = serve_stub(make_stub_llm_app(state))

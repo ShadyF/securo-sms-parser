@@ -32,12 +32,10 @@ ENV = {
     "SECURO_MCP_URL": "https://securo.example.internal/mcp",
     "LLM_OPENROUTER_API_KEY": "or-key-synthetic",
     "LLM_OPENROUTER_MODEL": "example/model-large",
+    "LLM_OPENROUTER_THINKING": "high",
     "LLM_OPENAI_BASE_URL": "https://llm.example.internal/v1",
     "LLM_OPENAI_API_KEY": "oa-key-synthetic",
     "LLM_OPENAI_MODEL": "example/model-small",
-    "LLM_SECURO_BASE_URL": "https://securo.example.internal/llm/v1",
-    "LLM_SECURO_API_KEY": "securo-llm-key-synthetic",
-    "LLM_SECURO_MODEL": "example/model-mini",
     "APPRISE_URLS": "ntfys://ntfy-token-synthetic@ntfy.example.internal/securo-sms",
     "PUBLIC_BASE_URL": "https://sms.example.internal",
 }
@@ -47,7 +45,6 @@ SECRET_VALUES = [
     "ingest-synthetic-token",
     "or-key-synthetic",
     "oa-key-synthetic",
-    "securo-llm-key-synthetic",
     "ntfy-token-synthetic",
 ]
 
@@ -70,9 +67,9 @@ def _env(monkeypatch):
     for name in [
         "DATABASE_URL", "REDIS_URL", "QUEUE", "INGEST_API_TOKEN",
         "SECURO_MCP_URL", "SECURO_MCP_TOKEN",
-        "LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL",
+        "LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL", "LLM_OPENROUTER_THINKING",
         "LLM_OPENAI_BASE_URL", "LLM_OPENAI_API_KEY", "LLM_OPENAI_MODEL",
-        "LLM_SECURO_BASE_URL", "LLM_SECURO_API_KEY", "LLM_SECURO_MODEL",
+        "LLM_OPENAI_THINKING",
         "APPRISE_URLS", "PUBLIC_BASE_URL",
     ]:
         monkeypatch.delenv(name, raising=False)
@@ -176,12 +173,15 @@ def test_public_base_url_is_listed(client_text):
 
 def test_all_configured_shows_active_first_and_badge(client_text):
     text = client_text("/settings")
-    assert "OpenRouter active · 3 of 3 configured" in text
+    assert "OpenRouter active · 2 of 2 configured" in text
     assert "All variables set" in text
-    assert text.count("Configured · not used") == 2
+    assert text.count("Configured · not used") == 1
     assert "Handles every LLM parse" in text
     assert "Used only if OpenRouter is not configured" in text
-    assert "Used only if both above are not configured" in text
+    # Thinking rows: OpenRouter set, OpenAI unset but optional, never missing.
+    assert "LLM_OPENROUTER_THINKING" in text
+    assert "LLM_OPENAI_THINKING" in text
+    assert "optional" in text
     # The fixed OpenRouter base URL row.
     assert "https://openrouter.ai/api/v1" in text
     assert "fixed in code" in text
@@ -196,12 +196,12 @@ def test_settings_page_and_llm_providers_read_one_spec(client_text, monkeypatch)
     for spec in app_config.LLM_PROVIDERS:
         assert spec["label"] in text
         positions.append(text.index(spec["label"]))
-        for var in (spec["base_url_var"], spec["key_var"], spec["model_var"]):
+        for var in (spec["base_url_var"], spec["key_var"], spec["model_var"], spec["thinking_var"]):
             if var:
                 assert var in text
     assert positions == sorted(positions)
 
-    # The fixture configures all three: chain order equals spec order and the
+    # The fixture configures both: chain order equals spec order and the
     # first card is the active one.
     assert [p["name"] for p in app_config.llm_providers()] == [
         spec["name"] for spec in app_config.LLM_PROVIDERS
@@ -210,30 +210,23 @@ def test_settings_page_and_llm_providers_read_one_spec(client_text, monkeypatch)
     assert cards[0]["state"] == "active"
     assert cards[0]["label"] == app_config.LLM_PROVIDERS[0]["label"]
 
-    # Drop the first two positions: the active card and llm_providers() move
-    # together to the third.
-    for name in (
-        "LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL",
-        "LLM_OPENAI_BASE_URL", "LLM_OPENAI_API_KEY", "LLM_OPENAI_MODEL",
-    ):
+    # Drop the first position: the active card and llm_providers() move
+    # together to the second.
+    for name in ("LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL"):
         monkeypatch.delenv(name)
-    assert [p["name"] for p in app_config.llm_providers()] == ["securo"]
+    assert [p["name"] for p in app_config.llm_providers()] == ["openai"]
     cards = settings_ui_module.build_view()["providers"]
-    assert [c["state"] for c in cards] == ["off", "off", "active"]
+    assert [c["state"] for c in cards] == ["off", "active"]
 
 
 def test_partial_providers_name_what_is_missing(client_text, monkeypatch):
     monkeypatch.delenv("LLM_OPENROUTER_API_KEY")
     monkeypatch.delenv("LLM_OPENROUTER_MODEL")
-    monkeypatch.delenv("LLM_SECURO_BASE_URL")
-    monkeypatch.delenv("LLM_SECURO_API_KEY")
-    monkeypatch.delenv("LLM_SECURO_MODEL")
     text = client_text("/settings")
     # OpenAI-compatible is the first configured: it is active.
-    assert "OpenAI-compatible active · 1 of 3" in text
+    assert "OpenAI-compatible active · 1 of 2" in text
     assert "Skipped: both variables are missing" in text
-    assert "Skipped: all three variables are missing" in text
-    assert "2 providers not configured" in text
+    assert "1 provider not configured" in text
 
 
 def test_one_missing_variable_is_named(client_text, monkeypatch):
@@ -246,7 +239,6 @@ def test_no_provider_warns_and_stops_the_pipeline_copy(client_text, monkeypatch)
     for name in [
         "LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL",
         "LLM_OPENAI_BASE_URL", "LLM_OPENAI_API_KEY", "LLM_OPENAI_MODEL",
-        "LLM_SECURO_BASE_URL", "LLM_SECURO_API_KEY", "LLM_SECURO_MODEL",
     ]:
         monkeypatch.delenv(name)
     monkeypatch.delenv("APPRISE_URLS")

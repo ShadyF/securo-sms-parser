@@ -70,9 +70,8 @@ def _env(monkeypatch):
         "LLM_OPENAI_BASE_URL",
         "LLM_OPENAI_API_KEY",
         "LLM_OPENAI_MODEL",
-        "LLM_SECURO_BASE_URL",
-        "LLM_SECURO_API_KEY",
-        "LLM_SECURO_MODEL",
+        "LLM_OPENROUTER_THINKING",
+        "LLM_OPENAI_THINKING",
     ):
         monkeypatch.delenv(name, raising=False)
 

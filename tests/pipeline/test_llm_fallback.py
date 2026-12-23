@@ -82,9 +82,8 @@ def stub_llm(monkeypatch):
     for name in (
         "LLM_OPENROUTER_API_KEY",
         "LLM_OPENROUTER_MODEL",
-        "LLM_SECURO_BASE_URL",
-        "LLM_SECURO_API_KEY",
-        "LLM_SECURO_MODEL",
+        "LLM_OPENROUTER_THINKING",
+        "LLM_OPENAI_THINKING",
     ):
         monkeypatch.delenv(name, raising=False)
     yield state
@@ -273,9 +272,6 @@ def test_first_configured_provider_wins(
         monkeypatch.setenv("LLM_OPENAI_BASE_URL", f"http://127.0.0.1:{port_b}/v1")
         monkeypatch.setenv("LLM_OPENAI_API_KEY", "synthetic-key-b")
         monkeypatch.setenv("LLM_OPENAI_MODEL", "stub-model-b")
-        monkeypatch.delenv("LLM_SECURO_BASE_URL", raising=False)
-        monkeypatch.delenv("LLM_SECURO_API_KEY", raising=False)
-        monkeypatch.delenv("LLM_SECURO_MODEL", raising=False)
 
         client, _ = pipeline
         forward_sms(client, TOKEN, BODY)
@@ -294,25 +290,23 @@ def test_first_configured_provider_wins(
 def test_unconfigured_providers_are_skipped(
     pipeline, redis_url, db_session, stub_mcp, monkeypatch
 ):
-    # Only the Securo endpoint is configured; the chain must skip the two
-    # positions before it. An empty env var counts as unconfigured.
+    # Only the OpenAI-compatible position is configured; the chain must skip
+    # OpenRouter. An empty env var counts as unconfigured.
     state = StubLlmState()
     state.responses = [PARSED_JSON]
     thread, server, port = serve_stub(make_stub_llm_app(state))
     try:
-        monkeypatch.setenv("LLM_SECURO_BASE_URL", f"http://127.0.0.1:{port}/v1")
-        monkeypatch.setenv("LLM_SECURO_API_KEY", "synthetic-key")
-        monkeypatch.setenv("LLM_SECURO_MODEL", "stub-model")
+        monkeypatch.setenv("LLM_OPENAI_BASE_URL", f"http://127.0.0.1:{port}/v1")
+        monkeypatch.setenv("LLM_OPENAI_API_KEY", "synthetic-key")
+        monkeypatch.setenv("LLM_OPENAI_MODEL", "stub-model")
         monkeypatch.setenv("LLM_OPENROUTER_API_KEY", "")
         monkeypatch.setenv("LLM_OPENROUTER_MODEL", "some-model")
-        for name in ("LLM_OPENAI_BASE_URL", "LLM_OPENAI_API_KEY", "LLM_OPENAI_MODEL"):
-            monkeypatch.delenv(name, raising=False)
 
         client, _ = pipeline
         forward_sms(client, TOKEN, BODY)
         run_one_job_cycle(redis_url)
 
-        assert db_session.query(LlmParse).one().provider == "securo"
+        assert db_session.query(LlmParse).one().provider == "openai"
         assert len(state.calls) == 1
     finally:
         server.should_exit = True
@@ -365,9 +359,6 @@ def test_no_provider_configured_dead_letters_without_retrying(
         "LLM_OPENAI_BASE_URL",
         "LLM_OPENAI_API_KEY",
         "LLM_OPENAI_MODEL",
-        "LLM_SECURO_BASE_URL",
-        "LLM_SECURO_API_KEY",
-        "LLM_SECURO_MODEL",
     ):
         monkeypatch.delenv(name, raising=False)
 

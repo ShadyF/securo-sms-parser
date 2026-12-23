@@ -32,6 +32,10 @@ _Avoid_: category cache, payee map
 A live account or category list fetched from Securo through MCP and cached in-process for the pickers. A save refuses a stale pick: an id that left the live list.
 _Avoid_: dropdown, lookup table, cache entry
 
+**Thinking**:
+The level of reasoning an LLM provider is asked to use for a parse. Set per provider; unset asks for the provider's own default.
+_Avoid_: reasoning depth, effort
+
 **Token episode**:
 A run of 401 refusals from the expired Securo MCP token. The first 401 starts it and fires the one "Securo token expired" event; every job it stopped waits on it in the Inbox; any successful MCP call lifts it.
 _Avoid_: token flag, token state

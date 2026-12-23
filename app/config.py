@@ -68,11 +68,28 @@ def _configured(name: str) -> Optional[str]:
     return value if value else None
 
 
+# Thinking levels, in increasing effort. "none" asks the provider for no
+# reasoning; unset means the request carries no thinking field at all.
+THINKING_LEVELS = ("none", "low", "medium", "high", "xhigh")
+
+
+def _thinking(name: str) -> Optional[str]:
+    # Blank counts as unset; a set value must name a known level, fail fast.
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    value = raw.lower()
+    if value not in THINKING_LEVELS:
+        raise ValueError(f"{name} must be one of {', '.join(THINKING_LEVELS)}, got {raw!r}")
+    return value
+
+
 # The provider chain in spec order (#11): one entry per provider, the single
 # source for llm_providers() and the settings cards. base_url_var names the
 # env var carrying the base URL, or None when the base URL is fixed in code
 # (OPENROUTER_BASE_URL, read at call time). The key and model always come
-# from env vars; the key is a secret, the model is not.
+# from env vars; the key is a secret, the model is not. thinking_var is
+# optional: unset leaves the request unchanged.
 LLM_PROVIDERS = [
     {
         "name": "openrouter",
@@ -80,6 +97,7 @@ LLM_PROVIDERS = [
         "base_url_var": None,
         "key_var": "LLM_OPENROUTER_API_KEY",
         "model_var": "LLM_OPENROUTER_MODEL",
+        "thinking_var": "LLM_OPENROUTER_THINKING",
     },
     {
         "name": "openai",
@@ -87,13 +105,7 @@ LLM_PROVIDERS = [
         "base_url_var": "LLM_OPENAI_BASE_URL",
         "key_var": "LLM_OPENAI_API_KEY",
         "model_var": "LLM_OPENAI_MODEL",
-    },
-    {
-        "name": "securo",
-        "label": "Securo endpoint",
-        "base_url_var": "LLM_SECURO_BASE_URL",
-        "key_var": "LLM_SECURO_API_KEY",
-        "model_var": "LLM_SECURO_MODEL",
+        "thinking_var": "LLM_OPENAI_THINKING",
     },
 ]
 
@@ -113,12 +125,15 @@ def llm_providers() -> list[dict]:
         key = _configured(spec["key_var"])
         model = _configured(spec["model_var"])
         if base and key and model:
+            # Thinking is validated only for a configured provider, so a
+            # stray value for an unconfigured one cannot break the chain.
             providers.append(
                 {
                     "name": spec["name"],
                     "base_url": base,
                     "api_key": key,
                     "model": model,
+                    "thinking": _thinking(spec["thinking_var"]),
                 }
             )
 

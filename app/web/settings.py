@@ -164,6 +164,19 @@ def _provider_cards() -> list:
             else:
                 missing.append(name)
                 rows.append({"name": name, "none": True})
+
+        # Thinking is optional: show it, but never count it as missing.
+        if spec.get("thinking_var"):
+            thinking = os.environ.get(spec["thinking_var"], "")
+            rows.append(
+                {
+                    "name": spec["thinking_var"],
+                    "value": escape(thinking) if thinking else "not set",
+                    "why": "set" if thinking else "optional",
+                    "why_tone": "",
+                    "none": False,
+                }
+            )
         configured = spec["name"] in configured_names
         if configured and spec["base_url_var"] is None:
             # The base URL is fixed in code, not an env var.

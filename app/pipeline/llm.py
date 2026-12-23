@@ -104,10 +104,21 @@ def chat(provider: dict, messages: list) -> str:
     """One chat-completions call; returns the assistant text."""
     # Every provider in the chain serves the OpenAI-compatible route.
     url = provider["base_url"].rstrip("/") + "/chat/completions"
+    payload = {"model": provider["model"], "messages": messages}
+
+    # Thinking is per-provider: OpenRouter takes the nested reasoning form,
+    # the OpenAI-compatible route takes the flat field. Unset sends nothing.
+    thinking = provider.get("thinking")
+    if thinking:
+        if provider.get("name") == "openrouter":
+            payload["reasoning"] = {"effort": thinking}
+        else:
+            payload["reasoning_effort"] = thinking
+
     try:
         response = httpx.post(
             url,
-            json={"model": provider["model"], "messages": messages},
+            json=payload,
             headers={"Authorization": f"Bearer {provider['api_key']}"},
             timeout=LLM_TIMEOUT,
         )
