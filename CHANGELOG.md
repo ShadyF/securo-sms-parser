@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.7.0...v1.8.0) (2026-12-23)
+
+
+### Features
+
+* **llm:** per-provider thinking env vars, remove Securo LLM provider ([cc36119](https://github.com/ShadyF/securo-sms-parser/commit/cc361199f0bb1d7a8765e540b8c6ca7a7500ca89bd88e2ee3381979cc83b31d2))
+
 # [1.7.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.6.2...v1.7.0) (2026-12-23)
 
 
