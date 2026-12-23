@@ -1,3 +1,10 @@
+## [1.6.2](https://github.com/ShadyF/securo-sms-parser/compare/v1.6.1...v1.6.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **worker:** run rq with scheduler so delayed retries actually run ([1ebce39](https://github.com/ShadyF/securo-sms-parser/commit/1ebce398388a2a8a5a2313d1232cfaaeef055ae4b179152c417099274157ee65))
+
 ## [1.6.1](https://github.com/ShadyF/securo-sms-parser/compare/v1.6.0...v1.6.1) (2026-12-20)
 
 
