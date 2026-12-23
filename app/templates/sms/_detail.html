@@ -28,7 +28,12 @@
   {% endif %}
 
   <h3>Original SMS</h3>
-  <p class="box">{{ detail.body_html }}</p>
+  <div class="smsbox">
+    <button type="button" class="btn" data-copy-body="{{ detail.body | urlencode }}" aria-label="Copy original SMS">
+      <svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span>
+    </button>
+    <p class="box">{{ detail.body_html }}</p>
+  </div>
 
   {# Without a receipt, say why: the parse state replaces the transaction. #}
   {% if not detail.txn %}

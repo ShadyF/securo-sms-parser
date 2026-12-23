@@ -98,6 +98,13 @@ ul { list-style: none; }
 .db h3 { font-size: .8125rem; font-weight: 600; color: var(--mut); margin-top: .75rem; }
 .db h3:first-child { margin-top: 0; }
 .box { background: var(--pan); border: 1px solid var(--line); border-radius: .5rem; padding: .75rem .875rem; font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+/* Original SMS: the copy button owns the top-right strip of the box, so the
+   text starts below it and stays selectable. */
+.smsbox { position: relative; }
+.smsbox .box { padding-top: 2.6rem; }
+.smsbox > .btn { position: absolute; top: .5rem; right: .5rem; z-index: 1; }
+.btn.is-copied { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.btn.is-failed { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 mark { color: inherit; border-radius: .2em; padding: 0 .12em; }
 .m1 { background: var(--m1); } .m2 { background: var(--m2); } .m3 { background: var(--m3); } .m4 { background: var(--m4); } .m5 { background: var(--m5); }
 .rg1 { color: var(--rg1); } .rg2 { color: var(--rg2); } .rg3 { color: var(--rg3); } .rg4 { color: var(--rg4); } .rg5 { color: var(--rg5); }

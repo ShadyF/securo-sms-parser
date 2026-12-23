@@ -122,6 +122,9 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     assert '<li><i style="background:var(--rg1)"></i>amount' in response.text
     # The body carries the same colours as the legend on captured spans.
     assert '<mark class="m1">120.00</mark>' in response.text
+    # The copy button carries the raw body, URL-encoded, for the clipboard.
+    assert 'data-copy-body="pay%20120.00%20to%20CAFETERIA%20on%2017/12/26"' in response.text
+    assert 'aria-label="Copy original SMS"' in response.text
     # The theme toggle lives in the shell.
     assert 'id="theme-toggle"' in response.text
     # The Securo transaction id and delivery status.
