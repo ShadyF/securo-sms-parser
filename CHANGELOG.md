@@ -1,3 +1,10 @@
+# [1.7.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.6.2...v1.7.0) (2026-12-23)
+
+
+### Features
+
+* **sms:** add copy button for original SMS ([2e7fc5a](https://github.com/ShadyF/securo-sms-parser/commit/2e7fc5a52dc0420f60e7c45f65274f4b440e66ec1e75565add9718eadc7351f6))
+
 ## [1.6.2](https://github.com/ShadyF/securo-sms-parser/compare/v1.6.1...v1.6.2) (2026-12-23)
 
 
