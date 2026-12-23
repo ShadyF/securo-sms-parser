@@ -30,7 +30,10 @@ case "$role" in
       echo "worker: migrations not at head ($current); is the web process up?" >&2
       exit 1
     fi
-    exec /app/.venv/bin/rq worker "${QUEUE:-default}"
+    # --with-scheduler promotes jobs scheduled for a delayed retry (the
+    # Retry backoff in jobs.py). Without it, a failed job is scheduled in
+    # Redis and never runs again, so the parse stays at attempt 1 forever.
+    exec /app/.venv/bin/rq worker --with-scheduler "${QUEUE:-default}"
     ;;
   *)
     exec "$@"
