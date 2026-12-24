@@ -1,0 +1,44 @@
+{# PROTOTYPE (#24) switcher: variant arrows plus the key scenario. Only rendered when LEDGER_PROTO=1. #}
+<nav class="proto-switcher" aria-label="Prototype variants">
+  <button type="button" data-proto-prev aria-label="Previous variant">‹</button>
+  <span><b>{{ variant }}</b> · {{ variants[variant] }}</span>
+  <button type="button" data-proto-next aria-label="Next variant">›</button>
+  <span class="proto-keys">
+    {% for key, label in led.scenarios.items() %}
+    <a href="#" data-proto-keys="{{ key }}" class="{{ 'on' if key == led['keys'] }}">{{ label }}</a>
+    {% endfor %}
+  </span>
+  <small>prototype · stub data, no real writes</small>
+</nav>
+<style>
+.proto-switcher { white-space: nowrap; position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 99; display: flex; align-items: center; gap: .6rem; padding: .4rem .8rem; border-radius: 999px; background: #f5d90a; color: #111; font-size: .8125rem; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+.proto-switcher button { background: #111; color: #f5d90a; border: 0; border-radius: 50%; width: 1.6rem; height: 1.6rem; cursor: pointer; font-size: 1rem; }
+.proto-switcher small { opacity: .7; }
+.proto-keys { display: inline-flex; gap: .2rem; border-left: 1px solid rgba(0,0,0,.3); padding-left: .6rem; }
+.proto-keys a { color: #111; text-decoration: none; padding: .1rem .45rem; border-radius: 999px; }
+.proto-keys a.on { background: #111; color: #f5d90a; }
+</style>
+<script>
+(function () {
+  var order = {{ variants.keys() | list | tojson }};
+  function nav(key, value) {
+    var url = new URL(location.href);
+    url.searchParams.set(key, value);
+    location.href = url.toString();
+  }
+  function go(step) {
+    var i = (order.indexOf("{{ variant }}") + step + order.length) % order.length;
+    nav("variant", order[i]);
+  }
+  document.querySelector("[data-proto-prev]").addEventListener("click", function () { go(-1); });
+  document.querySelector("[data-proto-next]").addEventListener("click", function () { go(1); });
+  document.querySelectorAll("[data-proto-keys]").forEach(function (a) {
+    a.addEventListener("click", function (e) { e.preventDefault(); nav("keys", a.dataset.protoKeys); });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowLeft") go(-1);
+    if (e.key === "ArrowRight") go(1);
+  });
+})();
+</script>

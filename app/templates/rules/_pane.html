@@ -9,7 +9,7 @@
     <button class="btn" type="button" hx-get="/rules/new?sender={{ sender }}" hx-target="#rl" hx-swap="outerHTML"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add rule</button>
   </header>
   <div class="db">
-    <div class="cols"><span>#</span><span>Regex</span><span>Securo account</span><span>Type</span><span></span></div>
+    <div class="cols"><span>#</span><span>Regex</span><span>{{ 'Accounts' if proto_variant else 'Securo account' }}</span><span>Type</span><span></span></div>
     {% include "rules/_ol.html" %}
   </div>
   {% import "rules/_macros.html" as bar %}

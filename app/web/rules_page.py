@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 
 from app.securo import lists as securo_lists
+from app.web import ledger_proto
 from app.web.sms_browser import highlight_regex
 from app.db import db_session
 from app.models import Rule
@@ -99,18 +100,26 @@ def group_lines(regex: str) -> list:
 def _base_context(request: Request, session, sender: str | None) -> dict:
     """The shared template contract: senders, the selected sender's rules, the
     account list, and the empty form-state keys every response re-fills."""
-    accounts, available = securo_lists.accounts()
+    # PROTOTYPE (#24): stub Securo list so the editor renders without Securo.
+    if ledger_proto.enabled():
+        accounts, available = ledger_proto.SECURO_ACCOUNTS, True
+    else:
+        accounts, available = securo_lists.accounts()
     names = _account_names(accounts)
     senders = _senders(session)
     original = sender
     if not sender and senders:
         sender = senders[0]["sender"]
+    rules = _rules_for(session, sender, names)
+    if ledger_proto.enabled():
+        ledger_proto.decorate_rules(rules)
     return {
+        **(ledger_proto.editor_context(request, None) if ledger_proto.enabled() else {}),
         "request": request,
         "nav_active": "rules",
         "senders": senders,
         "sender": sender,
-        "rules": _rules_for(session, sender, names),
+        "rules": rules,
         "accounts": accounts,
         "acc_ok": available,
         "total": sum(s["count"] for s in senders),
@@ -167,6 +176,8 @@ def edit_rule_form(request: Request, rule_id: int):
             type_value=rule.type,
             groups=group_lines(rule.regex),
         )
+        if ledger_proto.enabled():
+            ctx.update(ledger_proto.editor_context(request, rule.id))
     return templates.TemplateResponse(request, "rules/_form_response.html", ctx)
 
 
@@ -178,7 +189,12 @@ def save_new_rule(
     account_id: str = Form(default=""),
     rule_type: str = Form(...),
     to_account_id: str = Form(default=""),
+    sure_account_id: str = Form(default=""),
+    sure_to_account_id: str = Form(default=""),
 ):
+    # PROTOTYPE (#24): with only a Sure key the Securo pick is absent; fake one.
+    if ledger_proto.enabled() and not account_id:
+        account_id = ledger_proto.SECURO_ACCOUNTS[0]["id"]
     with db_session() as session:
         ctx = _base_context(request, session, sender)
         # Validate and save; a RuleError re-renders the open form with the message.
@@ -191,7 +207,7 @@ def save_new_rule(
                 ctx["accounts"], ctx["acc_ok"], to_account_id
             ):
                 raise RuleError("Destination account no longer exists in Securo's list.")
-            create_rule(
+            created = create_rule(
                 session,
                 sender=sender,
                 regex=regex,
@@ -210,14 +226,22 @@ def save_new_rule(
                 groups=group_lines(regex),
                 error=str(exc),
                 hint=exc.hint,
+                sure_value=sure_account_id,
+                sure_to_value=sure_to_account_id,
                 join_position=len(ctx["rules"]) + 1,
             )
             return templates.TemplateResponse(
                 request, "rules/_list_response.html", ctx, status_code=422
             )
+        # PROTOTYPE (#24): keep the Sure picks in memory only.
+        if ledger_proto.enabled():
+            session.flush()
+            ledger_proto.SURE_PICKS[created.id] = (sure_account_id, sure_to_account_id)
         # Rebuild the list and sender counts so the saved rule and any new
         # sender row appear in the list pane.
         ctx["rules"] = _rules_for(session, sender, _account_names(ctx["accounts"]))
+        if ledger_proto.enabled():
+            ledger_proto.decorate_rules(ctx["rules"])
         ctx["senders"] = _senders(session)
         ctx["total"] = sum(s["count"] for s in ctx["senders"])
         ctx["sender"] = sender
@@ -235,7 +259,12 @@ def save_edit_rule(
     account_id: str = Form(default=""),
     rule_type: str = Form(...),
     to_account_id: str = Form(default=""),
+    sure_account_id: str = Form(default=""),
+    sure_to_account_id: str = Form(default=""),
 ):
+    # PROTOTYPE (#24): with only a Sure key the Securo pick is absent; fake one.
+    if ledger_proto.enabled() and not account_id:
+        account_id = ledger_proto.SECURO_ACCOUNTS[0]["id"]
     with db_session() as session:
         rule = session.get(Rule, rule_id)
         if rule is None:
@@ -273,12 +302,19 @@ def save_edit_rule(
                 groups=group_lines(regex),
                 error=str(exc),
                 hint=exc.hint,
+                sure_value=sure_account_id,
+                sure_to_value=sure_to_account_id,
             )
             return templates.TemplateResponse(
                 request, "rules/_list_response.html", ctx, status_code=422
             )
+        # PROTOTYPE (#24): keep the Sure picks in memory only.
+        if ledger_proto.enabled():
+            ledger_proto.SURE_PICKS[rule_id] = (sure_account_id, sure_to_account_id)
         # Rebuild the list for the (possibly moved) sender.
         ctx["rules"] = _rules_for(session, rule.sender, _account_names(ctx["accounts"]))
+        if ledger_proto.enabled():
+            ledger_proto.decorate_rules(ctx["rules"])
     return templates.TemplateResponse(request, "rules/_list_response.html", ctx)
 
 

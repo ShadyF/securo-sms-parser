@@ -55,6 +55,9 @@ app.include_router(rules_page_router)
 app.include_router(suggestions_router)
 app.include_router(playground_router)
 app.include_router(settings_router)
+# PROTOTYPE (#24): stub active-ledger switch; delete with the branch.
+from app.web.ledger_proto import router as ledger_proto_router  # noqa: E402
+app.include_router(ledger_proto_router)
 class RevalidatedStaticFiles(StaticFiles):
     """Static files the browser must revalidate on every load.
 

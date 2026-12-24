@@ -5,13 +5,20 @@
   <header class="lh"><h1>Settings</h1></header>
   <p class="lh-sub">Effective configuration · read-only except categorization</p>
   <ul class="rows">
-    {% for row in index %}
+    {% if proto and proto.variant %}{# PROTOTYPE (#24) index row #}
+    <li><a class="ix" href="#ledgers">
+      <span class="s {{ 'amb' if proto.rules_missing_sure and proto.led.has.sure else 'ok' }}"></span>
+      <span class="nm">Ledgers</span>
+      <span class="sum">{{ 'Securo' if proto.led.active == 'securo' else 'Sure' }} active{% if proto.led.locked %} · locked{% else %} · both keys set{% endif %}</span>
+    </a></li>
+    {% endif %}
+    {% for row in index %}{% if not (proto and proto.variant and row.anchor == 'securo') %}
     <li><a class="ix" href="#{{ row.anchor }}">
       <span class="s {{ row.tone }}"></span>
       <span class="nm">{{ row.name }}</span>
       <span class="sum {{ row.tone if row.tone != 'ok' else '' }}">{{ row.summary }}</span>
     </a></li>
-    {% endfor %}
+    {% endif %}{% endfor %}
   </ul>
   <div class="src">
     <span>Values come from <b>environment variables</b>.</span>
@@ -27,6 +34,7 @@
     </div>
   </header>
   <div class="db">
+    {% if proto and proto.variant %}{% include "proto/_ledgers.html" %}{% endif %}
     <section id="llm">
       <div class="sec"><h3>LLM providers</h3><span>First configured provider wins. Order is fixed by the spec.</span></div>
       {% if llm_note %}
@@ -110,6 +118,7 @@
         <li><b>Suggestion waiting</b><em class="hi">HIGH</em></li><li><b>Dead letter</b><em class="hi">HIGH</em></li><li><b>Token expired</b><em class="hi">HIGH</em></li>
         <li><b>Unparsed SMS</b><em>normal</em></li><li><b>Format variation</b><em>normal</em></li></ul>
     </section>
+    {% if not (proto and proto.variant) %}
     <section id="securo">
       <div class="sec"><h3>Securo MCP</h3><span>Writes and the account and category lists</span></div>
       <ul class="kv">
@@ -125,6 +134,7 @@
         {% endfor %}
       </ul>
     </section>
+    {% endif %}
     <section id="ingest">
       <div class="sec"><h3>Ingest API</h3><span>What Tasker posts to</span></div>
       <ul class="kv">
@@ -170,4 +180,5 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
   }
 });
 </script>
+{% if proto and proto.variant %}{% with variant=proto.variant, variants=proto.variants, led=proto.led %}{% include "proto/_switcher.html" %}{% endwith %}{% endif %}
 {% endblock %}

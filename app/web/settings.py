@@ -466,12 +466,16 @@ def settings_page(request: Request, test: str | None = None, reason: str | None 
     # The query carries the last test result after a plain form post; values
     # are read from the env at request time, the switch from the database.
     llm_categorize = read_switch()
+    # PROTOTYPE (#24): ?variant=A|B|C adds the ledger section when LEDGER_PROTO=1.
+    from app.web import ledger_proto
+    proto = ledger_proto.settings_context(request) if ledger_proto.enabled() else {}
     return templates.TemplateResponse(
         request,
         "settings/index.html",
         {
             **build_view(test=test, reason=reason, llm_categorize=llm_categorize),
             "nav_active": "settings",
+            "proto": proto,
         },
     )
 

@@ -1,0 +1,133 @@
+{# PROTOTYPE (#24): one account per ledger in the rule editor, three variants.
+   The active ledger's account is required; the other ledger may stay empty.
+   Sure picks are stub, kept in memory only. #}
+{% set names = {'securo': 'Securo', 'sure': 'Sure'} %}
+{% set order = [led.active, 'sure' if led.active == 'securo' else 'securo'] %}
+{% set is_xfer = to_value or sure_to_value %}
+{% macro pick(key, field, value, dest=false) -%}
+{% set opts = accounts if key == 'securo' else sure_accounts %}
+{% set fname = (('to_account_id' if dest else 'account_id') if key == 'securo' else ('sure_to_account_id' if dest else 'sure_account_id')) %}
+<select class="inp{{ ' px-dest' if dest }}" name="{{ fname }}" {% if dest and not is_xfer %}disabled{% endif %}
+  onchange="pxSync(this)">
+  {% if key != led.active %}<option value="">— no {{ names[key] }} account —</option>{% endif %}
+  {% for a in opts %}
+  <option value="{{ a['id'] }}" {% if a['id'] == value %}selected{% endif %}>{{ a['name'] }}</option>
+  {% endfor %}
+</select>
+{%- endmacro %}
+{% macro xfer_toggle() -%}
+<label class="chk"><input type="checkbox" name="is_transfer" value="1" {% if is_xfer %}checked{% endif %} onchange="pxXfer(this)"> Transfer to another account</label>
+{%- endmacro %}
+{% macro val(key, dest=false) -%}{{ (to_value if dest else account_value) if key == 'securo' else (sure_to_value if dest else sure_value) }}{%- endmacro %}
+
+<div class="px-acc px-{{ proto_variant }}{{ ' xfer' if is_xfer }}">
+{% if proto_variant == 'A' %}
+  {# A: side-by-side pickers, the destination row appears under them. #}
+  <div class="px-pair">
+    {% for key in order %}{% if led.has[key] %}
+    <label class="fld"><span>{{ names[key] }} account{% if key == led.active %} <em class="px-tag">active</em>{% endif %}</span>
+      {{ pick(key, 'acc', val(key)) }}
+      <span class="hint px-why" data-ledger="{{ key }}">{% if key == led.active %}Required: new SMS go here{% else %}Optional: empty means {{ names[key] }} writes are refused{% endif %}</span>
+    </label>
+    {% endif %}{% endfor %}
+  </div>
+  {{ xfer_toggle() }}
+  <div class="px-pair px-xrow">
+    {% for key in order %}{% if led.has[key] %}
+    <label class="fld"><span>{{ names[key] }} destination</span>{{ pick(key, 'to', val(key, true), true) }}</label>
+    {% endif %}{% endfor %}
+  </div>
+
+{% elif proto_variant == 'B' %}
+  {# B: a ledger × role grid; each row says what happens for that ledger. #}
+  <div class="px-gridhead">{{ xfer_toggle() }}</div>
+  <table class="px-grid">
+    <thead><tr><th>Ledger</th><th>Account</th><th class="px-xcol">Destination</th><th>Effect</th></tr></thead>
+    <tbody>
+    {% for key in order %}
+      {% if led.has[key] %}
+      <tr data-ledger="{{ key }}">
+        <th>{{ names[key] }}{% if key == led.active %} <em class="px-tag">active</em>{% endif %}</th>
+        <td>{{ pick(key, 'acc', val(key)) }}</td>
+        <td class="px-xcol">{{ pick(key, 'to', val(key, true), true) }}</td>
+        <td class="px-eff"></td>
+      </tr>
+      {% else %}
+      <tr class="px-nokey"><th>{{ names[key] }}</th><td colspan="3">No key set · add {{ 'SECURO_MCP_URL and SECURO_MCP_TOKEN' if key == 'securo' else 'SURE_API_URL and SURE_API_KEY' }} to pick an account</td></tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+
+{% else %}
+  {# C: one tab per ledger; the dot says whether that ledger is filled in. #}
+  <div class="px-tabs" role="tablist">
+    {% for key in order %}{% if led.has[key] %}
+    <button type="button" role="tab" class="px-tabbtn{{ ' on' if loop.first }}" data-tab="{{ key }}" onclick="pxTab(this)">
+      <span class="px-dot" data-ledger="{{ key }}"></span>{{ names[key] }}{% if key == led.active %} <em class="px-tag">active</em>{% endif %}</button>
+    {% endif %}{% endfor %}
+    <span class="px-tabsp"></span>{{ xfer_toggle() }}
+  </div>
+  {% for key in order %}{% if led.has[key] %}
+  <div class="px-panel" data-panel="{{ key }}" {% if not loop.first %}hidden{% endif %}>
+    <label class="fld"><span>Account</span>{{ pick(key, 'acc', val(key)) }}</label>
+    <label class="fld px-xrow"><span>Destination account</span>{{ pick(key, 'to', val(key, true), true) }}</label>
+    <p class="hint px-why" data-ledger="{{ key }}"></p>
+  </div>
+  {% endif %}{% endfor %}
+{% endif %}
+</div>
+<style>
+.px-acc { display: grid; gap: .6rem; margin-top: .2rem; }
+.px-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
+.px-acc:not(.xfer) .px-xrow, .px-acc:not(.xfer) .px-xcol { display: none; }
+.px-tag { font-style: normal; font-size: .6875rem; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: 999px; padding: 0 .4rem; margin-left: .3rem; }
+.px-why.amb { color: var(--amb); }
+.px-grid { width: 100%; border-collapse: collapse; font-size: .8125rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); }
+.px-grid th, .px-grid td { padding: .45rem .6rem; text-align: left; vertical-align: middle; }
+.px-grid thead th { color: var(--mut); font-weight: 500; font-size: .75rem; border-bottom: 1px solid var(--line); }
+.px-grid tbody tr + tr > * { border-top: 1px solid var(--line); }
+.px-grid tbody th { font-weight: 600; white-space: nowrap; }
+.px-eff { color: var(--mut); font-size: .75rem; }
+.px-eff.amb { color: var(--amb); }
+.px-nokey td, .px-nokey th { color: var(--mut); font-style: italic; }
+.px-tabs { display: flex; align-items: center; gap: .3rem; border-bottom: 1px solid var(--line); }
+.px-tabbtn { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--mut); padding: .4rem .7rem; cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; font: inherit; font-size: .8125rem; }
+.px-tabbtn.on { color: var(--tx); border-bottom-color: var(--tx); }
+.px-tabsp { flex: 1; }
+.px-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--ok); }
+.px-dot.amb { background: var(--amb); }
+.px-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; padding-top: .3rem; }
+.px-panel .px-why { grid-column: 1 / -1; }
+</style>
+<script>
+/* PROTOTYPE: transfer toggle, tabs, and the per-ledger "what happens" text. */
+window.pxXfer = function (box) {
+  var root = box.closest(".px-acc");
+  root.classList.toggle("xfer", box.checked);
+  root.querySelectorAll(".px-dest").forEach(function (s) { s.disabled = !box.checked; });
+  pxSync(box);
+};
+window.pxTab = function (btn) {
+  var root = btn.closest(".px-acc");
+  root.querySelectorAll(".px-tabbtn").forEach(function (b) { b.classList.toggle("on", b === btn); });
+  root.querySelectorAll(".px-panel").forEach(function (p) { p.hidden = p.dataset.panel !== btn.dataset.tab; });
+};
+window.pxSync = function (el) {
+  var root = el.closest(".px-acc"), active = "{{ led.active }}";
+  var label = { securo: "Securo", sure: "Sure" };
+  ["securo", "sure"].forEach(function (key) {
+    var acc = root.querySelector('[name="' + (key === "securo" ? "account_id" : "sure_account_id") + '"]');
+    if (!acc) return;
+    var empty = !acc.value, text, warn = false;
+    if (key === active) text = "Required: every new SMS from this rule is written here";
+    else if (empty) { text = "No " + label[key] + " account: " + label[key] + " writes for this rule are refused"; warn = true; }
+    else text = "Manual and bulk writes to " + label[key] + " use this account";
+    root.querySelectorAll('.px-why[data-ledger="' + key + '"], tr[data-ledger="' + key + '"] .px-eff').forEach(function (n) {
+      n.textContent = text; n.classList.toggle("amb", warn);
+    });
+    root.querySelectorAll('.px-dot[data-ledger="' + key + '"]').forEach(function (n) { n.classList.toggle("amb", warn); });
+  });
+};
+pxSync(document.querySelector(".px-acc").firstElementChild || document.querySelector(".px-acc"));
+</script>

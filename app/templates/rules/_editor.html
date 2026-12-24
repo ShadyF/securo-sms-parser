@@ -39,6 +39,7 @@
         <input class="inp" name="sender" value="{{ sender_value }}">
         <span class="hint">Changing the sender moves the rule to the end of that sender's list.</span>
       </label>
+      {% if not proto_variant %}
       <label class="fld"><span>Securo account</span>
         {% if acc_ok %}
         <select class="inp" name="account_id">
@@ -56,6 +57,7 @@
         </div>
         {% endif %}
       </label>
+      {% endif %}
       <div class="fld"><span>Type</span>
         <div class="seg" role="radiogroup">
           <label>
@@ -67,6 +69,7 @@
         </div>
       </div>
     </div>
-    {{ transfer_field(accounts, acc_ok, to_value) }}
+    {% if proto_variant %}{% include "proto/_accounts.html" %}{# PROTOTYPE (#24) #}
+    {% else %}{{ transfer_field(accounts, acc_ok, to_value) }}{% endif %}
   </form>
 </li>

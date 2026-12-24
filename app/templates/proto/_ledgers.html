@@ -1,0 +1,142 @@
+{# PROTOTYPE (#24): the Settings ledger section, three variants. Stub data. #}
+{% set led = proto.led %}
+{% set names = {'securo': 'Securo', 'sure': 'Sure'} %}
+{% set other = 'sure' if led.active == 'securo' else 'securo' %}
+{% macro kvrows(rows) -%}
+<ul class="kv">
+  {% for name, value in rows %}
+  <li>
+    <span class="var">{{ name }}</span>
+    {% if not value %}
+    <span class="val none">not set</span><span class="why">—</span>
+    {% elif name.endswith('TOKEN') or name.endswith('KEY') %}
+    <span class="val"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="msk">••••••••</span></span><span class="why">set{% if name == 'SURE_API_KEY' %} · read_write{% endif %}</span>
+    {% else %}
+    <span class="val">{{ value }}</span><span class="why">set</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{%- endmacro %}
+{% macro switch_form(target, label, cls='btn') -%}
+<form method="post" action="/settings/proto-active" class="px-inline">
+  <input type="hidden" name="active" value="{{ target }}">
+  <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+  <button class="{{ cls }}" type="submit">{{ label }}</button>
+</form>
+{%- endmacro %}
+{% macro missing_note() -%}
+{% if led.has.sure and proto.rules_missing_sure %}
+<p class="px-hint amb"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+  {{ proto.rules_missing_sure }} of {{ proto.rule_total }} rules have no Sure account.
+  {% if led.active == 'sure' %}Their SMS go to the Inbox instead of Sure.{% else %}Sure writes for their SMS are refused.{% endif %}
+  <a href="/rules?variant=A&keys={{ led['keys'] }}">Open rules</a></p>
+{% endif %}
+{%- endmacro %}
+
+<section id="ledgers">
+  <div class="sec"><h3>Ledgers</h3><span>Where parsed SMS are written · keys come from env vars</span></div>
+
+{% if proto.variant == 'A' %}
+  {# A: one card per ledger, like the LLM chain; the active card is green. #}
+  <ol class="chain">
+    {% for key in ['securo', 'sure'] %}
+    {% set on = led.active == key %}
+    {% set has = led.has[key] %}
+    <li class="pv {{ 'on' if on else ('' if has else 'off') }}">
+      <div class="pv-h">
+        <span class="n">{{ 'S' if key == 'securo' else 'U' }}</span>
+        <div><b>{{ names[key] }}</b>
+          <small>
+            {% if on and led.locked %}Gets every new SMS · the only ledger with a key, so it stays active
+            {% elif on %}Gets every new SMS automatically
+            {% elif has %}Manual and bulk writes only
+            {% else %}No key · cannot be written{% endif %}
+          </small></div>
+        {% if on %}
+        <span class="badge ok">{% if led.locked %}<svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>{% else %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}Active</span>
+        {% elif has %}
+        {{ switch_form(key, 'Make active') }}
+        {% else %}
+        <span class="badge mut">Not configured</span>
+        {% endif %}
+      </div>
+      {{ kvrows(proto.securo_rows if key == 'securo' else proto.sure_rows) }}
+    </li>
+    {% endfor %}
+  </ol>
+  {{ missing_note() }}
+
+{% elif proto.variant == 'B' %}
+  {# B: the decision first (a segmented switch), the key rows below. #}
+  <div class="nt px-switch">
+    <p><b>New SMS go to</b><br>
+      {% if led.locked %}Only {{ names[led.active] }} has a key, so the switch is locked.
+      {% else %}The other ledger still takes manual and bulk writes.{% endif %}</p>
+    <form method="post" action="/settings/proto-active" class="seg px-seg" role="radiogroup">
+      <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+      {% for key in ['securo', 'sure'] %}
+      <label class="{{ 'dis' if not led.has[key] or led.locked }}">
+        <input type="radio" name="active" value="{{ key }}" {% if led.active == key %}checked{% endif %}
+          {% if not led.has[key] or led.locked %}disabled{% endif %} onchange="this.form.submit()">
+        {% if led.locked and led.active == key %}<svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>{% endif %}
+        {{ names[key] }}{% if not led.has[key] %} · no key{% endif %}</label>
+      {% endfor %}
+    </form>
+  </div>
+  {{ missing_note() }}
+  <h4 class="px-h4">Securo <span>MCP · writes and account, category lists</span></h4>
+  {{ kvrows(proto.securo_rows) }}
+  <h4 class="px-h4">Sure <span>REST API · writes and account, category lists</span></h4>
+  {{ kvrows(proto.sure_rows) }}
+
+{% else %}
+  {# C: one compact table; a row per ledger, the active column is a radio. #}
+  <table class="px-tab">
+    <thead><tr><th>Ledger</th><th>Keys</th><th>Lists</th><th>Rules with an account</th><th>New SMS</th></tr></thead>
+    <tbody>
+      {% for key in ['securo', 'sure'] %}
+      {% set has = led.has[key] %}
+      <tr class="{{ 'on' if led.active == key }}{{ ' off' if not has }}">
+        <td><b>{{ names[key] }}</b></td>
+        <td>{% if has %}<span class="badge ok">{{ 'URL + token' if key == 'securo' else 'URL + key' }}</span>{% else %}<span class="badge mut">not set</span>{% endif %}</td>
+        <td>{% if has %}{{ proto.accounts_count[key] }} accounts{% else %}—{% endif %}</td>
+        <td>{% if not has %}—{% elif key == 'securo' %}{{ proto.rule_total }} of {{ proto.rule_total }}{% else %}
+          <span class="{{ 'amb' if proto.rules_missing_sure }}">{{ proto.rule_total - proto.rules_missing_sure }} of {{ proto.rule_total }}</span>{% endif %}</td>
+        <td>
+          {% if led.active == key %}
+          <span class="badge ok">{% if led.locked %}<svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Active · only key{% else %}<svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Active{% endif %}</span>
+          {% elif has %}{{ switch_form(key, 'Make active', 'btn sm') }}
+          {% else %}<span class="mut">needs a key</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {{ missing_note() }}
+  <details class="px-det"><summary>Environment variables</summary>
+    {{ kvrows(proto.securo_rows + proto.sure_rows) }}
+  </details>
+{% endif %}
+</section>
+<style>
+.px-inline { display: inline; }
+.px-hint { display: flex; gap: .4rem; align-items: center; font-size: .8125rem; color: var(--mut); margin-top: .4rem; }
+.px-hint.amb, .px-hint.amb .i { color: var(--amb); }
+.px-hint a { color: inherit; text-decoration: underline; }
+.px-switch { justify-content: space-between; }
+.px-seg label { cursor: pointer; font-size: .9rem; padding: .45rem 1rem; }
+.px-seg label.dis { opacity: .5; cursor: not-allowed; }
+.px-h4 { margin: .9rem 0 .35rem; font-size: .8125rem; font-weight: 600; }
+.px-h4 span { color: var(--mut); font-weight: 400; margin-left: .4rem; }
+.px-tab { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); font-size: .8125rem; overflow: hidden; }
+.px-tab th { text-align: left; color: var(--mut); font-weight: 500; font-size: .75rem; padding: .45rem .8rem; border-bottom: 1px solid var(--line); }
+.px-tab td { padding: .55rem .8rem; }
+.px-tab tr + tr td { border-top: 1px solid var(--line); }
+.px-tab tr.on td { background: color-mix(in srgb, var(--ok) 6%, var(--pan)); }
+.px-tab tr.off td { color: var(--mut); }
+.px-tab .amb { color: var(--amb); }
+.px-det { margin-top: .6rem; font-size: .8125rem; color: var(--mut); }
+.px-det summary { cursor: pointer; margin-bottom: .4rem; }
+.btn.sm { padding: .15rem .6rem; font-size: .75rem; }
+</style>

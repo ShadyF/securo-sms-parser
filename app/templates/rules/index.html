@@ -3,4 +3,8 @@
 {% block body %}
 {% include "rules/_senders.html" %}
 {% include "rules/_pane.html" %}
+{% if proto_variant %}{# PROTOTYPE (#24) #}
+<style>.px-acct { display: grid; gap: .1rem; } .px-acct b { font-weight: 600; color: var(--mut); font-size: .6875rem; margin-right: .3rem; } .px-none { color: var(--amb); }</style>
+{% with variant=proto_variant, variants=proto_variants %}{% include "proto/_switcher.html" %}{% endwith %}
+{% endif %}
 {% endblock %}
