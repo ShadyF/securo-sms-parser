@@ -134,7 +134,7 @@
       <div><h2>{{ m.sender }}</h2><p class="mutd">{{ m.received_at.strftime("%d %b %Y %H:%M") }} · #{{ m.id }}</p></div>
       <a class="ib" href="{{ url(sms=None, one=None, ostep=None) }}" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></a>
     </header>
-    {% if m.parse == 'parsed' %}<p class="v4-big amt">{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }}</p><p class="mutd">{{ m.rule.type|capitalize }}{% if m.rule.type == 'outflow' %} at {{ m.payee }}{% endif %} · rule #{{ m.pos }}</p>{% endif %}
+    {% if m.parse == 'parsed' %}<p class="v4-big amt">{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }}</p><p class="mutd">{{ m.rule.type|capitalize }}{% if m.rule.type == 'outflow' %} at {{ m.payee }}{% endif %} · {{ m.parsed_by }}</p>{% endif %}
     <p class="box">{{ m.body }}</p>
     {% for led in [T, other] %}
     {% set name = ledgers[led] %}

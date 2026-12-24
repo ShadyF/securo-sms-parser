@@ -50,7 +50,7 @@
     <ol class="v5-tl">
       <li class="ok"><span class="v5-tn"></span><div><b>Received</b><small>{{ m.received_at.strftime("%d %b %Y %H:%M") }}</small></div></li>
       {% if m.parse == 'parsed' %}
-      <li class="ok"><span class="v5-tn"></span><div><b>Parsed by rule #{{ m.pos }}</b><small>{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }} · {{ m.rule.type }}{% if m.rule.type == 'outflow' %} · {{ m.payee }}{% endif %}</small></div></li>
+      <li class="ok"><span class="v5-tn"></span><div><b>Parsed by {{ m.parsed_by }}</b><small>{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }} · {{ m.rule.type }}{% if m.rule.type == 'outflow' %} · {{ m.payee }}{% endif %}</small></div></li>
       {% elif m.parse == 'duplicate' %}
       <li class="mut"><span class="v5-tn"></span><div><b>Duplicate of SMS #{{ m.dup_of }}</b><small>Stored, not reprocessed. No ledger can take it.</small></div></li>
       {% else %}
@@ -62,7 +62,7 @@
       {% set v = verdict(m, led) %}
       <li class="{{ r.tone }}{{ ' open' if r.state == 'none' }}"><span class="v5-tn"></span><div>
         <b>{% if r.state == 'written' %}Written to {{ name }}{% elif r.state == 'failed' %}{{ name }} write failed{% elif r.state == 'pending' %}{{ name }} write pending{% else %}Not in {{ name }}{% endif %}</b>
-        <small>{% if r.ref %}{{ r.when.strftime("%d %b %Y %H:%M") }} · {{ r.ref }} · {{ m.rule[led] }}{% elif r.error %}{{ r.error }} · {{ r.attempts }} attempts{% elif r.state == 'pending' %}Attempt {{ r.attempts }} in the queue{% elif not m.rule[led] %}Rule #{{ m.pos }} has no {{ name }} account{% else %}Would go to {{ m.rule[led] }}{% endif %}</small>
+        <small>{% if r.ref %}{{ r.when.strftime("%d %b %Y %H:%M") }} · {{ r.ref }} · {{ m.rule[led] }}{% elif r.error %}{{ r.error }} · {{ r.attempts }} attempts{% elif r.state == 'pending' %}Attempt {{ r.attempts }} in the queue{% elif not m.rule[led] %}{{ m.parsed_by }} has no {{ name }} account{% else %}Would go to {{ m.rule[led] }}{% endif %}</small>
         {% if one and one.ledger == led and p.ostep == 'done' %}<p class="okline"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Queued for {{ name }}. Prototype: nothing written.</p>
         {% elif one and one.ledger == led %}<div class="v5-cf"><span>Write this SMS to {{ name }}?</span><a class="btn pri" href="{{ url(one=led, ostep='done') }}">Write</a><a class="btn ghost" href="{{ url(one=None) }}">Cancel</a></div>
         {% elif v[0] == 'write' %}<a class="btn" href="{{ url(one=led) }}">{{ 'Retry' if r.state == 'failed' else 'Write' }} to {{ name }}</a>

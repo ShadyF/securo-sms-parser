@@ -46,16 +46,52 @@ def enabled() -> bool:
 
 # Synthetic rules: (sender, position) -> rule. A missing ledger account makes
 # that ledger refuse the write.
+# Each ledger keeps its own account names, so the same rule can point at
+# differently named accounts in Securo and Sure.
+MONEY = r"(?P<currency>[A-Z]{3}) (?P<amount>[\d,]+\.\d{2})"
 RULES = {
-    ("HARBORBK", 1): {"type": "outflow", "securo": "Harbor Current", "sure": "Harbor Current"},
-    ("HARBORBK", 2): {"type": "inflow", "securo": "Harbor Current", "sure": "Harbor Current"},
-    ("CEDARPAY", 1): {"type": "outflow", "securo": "Cedar Visa", "sure": "Cedar Visa"},
+    ("HARBORBK", 1): {"id": 11, "type": "outflow", "securo": "Harbor Current", "sure": "Harbor Checking",
+                      "regex": r"Card ending (?P<card>\d{4}) charged " + MONEY + r" at (?P<payee>[A-Z0-9 ]+?) on (?P<day>\d{2})/(?P<month>\d{2})\."},
+    ("HARBORBK", 2): {"id": 12, "type": "inflow", "securo": "Harbor Current", "sure": "Harbor Checking",
+                      "regex": r"Salary credit " + MONEY + r" to acct \*\*(?P<acct>\d{4})", "label": "Salary credit"},
+    ("CEDARPAY", 1): {"id": 21, "type": "outflow", "securo": "Cedar Visa", "sure": "Cedar Visa ··88",
+                      "regex": r"You paid " + MONEY + r" to (?P<payee>[A-Z0-9 ]+?)\. Ref (?P<ref>\d+)"},
     # Made after Sure arrived; nobody picked a Securo account for it.
-    ("CEDARPAY", 2): {"type": "inflow", "securo": None, "sure": "Cedar Visa"},
-    ("ORBITCARD", 1): {"type": "outflow", "securo": "Orbit Wallet", "sure": "Orbit Wallet"},
+    ("CEDARPAY", 2): {"id": 22, "type": "inflow", "securo": None, "sure": "Cedar Visa ··88",
+                      "regex": r"Refund " + MONEY + r" from (?P<payee>[A-Z0-9 ]+?) credited"},
+    ("ORBITCARD", 1): {"id": 31, "type": "outflow", "securo": "Orbit Wallet", "sure": "Orbit Wallet",
+                       "regex": r"Purchase " + MONEY + r" at (?P<payee>[A-Z0-9 ]+?) approved"},
     # Older rule; never given a Sure account.
-    ("ORBITCARD", 2): {"type": "inflow", "securo": "Orbit Wallet", "sure": None},
-    ("MERIDIAN", 1): {"type": "transfer", "securo": "Meridian Current", "sure": "Meridian Current"},
+    ("ORBITCARD", 2): {"id": 32, "type": "inflow", "securo": "Orbit Wallet", "sure": None,
+                       "regex": r"Cashback " + MONEY + r" added", "label": "Cashback"},
+    # Transfer rule: this leg on the rule's account, the opposite leg on the destination.
+    ("MERIDIAN", 1): {"id": 41, "type": "transfer", "transfer": True,
+                      "securo": "Meridian Current", "sure": "Meridian Checking",
+                      "to": {"securo": "Meridian Savings", "sure": "Meridian Savings"},
+                      "regex": r"Transfer " + MONEY + r" from Current to Savings", "label": "Transfer to Savings"},
+    # Not a rule: LLM parses of a sender with no rule yet. The accounts come
+    # from the approved suggestion.
+    ("LUMENBANK", None): {"id": None, "type": "outflow", "llm": True, "securo": "Lumen Debit", "sure": "Lumen Debit"},
+}
+
+# Per-ledger category names and where the pick came from (synthetic).
+CATEGORIES = {
+    "GREENLEAF MARKET": ("Groceries", "Food & Groceries", "Payee memory"),
+    "CITY PARKING": ("Transport", "Car & Parking", "Payee memory"),
+    "FUEL STOP 21": ("Fuel", "Car & Parking", "LLM pick"),
+    "NORTHSIDE PHARMACY": ("Health", "Health", "Payee memory"),
+    "BLUE KETTLE CAFE": ("Eating out", "Dining", "LLM pick"),
+    "METRO TRANSIT": ("Transport", "Transit", "Payee memory"),
+    "BOOKNOOK": (None, None, "None: no category fit"),
+    "PIXEL ARCADE": ("Entertainment", "Fun", "LLM pick"),
+    "Salary credit": ("Salary", "Income", "Payee memory"),
+    "Cashback": (None, None, "None: no category fit"),
+    "Transfer to Savings": ("Transfers", "Transfers", "Transfer rule"),
+}
+LLM_INFO = {
+    12: {"provider": "OpenRouter", "suggestion": 7, "verdict": "Format variation"},
+    30: {"provider": "OpenRouter", "suggestion": 4, "verdict": "Format variation"},
+    44: {"provider": "Ollama", "suggestion": None, "verdict": "One-off format, no rule proposed"},
 }
 
 PAYEES = ["GREENLEAF MARKET", "CITY PARKING", "FUEL STOP 21", "NORTHSIDE PHARMACY",
@@ -68,13 +104,17 @@ def _kind(i: int):
         return ["ORBITCARD", "HARBORBK", "CEDARPAY", "ORBITCARD", "HARBORBK"][[5, 19, 33, 47, 58].index(i)], None, "unparsed"
     if i in (8, 26, 41, 54):
         return None, None, "duplicate"
+    if i in LLM_INFO:
+        return "LUMENBANK", None, "parsed"
     cycle = [("HARBORBK", 1), ("CEDARPAY", 1), ("ORBITCARD", 1), ("HARBORBK", 1), ("CEDARPAY", 2),
              ("ORBITCARD", 2), ("MERIDIAN", 1), ("HARBORBK", 2), ("CEDARPAY", 1), ("ORBITCARD", 1), ("HARBORBK", 1)]
     sender, pos = cycle[(i * 7) % len(cycle)]
     return sender, pos, "parsed"
 
 
-def _body(sender: str, pos, i: int, amount: str, payee: str) -> str:
+def _body(sender: str, pos, i: int, amount: str, payee: str, received: datetime) -> str:
+    if sender == "LUMENBANK":
+        return f"Lumen: POS debit {amount} USD | merchant: {payee} | {received:%d-%m} | card x5530"
     if pos is None:
         return {
             "ORBITCARD": "ORBIT: Your December statement is ready. Minimum due USD 120.00 by 28/12.",
@@ -82,7 +122,7 @@ def _body(sender: str, pos, i: int, amount: str, payee: str) -> str:
             "CEDARPAY": "Cedar Pay: Double points on every tap this weekend. Reply STOP to opt out.",
         }[sender]
     return {
-        ("HARBORBK", 1): f"HarborBank: Card ending 4821 charged USD {amount} at {payee}. Avail bal USD 1,{200 + i:03d}.55",
+        ("HARBORBK", 1): f"HarborBank: Card ending 4821 charged USD {amount} at {payee} on {received:%d/%m}. Avail bal USD 1,{200 + i:03d}.55",
         ("HARBORBK", 2): f"HarborBank: Salary credit USD {amount} to acct **7710. Avail bal USD 4,{100 + i:03d}.10",
         ("CEDARPAY", 1): f"Cedar Pay: You paid USD {amount} to {payee}. Ref 88{i:03d}.",
         ("CEDARPAY", 2): f"Cedar Pay: Refund USD {amount} from {payee} credited to your card.",
@@ -118,6 +158,8 @@ def _build():
             amount = "3,200.00"
         if (sender, pos) == ("MERIDIAN", 1):
             amount = "500.00"
+        if sender == "LUMENBANK":
+            amount = "{:,.2f}".format(((i * 977) % 6000) / 100 + 5)
         payee = PAYEES[(i * 3) % len(PAYEES)]
         rows.append({"id": mid, "i": i, "sender": sender, "pos": pos, "parse": parse,
                      "received_at": received, "day": received.date(), "amount": amount, "payee": payee})
@@ -130,8 +172,13 @@ def _build():
 
     for row in rows:
         src = row.get("src", row)
-        row["body"] = _body(src["sender"], src["pos"], src["i"], src["amount"], src["payee"])
+        row["body"] = _body(src["sender"], src["pos"], src["i"], src["amount"], src["payee"], src["received_at"])
         row["rule"] = RULES.get((row["sender"], row["pos"])) if row["parse"] == "parsed" else None
+        if row["rule"] and row["rule"].get("llm"):
+            row["llm"] = LLM_INFO[row["i"]]
+            row["parsed_by"] = "LLM (%s)" % row["llm"]["provider"]
+        elif row["rule"]:
+            row["parsed_by"] = "Rule #%d" % row["pos"]
         if row["parse"] == "parsed":
             securo, sure = _natural_states(row["i"], row["received_at"])
         else:
@@ -187,6 +234,8 @@ def verdict(message, led: str):
     if message["parse"] == "duplicate":
         return "refuse", "Duplicate of an earlier SMS"
     if not message["rule"][led]:
+        if message["rule"].get("llm"):
+            return "refuse", "The LLM parse has no %s account" % name
         return "refuse", "Rule #%d (%s) has no %s account" % (message["pos"], message["sender"], name)
     state = message["state"][led]
     if state == "written":
@@ -209,6 +258,97 @@ def preview(ids, led: str):
         groups[outcome].setdefault(reason, []).append(message)
     counts = {k: sum(len(v) for v in g.values()) for k, g in groups.items()}
     return {"ledger": led, "name": LEDGERS[led], "groups": groups, "counts": counts, "total": sum(counts.values())}
+
+
+def _llm_marks(body: str, fields: list):
+    """Highlight the LLM's extracted values where they occur in the body.
+
+    The LLM returns values, not spans, so each value is found by text search;
+    the slot numbers reuse the regex legend palette.
+    """
+    from markupsafe import Markup, escape
+
+    spans = []
+    legend = []
+    for slot, (name, value) in enumerate(fields, start=1):
+        start = body.find(value)
+        legend.append((name, value, "rg%d" % slot))
+        if start >= 0:
+            spans.append((start, start + len(value), slot))
+    out, last = [], 0
+    for start, end, slot in sorted(spans):
+        out.append(escape(body[last:start]))
+        out.append(Markup('<mark class="m%d">%s</mark>') % (slot, body[start:end]))
+        last = end
+    out.append(escape(body[last:]))
+    return Markup("".join(str(part) for part in out)), legend
+
+
+def explain(message):
+    """How one SMS was parsed: who parsed it, what was extracted, and the
+    transaction each ledger gets. Shared fields are listed once; account and
+    category are per ledger because each ledger has its own lists."""
+    # Lazy import: sms_browser imports this module at load time.
+    from app.web.sms_browser import highlight_body, highlight_regex, regex_legend
+
+    m = message
+    out = {"kind": m["parse"], "legend": [], "body_html": m["body"], "shared": [], "per_ledger": []}
+    if m["parse"] == "duplicate":
+        out.update(kind="duplicate", original=m["dup_of"])
+        return out
+    if m["parse"] == "unparsed":
+        return out
+
+    rule = m["rule"]
+    payee = None
+    date = m["received_at"].strftime("%d %b %Y")
+    date_note = "Receive date"
+    if rule.get("llm"):
+        fields = [("amount", m["amount"]), ("currency", "USD"), ("payee", m["payee"]),
+                  ("date", m["received_at"].strftime("%d-%m")), ("type", "debit → outflow")]
+        out["body_html"], out["legend"] = _llm_marks(m["body"], fields)
+        out["kind"] = "llm"
+        out["llm"] = m["llm"]
+        payee = m["payee"]
+        date_note = "From the SMS (LLM)"
+    else:
+        out["kind"] = "rule"
+        out["rule"] = {
+            "pos": m["pos"], "sender": m["sender"], "type": rule["type"],
+            "transfer": rule.get("transfer", False), "id": rule["id"],
+            "regex_html": highlight_regex(rule["regex"]),
+            # The rules page opens on a sender's ordered rule list; there is
+            # no full-page URL that opens one rule's editor.
+            "url": "/rules?sender=%s" % m["sender"],
+        }
+        out["body_html"] = highlight_body(m["body"], rule["regex"])
+        out["legend"] = regex_legend(rule["regex"], m["body"])
+        names = {name for name, _, _ in out["legend"]}
+        if "payee" in names:
+            payee = m["payee"]
+        if {"day", "month"} <= names:
+            date_note = "day + month groups; year from receive date"
+
+    label = payee or rule.get("label", "")
+    sign = {"outflow": "−", "inflow": "+"}.get(rule["type"], "")
+    out["shared"] = [
+        ("Date", date, date_note),
+        ("Amount", "%s%s" % (sign, m["amount"]), "amount group" if not rule.get("llm") else "LLM"),
+        ("Currency", "USD", "currency group" if not rule.get("llm") else "LLM"),
+        ("Type", "Transfer" if rule.get("transfer") else rule["type"].capitalize(),
+         "Transfer rule" if rule.get("transfer") else ("Rule setting" if not rule.get("llm") else "LLM")),
+        ("Payee", payee or "—", "payee group" if payee and not rule.get("llm") else ("LLM" if payee else "No payee group")),
+        ("Description", label or "—", ("Copied from payee" + ("" if rule.get("llm") else " (no description group)")) if payee else "Rule label"),
+    ]
+
+    cat = CATEGORIES.get(label, (None, None, "None: no category fit"))
+    rows = [("Account", {led: rule[led] for led in LEDGERS})]
+    if rule.get("transfer"):
+        rows.append(("Transfer to", dict(rule["to"])))
+    rows.append(("Category", {"securo": cat[0], "sure": cat[1]}))
+    out["per_ledger"] = [(name, vals, len(set(vals.values())) > 1) for name, vals in rows]
+    out["cat_source"] = cat[2]
+    return out
 
 
 def _matches(message, params, skip=()):
@@ -298,6 +438,7 @@ def render(request: Request, message_id=None):
         "sel": {led: preview(selected_ids, led) for led in LEDGERS},
         "bulk": preview(selected_ids, target) if params["step"] in ("preview", "done") else None,
         "detail": detail,
+        "why": explain(detail) if detail else None,
         "one": preview([detail["id"]], params["one"]) if detail and params["one"] in LEDGERS else None,
         "verdict": verdict,
         "counts": counts,

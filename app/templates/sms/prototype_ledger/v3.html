@@ -127,7 +127,7 @@
       {% if m.parse == 'parsed' %}
       <section class="rcpt">
         <div><p class="rcpt-amt amt">{{ {'outflow': '− ', 'inflow': '+ '}.get(m.rule.type, '') }}USD {{ m.amount }}</p><p class="rcpt-sub">{{ m.payee if m.rule.type == 'outflow' else m.rule.type|capitalize }} · {{ m.received_at.strftime("%d %b %Y") }}</p></div>
-        <dl class="facts"><div><dt>Parsed by</dt><dd>Rule #{{ m.pos }}</dd></div><div><dt>Type</dt><dd>{{ m.rule.type }}</dd></div></dl>
+        <dl class="facts"><div><dt>Parsed by</dt><dd>{{ m.parsed_by }}</dd></div><div><dt>Type</dt><dd>{{ m.rule.type }}</dd></div></dl>
       </section>
       {% endif %}
       <h3>Ledgers</h3>

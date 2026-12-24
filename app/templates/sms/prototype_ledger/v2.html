@@ -60,7 +60,7 @@
     </header>
     <div class="v2-det">
       <h2>{{ m.sender }} <span class="mutd">· {{ m.received_at.strftime("%d %b %Y %H:%M") }}</span></h2>
-      {% if m.parse == 'parsed' %}<p class="v2-amt amt">{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }} <small>{{ m.rule.type }}{% if m.rule.type == 'outflow' %} · {{ m.payee }}{% endif %} · rule #{{ m.pos }}</small></p>{% endif %}
+      {% if m.parse == 'parsed' %}<p class="v2-amt amt">{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }} <small>{{ m.rule.type }}{% if m.rule.type == 'outflow' %} · {{ m.payee }}{% endif %} · {{ m.parsed_by }}</small></p>{% endif %}
       <p class="box">{{ m.body }}</p>
       <h3>Routes</h3>
       <ol class="v2-route">

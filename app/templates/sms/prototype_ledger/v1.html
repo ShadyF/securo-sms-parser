@@ -74,11 +74,83 @@
       {% if open %}
       <tr class="v1-x"><td></td><td colspan="{{ 4 + ledgers|length }}">
         <div class="v1-xg">
-          <div>
-            <h3>Original SMS</h3>
-            <p class="box">{{ m.body }}</p>
-            <p class="mutd v1-meta">#{{ m.id }} · {% if m.parse == 'parsed' %}Parsed by rule #{{ m.pos }} · {{ m.rule.type }} · {{ m.payee if m.rule.type == 'outflow' else '' }}{% elif m.parse == 'duplicate' %}Duplicate of SMS #{{ m.dup_of }}{% else %}No rule matched, LLM could not parse{% endif %}</p>
-          </div>
+          {# Column 1: who parsed it, the SMS with captured spans, the values. #}
+          <section class="v1-parse" aria-label="How this SMS was parsed">
+            <h3>Parsed by</h3>
+            {% if why.kind == 'rule' %}
+            {% set ru = why.rule %}
+            <a class="v1-by" href="{{ ru.url }}" title="Open {{ ru.sender }} rules">
+              <svg class="i" aria-hidden="true"><use href="#i-braces"/></svg>
+              <b>Rule #{{ ru.pos }}</b><span>{{ ru.sender }}</span>
+              <span class="v1-ty">{% if ru.transfer %}Transfer{% else %}{{ ru.type|capitalize }}{% endif %}</span>
+              <svg class="i v1-go" aria-hidden="true"><use href="#i-out"/></svg>
+            </a>
+            {% elif why.kind == 'llm' %}
+            <div class="v1-by llm">
+              <svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>
+              <b>LLM</b><span>{{ why.llm.provider }} · {{ why.llm.verdict }}</span>
+              {% if why.llm.suggestion %}<a class="lnk" href="/suggestions/{{ why.llm.suggestion }}">Suggestion #{{ why.llm.suggestion }}</a>{% else %}<span class="mutd">No rule suggested</span>{% endif %}
+            </div>
+            {% elif why.kind == 'duplicate' %}
+            <div class="v1-by mut">
+              <svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>
+              <b>Not parsed</b><span>Duplicate of SMS #{{ why.original }}</span>
+              <a class="lnk" href="{{ url(sms=why.original, one=None, ostep=None) }}">Open the original</a>
+            </div>
+            {% else %}
+            <div class="v1-by pur">
+              <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+              <b>Unparsed</b><span>No rule matched and the LLM could not parse it</span>
+              <a class="lnk" href="/rules/playground?sender={{ m.sender | urlencode }}&body={{ m.body | urlencode }}">Open in playground</a>
+            </div>
+            {% endif %}
+
+            <div class="smsbox">
+              <button type="button" class="btn" data-copy-body="{{ m.body | urlencode }}" aria-label="Copy original SMS"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
+              <p class="box">{{ why.body_html }}</p>
+            </div>
+
+            {% if why.legend %}
+            <h3>Extracted</h3>
+            <ul class="v1-ext">
+              {% for name, value, tone in why.legend %}<li><i style="background:var(--{{ tone }})"></i><code>{{ name }}</code><b>{{ value }}</b></li>{% endfor %}
+            </ul>
+            {% if why.kind == 'rule' %}
+            <details class="v1-rx"><summary>Rule #{{ why.rule.pos }} regex</summary><pre class="box">{{ why.rule.regex_html }}</pre></details>
+            {% endif %}
+            {% endif %}
+          </section>
+
+          {# Column 2: the transaction the ledgers get. Shared values once;
+             account and category per ledger, since each has its own lists. #}
+          <section class="v1-txn" aria-label="Transaction">
+            <h3>Transaction</h3>
+            {% if why.shared %}
+            <p class="v1-sub">Same in both ledgers</p>
+            <dl class="v1-kv">
+              {% for label, value, note in why.shared %}
+              <div><dt>{{ label }}</dt><dd><span class="{{ 'amt' if label == 'Amount' }}">{{ value }}</span><small>{{ note }}</small></dd></div>
+              {% endfor %}
+            </dl>
+            <p class="v1-sub">Per ledger</p>
+            <table class="v1-pl">
+              <thead><tr><th></th>{% for led, name in ledgers.items() %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+              <tbody>
+                {% for label, vals, differs in why.per_ledger %}
+                <tr class="{{ 'diff' if differs }}">
+                  <th scope="row">{{ label }}{% if differs %}<em>differs</em>{% endif %}</th>
+                  {% for led in ledgers %}
+                  <td>{% if vals[led] %}{{ vals[led] }}{% elif label == 'Account' %}<span class="err">No account: write refused</span>{% else %}<span class="mutd">None</span>{% endif %}</td>
+                  {% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            <p class="v1-src">Category source: <b>{{ why.cat_source }}</b></p>
+            {% else %}
+            <p class="v1-none">{% if why.kind == 'duplicate' %}No transaction: duplicates are stored, never reprocessed.{% else %}No transaction: nothing was extracted.{% endif %}</p>
+            {% endif %}
+          </section>
           <div class="v1-leds">
             <h3>Ledgers</h3>
             {% for led, name in ledgers.items() %}
@@ -172,7 +244,8 @@
   </aside>
   {% endif %}
 </form>
-{# Keep the unfolded row in view after the page reloads. #}
-<script>(function () { var row = document.querySelector(".v1-t tr.open"); if (row) row.scrollIntoView({ block: "center" }); })();</script>
+{# Keep the unfolded row in view after the page reloads; wait for the
+   prototype stylesheet, which makes the table its own scroll box. #}
+<script>window.addEventListener("load", function () { var row = document.querySelector(".v1-t tr.open"); if (row) row.cells[0].scrollIntoView({ block: "start" }); });</script>
 {% include "sms/prototype_ledger/_kit.html" %}
 {% endblock %}
