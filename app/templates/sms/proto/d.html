@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "sms/proto/_macros.html" as p %}
+{% block title %}SMS — prototype D{% endblock %}
+{% block body %}
+{# PROTOTYPE D "Status matrix": a Securo x Sure grid of counts is the filter. Pick a cell, the rows below are that state pair; detail sits in a right column. #}
+{% set label = {'written': 'Written', 'pending': 'Pending', 'failed': 'Failed', 'none': 'Not written'} %}
+{% set cs, cu = (cell.split(':') if cell and ':' in cell else ['*', '*']) %}
+<div id="panes">
+<section class="pd" aria-label="SMS by ledger status">
+  <div class="pd-main">
+    <header class="pd-head">
+      <div><h1>Ledger status</h1><p>{{ all_total }} SMS · Securo is the active ledger. Pick a cell to see its SMS.</p></div>
+      <form class="pd-filters" method="get" action="/sms">
+        <label>Sender <select name="sender" onchange="this.form.submit()"><option value="">All</option>{% for s in senders %}<option value="{{ s }}"{% if s == sender %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+        <label>Status <select name="status" onchange="this.form.submit()"><option value="">All</option>{% for st in statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>{% endfor %}</select></label>
+        <input type="hidden" name="variant" value="D">{% if cell %}<input type="hidden" name="cell" value="{{ cell }}">{% endif %}
+      </form>
+    </header>
+
+    <table class="pd-matrix" aria-label="SMS count by Securo state and Sure state">
+      <thead><tr>
+        <th scope="col" class="pd-corner"><a href="{{ purl(request, cell='', sms='') }}" class="{{ 'on' if not cell }}">All <b>{{ all_total }}</b></a><small>Rows Securo, columns Sure</small></th>
+        {% for b in states %}<th scope="col"><a href="{{ purl(request, cell='*:' ~ b, sms='') }}" class="{{ 'on' if cell == '*:' ~ b }}">Sure {{ label[b] | lower }}</a></th>{% endfor %}
+      </tr></thead>
+      <tbody>
+      {% for a in states %}
+        <tr>
+          <th scope="row"><a href="{{ purl(request, cell=a ~ ':*', sms='') }}" class="{{ 'on' if cell == a ~ ':*' }}">Securo {{ label[a] | lower }}</a></th>
+          {% for b in states %}
+          {% set n = matrix[(a, b)] %}
+          {% set tone = 'ok' if a == 'written' and b == 'written' else 'bad' if 'failed' in (a, b) else 'amb' if 'pending' in (a, b) else 'gap' if 'written' in (a, b) else 'nil' %}
+          {% set hit = (cs in ('*', a)) and (cu in ('*', b)) and cell %}
+          <td class="pd-cell {{ tone }}{% if not n %} zero{% endif %}{% if hit %} on{% endif %}">
+            <a href="{{ purl(request, cell=a ~ ':' ~ b, sms='') }}" aria-label="Securo {{ a }}, Sure {{ b }}: {{ n }} SMS">
+              <b>{{ n }}</b>
+              <small>{% if a == 'written' and b == 'written' %}in both{% elif a == 'none' and b == 'none' %}in neither{% elif tone == 'gap' %}{{ 'needs Sure' if a == 'written' else 'needs Securo' }}{% elif tone == 'bad' %}retry{% elif tone == 'amb' %}in flight{% endif %}</small>
+            </a>
+          </td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="pd-list" data-proto-group="cell">
+      <div class="pd-bar">
+        <label class="pd-all"><input type="checkbox" id="proto-select-all"> Select all {{ total }}</label>
+        <span class="pd-scope">{% if cell %}Securo <b>{{ label[cs] | lower if cs != '*' else 'any' }}</b> · Sure <b>{{ label[cu] | lower if cu != '*' else 'any' }}</b> <a href="{{ purl(request, cell='', sms='') }}">Clear</a>{% else %}Every state pair{% endif %}</span>
+        <span class="proto-selcount">0 selected</span>
+        <button type="button" class="btn proto-bulk-btn" data-bulk-to="securo" disabled>Write to Securo</button>
+        <button type="button" class="btn proto-bulk-btn" data-bulk-to="sure" disabled>Write to Sure</button>
+      </div>
+      <table class="pd-rows">
+        <thead><tr><th class="vh">Select</th><th>Received</th><th>Sender</th><th>Securo</th><th>Sure</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for m in messages %}
+          <tr {{ p.rowdata(m) }} class="{% if selected == m.id %}sel{% endif %}">
+            <td><input type="checkbox" class="proto-check" aria-label="Select SMS {{ m.id }}"></td>
+            <td class="pd-when">{{ m.received_at.strftime("%d %b %H:%M") }}</td>
+            <td><a href="{{ purl(request, sms=m.id) }}">{{ m.sender }}</a> <span class="proto-id">#{{ m.id }}</span>{% if not m.ledger.has_sure_account and not m.ledger.unparsed %} <span class="pd-flag">no Sure account</span>{% endif %}</td>
+            <td>{{ p.mark('Securo', m.ledger.securo) }}</td>
+            <td>{{ p.mark('Sure', m.ledger.sure) }}</td>
+            <td><b class="pd-st {{ m.tone }}">{{ m.display }}</b></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="empty">No SMS in this cell. Pick another cell or clear the filter.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <aside class="pd-det" aria-label="SMS detail">
+    {% if detail %}
+    <header class="dh split"><div><h2>{{ detail.sender }} <span class="proto-id">#{{ detail.id }}</span></h2><p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }}</p></div>
+    <span class="badge {{ tones[detail.display] }}">{{ detail.display }}</span></header>
+    <div class="db">
+      <h3>Write this SMS</h3>{{ p.ledger_cards(detail) }}
+      <h3>Original SMS</h3><p class="box">{{ detail.body_html }}</p>
+    </div>
+    {% else %}<p class="empty">Pick an SMS to see its ledger writes.</p>{% endif %}
+  </aside>
+</section>
+</div>
+{% include "sms/proto/_bulk.html" %}
+{% include "sms/proto/_switcher.html" %}
+{% endblock %}

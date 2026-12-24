@@ -29,3 +29,10 @@
 </div>
 {% endif %}
 {%- endmacro %}
+{# D–F: one mark per ledger state. Shape carries the state, colour backs it up. #}
+{% macro mark(key, st, text=True) -%}
+<span class="pm {{ st }}" title="{{ key }}: {{ st }}"><i aria-hidden="true">{% if st == 'written' %}<svg class="i"><use href="#i-check"/></svg>{% elif st == 'failed' %}<svg class="i"><use href="#i-x"/></svg>{% endif %}</i>{% if text %}<span>{{ st if st != 'none' else 'not written' }}</span>{% else %}<span class="vh">{{ key }} {{ st }}</span>{% endif %}</span>
+{%- endmacro %}
+{% macro rowdata(m) -%}
+data-proto-row data-id="{{ m.id }}" data-sender="{{ m.sender }}" data-securo="{{ m.ledger.securo }}" data-sure="{{ m.ledger.sure }}" data-has-sure="{{ 1 if m.ledger.has_sure_account else 0 }}" data-unparsed="{{ 1 if m.ledger.unparsed else 0 }}"
+{%- endmacro %}

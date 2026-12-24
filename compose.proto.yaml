@@ -5,3 +5,7 @@ services:
       - "127.0.0.1:8091:8000"
     environment:
       SMS_PROTO: "1"
+    # Own image tag so this build never retags the main checkout's :dev image.
+    image: securo-sms-parser:proto-sms
+  worker:
+    image: securo-sms-parser:proto-sms

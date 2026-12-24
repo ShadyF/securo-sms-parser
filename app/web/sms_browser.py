@@ -297,8 +297,9 @@ def sms_page(
     sms: str | None = None,
     variant: str | None = None,
     ledger: str | None = None,
+    cell: str | None = None,
 ):
-    # PROTOTYPE (#25): ?variant=A|B|C only when SMS_PROTO=1; otherwise normal page.
+    # PROTOTYPE (#25): ?variant=A..F only when SMS_PROTO=1; otherwise normal page.
     from app.web import sms_proto
     if sms_proto.enabled() and variant in sms_proto.VARIANTS:
         if sms is not None:
@@ -310,7 +311,7 @@ def sms_page(
             with db_session() as session:
                 rows = list_messages(session, sender, status)
             selected = rows[0]["id"] if rows else None
-        return sms_proto.render_proto(request, sender, status, ledger, selected, variant)
+        return sms_proto.render_proto(request, sender, status, ledger, selected, variant, cell)
     # Selection: ?sms= wins; otherwise the newest listed message.
     if sms is not None:
         try:

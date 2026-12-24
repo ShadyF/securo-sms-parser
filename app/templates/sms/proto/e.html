@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% import "sms/proto/_macros.html" as p %}
+{% block title %}SMS — prototype E{% endblock %}
+{% block body %}
+{# PROTOTYPE E "Backfill timeline": SMS grouped by day, newest first. Each day shows one tick per SMS for each ledger, so gaps read as a pattern over time. Select a day, or every day since one, then write the range. #}
+<div id="panes">
+<section class="pe" aria-label="SMS timeline">
+  <div class="pe-main">
+    <header class="pe-head">
+      <div><h1>Timeline</h1><p>{{ total }} SMS over {{ messages | map(attribute='day') | unique | list | length }} days · Securo is the active ledger.</p></div>
+      <ul class="pe-legend" aria-label="Legend">
+        <li>{{ p.mark('Securo', 'written', False) }} written</li>
+        <li>{{ p.mark('Securo', 'pending', False) }} pending</li>
+        <li>{{ p.mark('Securo', 'failed', False) }} failed</li>
+        <li>{{ p.mark('Securo', 'none', False) }} not written</li>
+      </ul>
+    </header>
+    <nav class="pe-chips" aria-label="Filter by ledger status">
+      {% for v, lbl in ledger_filters %}
+      <a class="pe-chip{% if (v or '') == (ledger or '') %} on{% endif %}" href="{{ purl(request, ledger=v, sms='') }}">{{ lbl }}</a>
+      {% endfor %}
+    </nav>
+
+    <div class="pe-range" role="region" aria-label="Selection">
+      <label><input type="checkbox" id="proto-select-all"> All {{ total }} shown</label>
+      <span class="pe-span" id="pe-span">Nothing selected. Tick a day, or use “Since this day”.</span>
+      <span class="proto-selcount vh">0 selected</span>
+      <button type="button" class="btn proto-bulk-btn" data-bulk-to="securo" disabled>Write range to Securo</button>
+      <button type="button" class="btn pri proto-bulk-btn" data-bulk-to="sure" disabled>Write range to Sure</button>
+    </div>
+
+    {% for day, rows in messages | groupby('day') | reverse %}
+    {% set first = rows[0].received_at %}
+    <section class="pe-day" data-day="{{ day }}" aria-label="{{ first.strftime('%A %d %B') }}">
+      <header class="pe-dayhead">
+        <label class="pe-daycheck"><input type="checkbox" data-day-check aria-label="Select every SMS on {{ first.strftime('%d %b') }}"></label>
+        <h2><span>{{ first.strftime("%a") }}</span> {{ first.strftime("%d %b") }}</h2>
+        <div class="pe-cover">
+          {% for key, name in [('securo', 'Securo'), ('sure', 'Sure')] %}
+          {% set done = rows | selectattr('ledger.' ~ key, 'equalto', 'written') | list | length %}
+          <div class="pe-track{% if done == rows | length %} full{% endif %}">
+            <span class="pe-name">{{ name }}</span>
+            <span class="pe-ticks" aria-hidden="true">{% for m in rows | sort(attribute='received_at') %}<i class="{{ m.ledger[key] }}" title="#{{ m.id }} {{ m.ledger[key] }}"></i>{% endfor %}</span>
+            <span class="pe-frac">{{ done }}/{{ rows | length }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        <button type="button" class="btn pe-since" data-since="{{ day }}">Since this day</button>
+      </header>
+      <ul class="pe-rows">
+        {% for m in rows %}
+        <li {{ p.rowdata(m) }} class="{% if selected == m.id %}sel{% endif %}">
+          <input type="checkbox" class="proto-check" aria-label="Select SMS {{ m.id }}">
+          <a href="{{ purl(request, sms=m.id) }}">
+            <span class="pe-time">{{ m.received_at.strftime("%H:%M") }}</span>
+            <span class="pe-who">{{ m.sender }} <span class="proto-id">#{{ m.id }}</span></span>
+            <span class="pe-pair"><small>Securo</small>{{ p.mark('Securo', m.ledger.securo, False) }}<small>Sure</small>{{ p.mark('Sure', m.ledger.sure, False) }}</span>
+            <b class="pe-st {{ m.tone }}">{{ m.display }}</b>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% else %}
+    <p class="empty">No SMS match this filter. Pick “All ledgers” to see the full timeline.</p>
+    {% endfor %}
+  </div>
+
+  <aside class="pe-insp" aria-label="SMS detail">
+    {% if detail %}
+    <header class="pe-insphead"><h2>{{ detail.sender }} <span class="proto-id">#{{ detail.id }}</span></h2><p>{{ detail.received_at.strftime("%a %d %b %Y, %H:%M") }} · <b class="{{ tones[detail.display] }}">{{ detail.display }}</b></p></header>
+    <h3>Original SMS</h3><p class="box">{{ detail.body_html }}</p>
+    <h3>Ledgers</h3>{{ p.ledger_cards(detail) }}
+    {% else %}<p class="empty">Pick an SMS to see it here.</p>{% endif %}
+  </aside>
+</section>
+</div>
+{% include "sms/proto/_bulk.html" %}
+<script>
+/* PROTOTYPE E: day ticks select a day; "Since this day" selects that day and every newer one. */
+(function () {
+  var days = Array.prototype.slice.call(document.querySelectorAll(".pe-day"));
+  function setDay(day, on) {
+    day.querySelectorAll(".proto-check").forEach(function (cb) { cb.checked = on; });
+  }
+  function paint() {
+    var picked = days.filter(function (d) { return d.querySelector(".proto-check:checked"); });
+    days.forEach(function (d) {
+      var all = d.querySelectorAll(".proto-check"), on = d.querySelectorAll(".proto-check:checked");
+      var box = d.querySelector("[data-day-check]");
+      box.checked = on.length === all.length; box.indeterminate = on.length > 0 && on.length < all.length;
+      d.classList.toggle("picked", on.length > 0);
+    });
+    var n = document.querySelectorAll(".proto-check:checked").length;
+    var span = document.getElementById("pe-span");
+    if (!n) { span.textContent = "Nothing selected. Tick a day, or use “Since this day”."; return; }
+    var newest = picked[0].getAttribute("aria-label"), oldest = picked[picked.length - 1].getAttribute("aria-label");
+    span.innerHTML = "<b>" + n + " SMS</b> · " + (newest === oldest ? newest : oldest + " to " + newest);
+  }
+  document.addEventListener("change", function (e) {
+    if (e.target.matches("[data-day-check]")) { setDay(e.target.closest(".pe-day"), e.target.checked); window.protoRefresh(); }
+  });
+  document.addEventListener("click", function (e) {
+    var since = e.target.closest("[data-since]");
+    if (!since) return;
+    days.forEach(function (d) { setDay(d, d.dataset.day >= since.dataset.since); });
+    window.protoRefresh();
+  });
+  document.addEventListener("proto:selection", paint);
+  paint();
+})();
+</script>
+{% include "sms/proto/_switcher.html" %}
+{% endblock %}

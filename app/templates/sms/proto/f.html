@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% import "sms/proto/_macros.html" as p %}
+{% block title %}SMS — prototype F{% endblock %}
+{% block body %}
+{# PROTOTYPE F "Write composer": saved queries on the left; the main area is the bulk write itself. Every row of the query starts selected, each row shows what will happen to it, and the outcome counts update as you untick rows or switch the target. Detail opens in a drawer. #}
+{% set q = (saved_queries | selectattr(0, 'equalto', ledger or '') | first) or saved_queries[-1] %}
+{% set target = 'securo' if (ledger or '') in ('missing_securo', 'neither') else 'sure' %}
+{% set open = request.query_params.get('sms') %}
+<div id="panes">
+<nav class="pf-q" aria-label="Saved queries">
+  <header class="lh"><h1>Queries</h1></header>
+  <ul>
+    {% for v, lbl, hint in saved_queries %}
+    <li><a href="{{ purl(request, ledger=v, sms='') }}" class="{{ 'on' if (v or '') == (ledger or '') }}"{% if (v or '') == (ledger or '') %} aria-current="true"{% endif %}>
+      <span>{{ lbl }}<small>{{ hint }}</small></span><b>{{ query_counts[v] }}</b>
+    </a></li>
+    {% endfor %}
+  </ul>
+  <form class="filters pf-narrow" method="get" action="/sms">
+    <label>Sender <select name="sender"><option value="">All senders</option>{% for s in senders %}<option value="{{ s }}"{% if s == sender %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Status <select name="status"><option value="">All statuses</option>{% for st in statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>{% endfor %}</select></label>
+    <input type="hidden" name="variant" value="F">{% if ledger %}<input type="hidden" name="ledger" value="{{ ledger }}">{% endif %}
+  </form>
+</nav>
+
+<section class="pf-main" aria-label="Bulk write">
+  <div class="pf-composer">
+    <div class="pf-title">
+      <h2>{{ q[1] }}</h2>
+      <p>{{ total }} SMS match. All start selected: untick the ones to leave out.</p>
+    </div>
+    <fieldset class="pf-target">
+      <legend>Write to</legend>
+      <label><input type="radio" name="pf-target" value="securo"{% if target == 'securo' %} checked{% endif %}> Securo <small>active</small></label>
+      <label><input type="radio" name="pf-target" value="sure"{% if target == 'sure' %} checked{% endif %}> Sure</label>
+    </fieldset>
+    <dl class="pf-out" aria-live="polite">
+      <div class="w"><dt>will write</dt><dd id="pf-w">0</dd></div>
+      <div class="s"><dt>will skip</dt><dd id="pf-s">0</dd></div>
+      <div class="r"><dt>will refuse</dt><dd id="pf-r">0</dd></div>
+    </dl>
+    <button type="button" class="btn pri pf-go proto-bulk-btn" id="pf-go" data-bulk-to="{{ target }}" disabled>Preview write</button>
+  </div>
+
+  <div class="pf-listhead">
+    <label><input type="checkbox" id="proto-select-all" checked> <span class="proto-selcount">0 selected</span> of {{ total }}</label>
+    <span>Securo</span><span>Sure</span><span>Outcome</span>
+  </div>
+  <ul class="pf-rows">
+    {% for m in messages %}
+    <li {{ p.rowdata(m) }} class="{% if open and selected == m.id %}sel{% endif %}">
+      <input type="checkbox" class="proto-check" checked aria-label="Include SMS {{ m.id }}">
+      <a href="{{ purl(request, sms=m.id) }}"><b>{{ m.sender }}</b> <span class="proto-id">#{{ m.id }}</span><small>{{ m.received_at.strftime("%d %b %H:%M") }} · {{ m.display }}</small></a>
+      {{ p.mark('Securo', m.ledger.securo) }}
+      {{ p.mark('Sure', m.ledger.sure) }}
+      <span class="pf-oc" data-oc></span>
+    </li>
+    {% else %}
+    <li class="empty">Nothing matches this query. That usually means the work is done.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if open and detail %}
+<aside class="pf-drawer" aria-label="SMS detail">
+  <header class="dh split"><div><h2>{{ detail.sender }} <span class="proto-id">#{{ detail.id }}</span></h2><p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }}</p></div>
+  <a class="btn" href="{{ purl(request, sms='') }}" aria-label="Close detail"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></a></header>
+  <div class="db">
+    <h3>Write just this SMS</h3>{{ p.ledger_cards(detail) }}
+    <h3>Original SMS</h3><p class="box">{{ detail.body_html }}</p>
+  </div>
+</aside>
+{% endif %}
+</div>
+{% include "sms/proto/_bulk.html" %}
+<script>
+/* PROTOTYPE F: live outcome per row and in total for the chosen target. */
+(function () {
+  var go = document.getElementById("pf-go");
+  function target() { return document.querySelector("[name=pf-target]:checked").value; }
+  function paint() {
+    var t = target(), name = t === "securo" ? "Securo" : "Sure", n = { write: 0, skip: 0, refuse: 0 };
+    document.querySelectorAll(".pf-rows [data-proto-row]").forEach(function (row) {
+      var c = window.protoClassify(row, t), on = row.querySelector(".proto-check").checked;
+      var oc = row.querySelector("[data-oc]");
+      oc.className = "pf-oc " + c[0] + (on ? "" : " off");
+      oc.textContent = on ? (c[0] === "write" ? "will write" : c[0] + ": " + c[1]) : "left out";
+      if (on) n[c[0]] += 1;
+    });
+    document.getElementById("pf-w").textContent = n.write;
+    document.getElementById("pf-s").textContent = n.skip;
+    document.getElementById("pf-r").textContent = n.refuse;
+    go.dataset.bulkTo = t;
+    go.textContent = n.write ? "Preview write of " + n.write + " to " + name : "Preview — nothing to write to " + name;
+  }
+  document.addEventListener("change", function (e) { if (e.target.name === "pf-target") paint(); });
+  document.addEventListener("proto:selection", paint);
+  window.protoRefresh();
+})();
+</script>
+{% include "sms/proto/_switcher.html" %}
+{% endblock %}

@@ -29,7 +29,11 @@
     var n = document.querySelectorAll(".proto-check:checked").length;
     document.querySelectorAll(".proto-selcount").forEach(function (el) { el.textContent = n + " selected"; });
     document.querySelectorAll(".proto-bulk-btn").forEach(function (b) { b.disabled = n === 0; });
+    // D–F listen for this to redraw their own selection summaries.
+    document.dispatchEvent(new CustomEvent("proto:selection", { detail: { n: n } }));
   }
+  window.protoRefresh = refreshBar;
+  window.protoClassify = function (row, target) { var keep = ledger; ledger = target; var c = classify(row); ledger = keep; return c; };
   function openPreview(target) {
     ledger = target;
     var rows = checkedRows();
