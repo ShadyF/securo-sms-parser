@@ -13,8 +13,24 @@ The one ledger that new SMS are written to automatically, chosen on the Settings
 _Avoid_: default ledger, primary
 
 **Ledger write**:
-One SMS sent to one **Ledger**: the account, transfer destination and category for that ledger, plus its own status and attempts. It is fixed when the write is requested, so a retry resends the same data. An SMS has at most one ledger write per ledger.
+One SMS sent to one **Ledger**: the account, transfer destination and category for that ledger, plus its own status and attempts. It is fixed when the write is requested, so a retry resends the same data, except after a **No-account refusal** or a **Rejected write**, where the retry takes the account and category again. An SMS has at most one ledger write per ledger.
 _Avoid_: delivery, sync, export
+
+**Rejected write**:
+A **Ledger write** the ledger refused as invalid, for example because its account or category is gone. Retrying the same data cannot fix it, so it becomes a **Dead letter** at once.
+_Avoid_: validation error, bad write
+
+**No-account refusal**:
+An automatic write refused because its **SMS rule** has no account for the **Active ledger**. It becomes a **Dead letter**, and the **Inbox** groups these per rule until each SMS is written or discarded.
+_Avoid_: missing mapping, unmapped write
+
+**Dead letter**:
+A job that stopped for good, because its retries ran out or it was refused at once. It waits in the **Inbox** until the owner retries or discards it.
+_Avoid_: failed job, error
+
+**Inbox**:
+The queue of everything that waits on the owner: dead letters, rule suggestions, **Unparsed SMS** and **Auth episodes**.
+_Avoid_: queue, alerts, errors page
 
 **Parsed transaction**:
 What a parse extracted from one SMS, shared by every **Ledger write** of that SMS: matched rule, date, amount, currency, type, payee and description. It holds no account or category, because those differ per ledger.
@@ -33,7 +49,7 @@ A message from a known sender that matches no existing **SMS rule** yet parses c
 _Avoid_: new format, drift
 
 **Unparsed SMS**:
-An SMS that matched no **SMS rule** and that the LLM also failed to parse. Stored and notified; never written to Securo.
+An SMS that matched no **SMS rule** and that the LLM also failed to parse. Stored and notified; never written to any **Ledger**.
 _Avoid_: failed SMS, miss
 
 **Transfer rule**:
@@ -52,6 +68,6 @@ _Avoid_: dropdown, lookup table, cache entry
 The level of reasoning an LLM provider is asked to use for a parse. Set per provider; unset asks for the provider's own default.
 _Avoid_: reasoning depth, effort
 
-**Token episode**:
-A run of 401 refusals from the expired Securo MCP token. The first 401 starts it and fires the one "Securo token expired" event; every job it stopped waits on it in the Inbox; any successful MCP call lifts it.
-_Avoid_: token flag, token state
+**Auth episode**:
+A run of credential refusals from one **Ledger**: Securo's expired MCP token (401), or Sure's refused key (401) or read-only key (403). Each ledger has its own. The first refusal starts it and fires the one notification for it; every job it stopped waits on it in the Inbox; any successful call to that ledger ends it. An episode on one ledger never stops writes to the other.
+_Avoid_: token episode, token flag, token state
