@@ -1,0 +1,24 @@
+{# PROTOTYPE switcher: floating bar, only rendered in proto templates (SMS_PROTO=1). #}
+<nav class="proto-switcher" aria-label="Prototype variants">
+  <button type="button" data-proto-prev aria-label="Previous variant">‹</button>
+  <span><b>{{ variant }}</b> · {{ variants[variant] }} <small>prototype — stub data, no real writes</small></span>
+  <button type="button" data-proto-next aria-label="Next variant">›</button>
+</nav>
+<script>
+(function () {
+  var order = {{ variants.keys() | list | tojson }};
+  function go(step) {
+    var i = (order.indexOf("{{ variant }}") + step + order.length) % order.length;
+    var url = new URL(location.href);
+    url.searchParams.set("variant", order[i]);
+    location.href = url.toString();
+  }
+  document.querySelector("[data-proto-prev]").addEventListener("click", function () { go(-1); });
+  document.querySelector("[data-proto-next]").addEventListener("click", function () { go(1); });
+  document.addEventListener("keydown", function (e) {
+    if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowLeft") go(-1);
+    if (e.key === "ArrowRight") go(1);
+  });
+})();
+</script>

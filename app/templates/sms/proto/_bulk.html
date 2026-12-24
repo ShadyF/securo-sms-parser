@@ -1,0 +1,84 @@
+{# PROTOTYPE #25: bulk preview dialog + selection JS. Stub counts, fake confirm. #}
+<div id="proto-result" class="proto-result" hidden></div>
+<dialog id="proto-bulk" class="proto-dialog" aria-labelledby="proto-bulk-title">
+  <h3 id="proto-bulk-title">Preview bulk write</h3>
+  <p id="proto-bulk-sub"></p>
+  <div class="proto-counts" id="proto-bulk-counts"></div>
+  <ul class="proto-bulk-list" id="proto-bulk-list"></ul>
+  <p class="proto-note">Prototype only: confirming makes no real writes. It just shows the fake result.</p>
+  <div class="proto-dialog-actions">
+    <button type="button" class="btn" id="proto-bulk-cancel">Cancel</button>
+    <button type="button" class="btn pri" id="proto-bulk-confirm">Confirm write</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  var dialog = document.getElementById("proto-bulk");
+  var ledger = "securo";
+  function checkedRows() {
+    return Array.prototype.slice.call(document.querySelectorAll(".proto-check:checked")).map(function (cb) { return cb.closest("[data-proto-row]"); });
+  }
+  function classify(row) {
+    var st = row.dataset[ledger];
+    if (row.dataset.unparsed === "1") return ["refuse", "unparsed"];
+    if (ledger === "sure" && row.dataset.hasSure === "0" && st !== "written") return ["refuse", "rule has no Sure account"];
+    if (st === "written" || st === "pending") return ["skip", "already in " + ledger];
+    return ["write", "not written yet"];
+  }
+  function refreshBar() {
+    var n = document.querySelectorAll(".proto-check:checked").length;
+    document.querySelectorAll(".proto-selcount").forEach(function (el) { el.textContent = n + " selected"; });
+    document.querySelectorAll(".proto-bulk-btn").forEach(function (b) { b.disabled = n === 0; });
+  }
+  function openPreview(target) {
+    ledger = target;
+    var rows = checkedRows();
+    if (!rows.length) return;
+    var buckets = { write: [], skip: [], refuse: [] };
+    rows.forEach(function (r) { buckets[classify(r)[0]].push([r, classify(r)[1]]); });
+    document.getElementById("proto-bulk-sub").textContent =
+      rows.length + " selected · write to " + (ledger === "securo" ? "Securo" : "Sure") + ". Writing to one ledger never removes the other.";
+    document.getElementById("proto-bulk-counts").innerHTML =
+      "<span><b>" + buckets.write.length + "</b> will write</span>" +
+      "<span><b>" + buckets.skip.length + "</b> will skip</span>" +
+      "<span><b>" + buckets.refuse.length + "</b> will refuse</span>";
+    document.getElementById("proto-bulk-list").innerHTML = rows.map(function (r) {
+      var c = classify(r);
+      return "<li><b>" + c[0] + "</b> — #" + r.dataset.id + " " + r.dataset.sender + " <span>" + c[1] + "</span></li>";
+    }).join("");
+    dialog.showModal();
+  }
+  document.addEventListener("click", function (e) {
+    var bulk = e.target.closest("[data-bulk-to]");
+    if (bulk) { openPreview(bulk.dataset.bulkTo); return; }
+    var group = e.target.closest("[data-group-write]");
+    if (group) {
+      document.querySelectorAll("[data-proto-group='" + group.dataset.group + "'] .proto-check").forEach(function (cb) { cb.checked = true; });
+      refreshBar(); openPreview(group.dataset.groupWrite); return;
+    }
+    var write = e.target.closest(".proto-write");
+    if (write && !write.disabled) {
+      write.textContent = "Written — prototype only"; write.disabled = true; return;
+    }
+    var chk = e.target.closest(".proto-check");
+    if (chk) { e.stopPropagation(); refreshBar(); }
+  });
+  document.addEventListener("change", function (e) {
+    if (e.target.id === "proto-select-all") {
+      document.querySelectorAll(".proto-check").forEach(function (cb) { cb.checked = e.target.checked; });
+      refreshBar();
+    }
+  });
+  document.getElementById("proto-bulk-cancel").addEventListener("click", function () { dialog.close(); });
+  document.getElementById("proto-bulk-confirm").addEventListener("click", function () {
+    var counts = document.getElementById("proto-bulk-counts").textContent;
+    var result = document.getElementById("proto-result");
+    result.hidden = false;
+    result.textContent = "Prototype result (no real writes): " + counts.trim() + " — target: " + ledger + ".";
+    dialog.close();
+    document.querySelectorAll(".proto-check:checked").forEach(function (cb) { cb.checked = false; });
+    refreshBar();
+  });
+  refreshBar();
+})();
+</script>

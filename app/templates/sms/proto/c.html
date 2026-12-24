@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% import "sms/proto/_macros.html" as p %}
+{% block title %}SMS — prototype C{% endblock %}
+{% block body %}
+{# PROTOTYPE C "Gaps first": groups by what's missing; each group offers a one-tap bulk write to the missing ledger. #}
+<div id="panes">
+<section class="pane-list" aria-label="Messages">
+  <header class="lh"><h1>SMS by gap</h1><span class="count">{{ total }}</span></header>
+  <form class="filters" method="get" action="/sms">
+    <label>Sender <select name="sender"><option value="">All senders</option>{% for s in senders %}<option value="{{ s }}"{% if s == sender %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Status <select name="status"><option value="">All statuses</option>{% for st in statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>{% endfor %}</select></label>
+    <input type="hidden" name="variant" value="C">
+    {% if selected %}<input type="hidden" name="sms" value="{{ selected }}">{% endif %}
+  </form>
+  <div class="proto-seg" role="group" aria-label="Ledger filter">
+    {% for v, label in ledger_filters %}
+    <a class="proto-seg-item{% if (v or 'all') == (ledger or 'all') %} on{% endif %}" href="/sms?variant=C{% if v %}&ledger={{ v }}{% endif %}{% if selected %}&sms={{ selected }}{% endif %}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  {% set groups = [
+    ('needs_sure', 'Needs Sure', 'securo', 'Securo written, Sure not yet'),
+    ('needs_securo', 'Needs Securo', 'sure', 'Sure written, Securo not yet'),
+    ('attention', 'Needs attention', 'securo', 'Failed, pending or unparsed'),
+    ('neither', 'Not written anywhere', 'securo', 'Parsed, in neither ledger'),
+    ('both', 'In both ledgers', 'securo', 'Done — nothing to write'),
+  ] %}
+  {% for key, title, target, sub in groups %}
+  {% set rows = messages | selectattr('ledger_label', 'equalto', key if key in ('both','neither') else '') | list %}
+  {% if key == 'neither' %}{% set rows = rows | rejectattr('ledger.unparsed') | list %}{% endif %}
+  {% if key == 'needs_sure' %}{% set rows = messages | selectattr('ledger.securo', 'equalto', 'written') | rejectattr('ledger.sure', 'equalto', 'written') | list %}{% endif %}
+  {% if key == 'needs_securo' %}{% set rows = messages | selectattr('ledger.sure', 'equalto', 'written') | rejectattr('ledger.securo', 'equalto', 'written') | list %}{% endif %}
+  {% if key == 'attention' %}{% set rows = messages | selectattr('ledger.unparsed') | list %}{% set rows = rows + (messages | selectattr('ledger.securo', 'equalto', 'failed') | list) + (messages | selectattr('ledger.sure', 'equalto', 'failed') | list) + (messages | selectattr('ledger.securo', 'equalto', 'pending') | list) + (messages | selectattr('ledger.sure', 'equalto', 'pending') | list) %}{% endif %}
+  {% if rows %}
+  <div class="proto-group" data-proto-group="{{ key }}">
+    <header><h2>{{ title }}</h2><span>{{ rows | length }}</span><small>{{ sub }}</small>
+    {% if key in ('needs_sure','needs_securo','neither') %}<button type="button" class="btn pri" data-group-write="{{ 'sure' if key == 'needs_sure' else 'securo' }}" data-group="{{ key }}">Write all to {{ 'Sure' if key == 'needs_sure' else 'Securo' }}</button>{% endif %}
+    </header>
+    <ul class="rows">
+    {% for m in rows %}
+      <li class="{% if selected == m.id %}sel{% endif %}" data-proto-row data-id="{{ m.id }}" data-sender="{{ m.sender }}" data-securo="{{ m.ledger.securo }}" data-sure="{{ m.ledger.sure }}" data-has-sure="{{ 1 if m.ledger.has_sure_account else 0 }}" data-unparsed="{{ 1 if m.ledger.unparsed else 0 }}">
+        <input type="checkbox" class="proto-check" aria-label="Select message {{ m.id }}">
+        <a class="row" href="/sms?sms={{ m.id }}&variant=C{% if ledger %}&ledger={{ ledger }}{% endif %}">
+          <i class="s {{ m.tone }}"></i>
+          <span class="nm">{{ m.sender }}<br>{{ p.pills(m) }}</span>
+          <span class="when">{{ m.received_at.strftime("%d %b %H:%M") }}</span>
+        </a>
+      </li>
+    {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% if not messages %}<p class="empty">No messages match the filters.</p>{% endif %}
+  <div class="proto-bulkbar">
+    <span class="proto-selcount">0 selected</span>
+    <button type="button" class="btn proto-bulk-btn" data-bulk-to="securo" disabled>Write to Securo</button>
+    <button type="button" class="btn proto-bulk-btn" data-bulk-to="sure" disabled>Write to Sure</button>
+  </div>
+</section>
+<section class="pane-det" aria-label="Message detail">
+  {% if detail %}
+  <header class="dh split"><div><h2>{{ detail.sender }}</h2><p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }}</p></div>
+  <span class="badge {{ tones[detail.display] }}">{{ detail.display }}</span></header>
+  <div class="db">
+    <h3>Ledger writes</h3>{{ p.ledger_cards(detail) }}
+    <h3>Original SMS</h3><p class="box">{{ detail.body_html }}</p>
+  </div>
+  {% else %}<p class="empty">Select a message.</p>{% endif %}
+</section>
+</div>
+{% include "sms/proto/_bulk.html" %}
+{% include "sms/proto/_switcher.html" %}
+{% endblock %}

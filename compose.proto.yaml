@@ -1,0 +1,7 @@
+# PROTOTYPE ONLY (issue #25) — host port + prototype flag. Delete with the branch.
+services:
+  web:
+    ports:
+      - "127.0.0.1:8091:8000"
+    environment:
+      SMS_PROTO: "1"

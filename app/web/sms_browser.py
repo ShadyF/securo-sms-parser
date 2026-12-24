@@ -295,7 +295,22 @@ def sms_page(
     sender: str | None = None,
     status: str | None = None,
     sms: str | None = None,
+    variant: str | None = None,
+    ledger: str | None = None,
 ):
+    # PROTOTYPE (#25): ?variant=A|B|C only when SMS_PROTO=1; otherwise normal page.
+    from app.web import sms_proto
+    if sms_proto.enabled() and variant in sms_proto.VARIANTS:
+        if sms is not None:
+            try:
+                selected = int(sms)
+            except ValueError:
+                raise HTTPException(status_code=404)
+        else:
+            with db_session() as session:
+                rows = list_messages(session, sender, status)
+            selected = rows[0]["id"] if rows else None
+        return sms_proto.render_proto(request, sender, status, ledger, selected, variant)
     # Selection: ?sms= wins; otherwise the newest listed message.
     if sms is not None:
         try:

@@ -1,0 +1,31 @@
+{# PROTOTYPE #25: shared ledger bits for variants A/B/C. Stub data only. #}
+{% macro pill(key, st) -%}
+<span class="proto-pill {{ 'ok' if st == 'written' else 'bad' if st == 'failed' else 'amb' if st == 'pending' else 'mut' }}" title="{{ key }}: {{ st }}">{{ key }} · {{ st }}</span>
+{%- endmacro %}
+{% macro pills(m) -%}
+<span class="proto-pills">{{ pill('Securo', m.ledger.securo) }}{{ pill('Sure', m.ledger.sure) }}</span>
+{%- endmacro %}
+{% macro ledger_cards(d) -%}
+{% if d.ledger %}
+<div class="proto-ledgers" aria-label="Ledger writes">
+  {% for key in ['securo', 'sure'] %}
+  {% set st = d.ledger[key] %}
+  {% set blocked = d.ledger.unparsed or (key == 'sure' and not d.ledger.has_sure_account and st != 'written') %}
+  {% set done = st in ('written', 'pending') %}
+  <div class="proto-ledger-card">
+    <h4>{{ 'Securo' if key == 'securo' else 'Sure' }}{% if key == 'securo' %} <span class="proto-active">active ledger</span>{% endif %}</h4>
+    <p class="proto-ledger-state {{ 'ok' if st == 'written' else 'bad' if st == 'failed' else 'amb' if st == 'pending' else 'mut' }}">{{ st }}</p>
+    {% if st == 'written' %}<p class="proto-ledger-sub">Transaction <span class="mono">PROTO-{{ d.id }}-{{ key }}</span> · synthetic</p>
+    {% elif st == 'pending' %}<p class="proto-ledger-sub">Write in flight — will not be sent again.</p>
+    {% elif st == 'failed' %}<p class="proto-ledger-sub">Last attempt failed. A new write retries it.</p>
+    {% elif key == 'sure' and not d.ledger.has_sure_account %}<p class="proto-ledger-sub">Rule has no Sure account.</p>
+    {% elif d.ledger.unparsed %}<p class="proto-ledger-sub">Unparsed — cannot be written.</p>
+    {% else %}<p class="proto-ledger-sub">Not written to this ledger yet.</p>{% endif %}
+    <button type="button" class="btn {{ 'pri' if not done and not blocked else '' }} proto-write" data-ledger="{{ key }}" {% if done %}disabled{% elif blocked %}disabled title="{{ 'Unparsed' if d.ledger.unparsed else 'Rule has no Sure account' }}"{% endif %}>
+      {% if done %}Already in {{ 'Securo' if key == 'securo' else 'Sure' }}{% elif blocked %}Write to {{ 'Securo' if key == 'securo' else 'Sure' }} — unavailable{% else %}Write to {{ 'Securo' if key == 'securo' else 'Sure' }}{% endif %}
+    </button>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{%- endmacro %}

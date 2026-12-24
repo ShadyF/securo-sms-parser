@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% import "sms/proto/_macros.html" as p %}
+{% block title %}SMS — prototype A{% endblock %}
+{% block body %}
+{# PROTOTYPE A "Badges in rows": existing two panes; ledger pills inline in each row, sticky bulk bar in the list pane. #}
+<div id="panes">
+<section class="pane-list" aria-label="Messages">
+  <header class="lh"><h1>SMS</h1><span class="count">{{ total }}</span></header>
+  <form class="filters" method="get" action="/sms">
+    <label>Sender
+      <select name="sender"><option value="">All senders</option>
+      {% for s in senders %}<option value="{{ s }}"{% if s == sender %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Status
+      <select name="status"><option value="">All statuses</option>
+      {% for st in statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>{% endfor %}</select></label>
+    <label>Ledger
+      <select name="ledger"><option value="">All ledgers</option>
+      {% for v, label in ledger_filters if v %}<option value="{{ v }}"{% if v == ledger %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <input type="hidden" name="variant" value="A">
+    {% if selected %}<input type="hidden" name="sms" value="{{ selected }}">{% endif %}
+  </form>
+  <label class="proto-select-all"><input type="checkbox" id="proto-select-all"> Select all filtered</label>
+  <ul class="rows">
+    {% for m in messages %}
+    <li class="{% if selected == m.id %}sel{% endif %}" data-proto-row data-id="{{ m.id }}" data-sender="{{ m.sender }}" data-securo="{{ m.ledger.securo }}" data-sure="{{ m.ledger.sure }}" data-has-sure="{{ 1 if m.ledger.has_sure_account else 0 }}" data-unparsed="{{ 1 if m.ledger.unparsed else 0 }}">
+      <input type="checkbox" class="proto-check" aria-label="Select message {{ m.id }}">
+      <a class="row" href="/sms?sms={{ m.id }}&variant=A{% if sender %}&sender={{ sender }}{% endif %}{% if status %}&status={{ status }}{% endif %}{% if ledger %}&ledger={{ ledger }}{% endif %}">
+        <i class="s {{ m.tone }}"></i>
+        <span class="nm">{{ m.sender }}<br>{{ p.pills(m) }}</span>
+        <span class="when">{{ m.received_at.strftime("%d %b %H:%M") }}<br><b class="{{ m.tone }}">{{ m.display }}</b></span>
+      </a>
+    </li>
+    {% else %}<li class="empty">No messages match the filters.</li>{% endfor %}
+  </ul>
+  <div class="proto-bulkbar">
+    <span class="proto-selcount">0 selected</span>
+    <button type="button" class="btn proto-bulk-btn" data-bulk-to="securo" disabled>Write to Securo</button>
+    <button type="button" class="btn proto-bulk-btn" data-bulk-to="sure" disabled>Write to Sure</button>
+  </div>
+</section>
+<section class="pane-det" aria-label="Message detail">
+  {% if detail %}
+  <header class="dh split"><div><h2>{{ detail.sender }}</h2><p>Received {{ detail.received_at.strftime("%d %b %Y %H:%M") }}</p></div>
+  <span class="badge {{ tones[detail.display] }}">{{ detail.display }}</span></header>
+  <div class="db">{{ p.ledger_cards(detail) }}
+    <h3>Original SMS</h3><p class="box">{{ detail.body_html }}</p>
+    {% if not detail.txn %}<p class="empty">No transaction parsed for this message.</p>{% endif %}
+  </div>
+  {% else %}<p class="empty">Select a message.</p>{% endif %}
+</section>
+</div>
+{% include "sms/proto/_bulk.html" %}
+{% include "sms/proto/_switcher.html" %}
+{% endblock %}
