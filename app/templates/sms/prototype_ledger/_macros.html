@@ -1,0 +1,8 @@
+{# PROTOTYPE — throwaway. Icon macros shared by the ledger variants. #}
+{% macro glyph(state) -%}
+<svg class="i" aria-hidden="true"><use href="#{{ {'written': 'i-check', 'pending': 'i-clock', 'failed': 'i-alert', 'none': 'i-dash'}[state] }}"/></svg>
+{%- endmacro %}
+{% macro outcome_icon(kind) -%}
+<svg class="i" aria-hidden="true"><use href="#{{ {'write': 'i-send', 'skip': 'i-skip', 'refuse': 'i-ban'}[kind] }}"/></svg>
+{%- endmacro %}
+

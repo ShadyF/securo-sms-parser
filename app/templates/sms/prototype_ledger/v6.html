@@ -1,0 +1,133 @@
+{# PROTOTYPE — throwaway. Variant 6 "Board": one ledger at a time, its write
+   states as columns (Not written, Failed, Pending, Written, Can't write).
+   A column is the filter and the selection: tick or write a whole column.
+   The preview is a proportional strip above the board; the detail docks as
+   an extra column on the right. #}
+{% extends "base.html" %}
+{% import "sms/prototype_ledger/_macros.html" as k %}
+{% block title %}SMS (prototype 6) — Securo SMS{% endblock %}
+{% block body %}
+{% set T = target %}
+{% set TN = ledgers[T] %}
+{% set other = 'securo' if T == 'sure' else 'sure' %}
+{% set cols = [
+  ('none', 'Not written', 'Never sent to ' ~ TN),
+  ('failed', 'Failed', 'Last try failed'),
+  ('pending', 'Pending', 'In the queue'),
+  ('written', 'Written', 'In ' ~ TN),
+  ('cant', "Can't write", 'Refused by ' ~ TN),
+] %}
+<form class="pv pv6{{ ' has-det' if detail }}" method="get" action="/sms">
+  <input type="hidden" name="variant" value="6">
+  <input type="hidden" name="to" value="{{ T }}">
+  {% if p.all == '1' %}<input type="hidden" name="all" value="1">{% endif %}
+  <header class="v6-head">
+    <h1>SMS</h1>
+    <nav class="v6-tabs" aria-label="Ledger">
+      {% for led, name in ledgers.items() %}
+      <a class="{{ 'on' if T == led }}" href="{{ url(to=led, ids=None, all=None, step=None, securo=None, sure=None) }}" {% if T == led %}aria-current="page"{% endif %}>{{ name }}{% if led == active %}<small>active</small>{% endif %}</a>
+      {% endfor %}
+    </nav>
+    <label class="v6-f">Sender
+      <select name="sender" data-auto><option value="">All</option>{% for s in senders %}<option value="{{ s }}"{% if p.sender == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+    </label>
+    <label class="v6-f">In {{ ledgers[other] }}
+      <select name="{{ other }}" data-auto>
+        <option value="">Any</option>
+        {% for s in states %}<option value="{{ s }}"{% if p[other] == s %} selected{% endif %}>{{ state_label[s] }}</option>{% endfor %}
+      </select>
+    </label>
+    <span class="sp"></span>
+    <p class="v6-sel">{% if p.all == '1' %}All {{ messages|length }} ticked{% else %}<b data-count>{{ ticked|length }}</b> ticked{% endif %}{% if p.all == '1' or ticked %} · <a class="lnk" href="{{ url(ids=None, all=None, step=None) }}">Clear</a>{% else %} · <a class="lnk" href="{{ url(all='1', ids=None) }}">Tick all {{ messages|length }}</a>{% endif %}</p>
+    <button class="btn pri" name="step" value="preview">Preview write to {{ TN }}</button>
+  </header>
+
+  {% if bulk %}
+  <section class="v6-check" aria-label="Write preview">
+    <div class="v6-ch-h">
+      <h2>{% if p.step == 'done' %}{{ bulk.counts.write }} SMS queued for {{ TN }}{% else %}{{ bulk.total }} SMS → {{ TN }}{% endif %}</h2>
+      {% if p.step == 'done' %}<span class="proto-note">Prototype: nothing was written.</span>{% endif %}
+      <span class="sp"></span>
+      {% if p.step == 'done' %}
+      <a class="btn" href="{{ url(step=None, ids=None, all=None) }}">Done</a>
+      {% else %}
+      <a class="btn ghost" href="{{ url(step=None) }}">Cancel</a>
+      <button class="btn pri" name="step" value="done"{% if not bulk.counts.write %} disabled{% endif %}>Write {{ bulk.counts.write }} to {{ TN }}</button>
+      {% endif %}
+    </div>
+    <div class="v6-strip" aria-hidden="true">
+      {% for kind in ['write', 'skip', 'refuse'] %}{% if bulk.counts[kind] %}<span class="{{ kind }}" style="flex: {{ bulk.counts[kind] }}"></span>{% endif %}{% endfor %}
+    </div>
+    <div class="v6-legend">
+      {% for kind, label in [('write', 'Will write'), ('skip', 'Will skip'), ('refuse', 'Will refuse')] %}
+      <div class="{{ kind }}">
+        <h3><i></i>{{ label }} <b class="amt">{{ bulk.counts[kind] }}</b></h3>
+        {% for reason, items in bulk.groups[kind].items() %}<p>{{ reason }} <span class="amt">{{ items|length }}</span></p>{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <div class="v6-board">
+    {% for key, label, hint in cols %}
+    {% set items = [] %}
+    {% for m in messages %}
+      {% set v = verdict(m, T) %}
+      {% if (key == 'cant' and v[0] == 'refuse') or (key != 'cant' and v[0] != 'refuse' and m.state[T] == key) %}{% set _ = items.append(m) %}{% endif %}
+    {% endfor %}
+    <section class="v6-col {{ key }}" id="c-{{ key }}" aria-label="{{ label }}">
+      <header>
+        <label><input type="checkbox" data-checkall="#c-{{ key }}" aria-label="Tick the {{ label }} column"{% if not items %} disabled{% endif %}><b>{{ label }}</b></label>
+        <span class="amt">{{ items|length }}</span>
+        <small>{{ hint }}</small>
+        {% if key in ('none', 'failed') and items %}
+        <a class="btn v6-colgo" href="{{ url(ids=items|map(attribute='id')|list, all=None, step='preview') }}"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg>{{ 'Retry' if key == 'failed' else 'Write' }} all {{ items|length }}</a>
+        {% endif %}
+      </header>
+      <ul>
+        {% for m in items %}
+        {% set o = m.ledgers[other] %}
+        <li class="v6-card{{ ' sel' if detail and detail.id == m.id }}{{ ' tk' if m.id in ticked }}">
+          <input type="checkbox" name="ids" value="{{ m.id }}" aria-label="Tick SMS {{ m.id }}"{% if m.id in ticked %} checked{% endif %}>
+          <a href="{{ url(sms=m.id, one=None, ostep=None) }}">
+            <span class="v6-c1"><b>{{ m.sender }}</b><span class="amt">{{ m.amount if m.parse == 'parsed' else '' }}</span></span>
+            <span class="v6-c2">{% if m.parse == 'parsed' %}{{ m.payee if m.rule.type == 'outflow' else m.rule.type|capitalize }}{% else %}{{ m.parse|capitalize }}{% endif %} · {{ m.received_at.strftime("%d %b") }}</span>
+            {% if key == 'cant' %}<span class="v6-why">{{ verdict(m, T)[1] }}</span>
+            {% elif m.parse == 'parsed' %}<span class="v6-o {{ o.tone }}">{{ k.glyph(o.state) }}{{ ledgers[other] }} {{ o.label|lower }}</span>{% endif %}
+          </a>
+        </li>
+        {% else %}
+        <li class="v6-empty">Empty</li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+
+    {% if detail %}
+    {% set m = detail %}
+    <aside class="v6-det" aria-label="SMS detail">
+      <header><b>{{ m.sender }}</b><span class="mutd">{{ m.received_at.strftime("%d %b %Y %H:%M") }}</span><a class="ib" href="{{ url(sms=None, one=None, ostep=None) }}" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></a></header>
+      {% if m.parse == 'parsed' %}<p class="v6-big amt">{{ {'outflow': '−', 'inflow': '+'}.get(m.rule.type, '') }}USD {{ m.amount }}</p>{% endif %}
+      <p class="box">{{ m.body }}</p>
+      <dl class="v6-dl">
+        {% for led, name in ledgers.items() %}
+        {% set r = m.ledgers[led] %}
+        {% set v = verdict(m, led) %}
+        <dt>{{ name }}</dt>
+        <dd>
+          <span class="st-l {{ r.tone }}">{{ k.glyph(r.state) }}{{ r.label }}</span>
+          {% if r.ref %}<small class="mutd">{{ r.ref }}</small>{% elif r.error %}<small class="err">{{ r.error }}</small>{% endif %}
+          {% if one and one.ledger == led and p.ostep == 'done' %}<span class="okline"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Queued (prototype)</span>
+          {% elif one and one.ledger == led %}<span class="v6-cf"><a class="btn pri" href="{{ url(one=led, ostep='done') }}">Confirm write to {{ name }}</a><a class="btn ghost" href="{{ url(one=None) }}">Cancel</a></span>
+          {% elif v[0] == 'write' %}<a class="btn" href="{{ url(one=led) }}">{{ 'Retry' if r.state == 'failed' else 'Write' }} to {{ name }}</a>
+          {% else %}<small class="v6-why">{{ v[1] }}</small>{% endif %}
+        </dd>
+        {% endfor %}
+      </dl>
+    </aside>
+    {% endif %}
+  </div>
+</form>
+{% include "sms/prototype_ledger/_kit.html" %}
+{% endblock %}

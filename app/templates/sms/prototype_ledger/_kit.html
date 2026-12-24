@@ -1,0 +1,70 @@
+{# PROTOTYPE — throwaway. Shared kit for the six ledger variants: extra icons,
+   the prototype stylesheet, small selection helpers and the variant switcher.
+   Branch prototype/sms-ledger-v2 only. #}
+<link rel="stylesheet" href="/static/sms-ledger-prototype.css">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke-dasharray="2.6 2.6"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M14 7l5 5-5 5"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></symbol>
+</svg>
+<nav class="pswitch" aria-label="Prototype variant switcher">
+  <a href="{{ url(variant=(variant - 2) % 6 + 1, step=None, ostep=None, one=None) }}" data-prev aria-label="Previous variant"><svg class="i" aria-hidden="true"><use href="#i-left"/></svg></a>
+  <span><b>{{ variant }}</b> / 6 · {{ variants[variant] }} <em>prototype</em></span>
+  <a href="{{ url(variant=variant % 6 + 1, step=None, ostep=None, one=None) }}" data-next aria-label="Next variant"><svg class="i" aria-hidden="true"><use href="#i-right"/></svg></a>
+</nav>
+<script>
+/* PROTOTYPE helpers. Arrow keys flip variants unless a field has focus;
+   [data-checkall] ticks every row box in its form; [data-count] shows how
+   many are ticked; shift-click ticks a range; [data-auto] submits on change. */
+(function () {
+  if (window.__protoKit) return;
+  window.__protoKit = true;
+  document.addEventListener("keydown", function (e) {
+    var t = e.target;
+    if (t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowLeft") { var p = document.querySelector("[data-prev]"); if (p) location.href = p.href; }
+    if (e.key === "ArrowRight") { var n = document.querySelector("[data-next]"); if (n) location.href = n.href; }
+  });
+  function sync(form) {
+    if (!form) return;
+    var boxes = form.querySelectorAll("input[name=ids]:not(:disabled)");
+    var on = form.querySelectorAll("input[name=ids]:checked").length;
+    form.querySelectorAll("[data-count]").forEach(function (el) { el.textContent = on; });
+    form.classList.toggle("has-sel", on > 0 || !!form.querySelector("input[name=all][value='1']"));
+    form.querySelectorAll("[data-checkall]").forEach(function (all) {
+      var scope = all.dataset.checkall ? form.querySelectorAll(all.dataset.checkall + " input[name=ids]:not(:disabled)") : boxes;
+      var n = Array.prototype.filter.call(scope, function (b) { return b.checked; }).length;
+      all.checked = n > 0 && n === scope.length; all.indeterminate = n > 0 && n < scope.length;
+    });
+  }
+  var last = null;
+  document.addEventListener("click", function (e) {
+    var box = e.target.closest("input[name=ids]");
+    if (box && e.shiftKey && last && last.form === box.form) {
+      var list = Array.prototype.slice.call(box.form.querySelectorAll("input[name=ids]:not(:disabled)"));
+      var a = list.indexOf(last), b = list.indexOf(box);
+      list.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(function (x) { x.checked = box.checked; });
+    }
+    if (box) last = box;
+  });
+  document.addEventListener("change", function (e) {
+    var all = e.target.closest("[data-checkall]");
+    if (all) {
+      var form = all.form;
+      var scope = all.dataset.checkall ? form.querySelectorAll(all.dataset.checkall + " input[name=ids]:not(:disabled)") : form.querySelectorAll("input[name=ids]:not(:disabled)");
+      scope.forEach(function (b) { b.checked = all.checked; });
+    }
+    if (e.target.form) sync(e.target.form);
+    var auto = e.target.closest("[data-auto]");
+    if (auto && e.target.form) e.target.form.requestSubmit();
+  });
+  function init() { document.querySelectorAll("form").forEach(sync); }
+  document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("htmx:afterSettle", init);
+})();
+</script>

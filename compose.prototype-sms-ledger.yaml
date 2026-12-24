@@ -1,0 +1,21 @@
+# PROTOTYPE — throwaway override for the SMS-ledger variants (branch
+# prototype/sms-ledger-v2). Run from the repo root:
+#   docker compose -p sms-proto2 -f compose.yaml -f compose.prototype-sms-ledger.yaml --profile app up -d --build web
+# then open http://127.0.0.1:8093/sms?variant=1 (variants 1-6).
+# Postgres and Redis publish no host ports so the stack can sit next to others.
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  web:
+    image: securo-sms-parser:proto-sms2
+    environment:
+      SMS_LEDGER_PROTOTYPE: "1"
+    # Live templates and CSS while iterating; restart web for Python edits.
+    volumes:
+      - ./app:/app/app:ro
+    ports: !override
+      - "127.0.0.1:8093:8000"
+  worker:
+    image: securo-sms-parser:proto-sms2

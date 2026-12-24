@@ -19,6 +19,7 @@ from app.db import db_session
 from app.models import LlmParse, Message, Rule, Write
 from app.rules.engine import evaluate
 from app.securo import lists as securo_lists
+from app.web import sms_ledger_prototype  # PROTOTYPE: remove with the branch
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
@@ -296,6 +297,9 @@ def sms_page(
     status: str | None = None,
     sms: str | None = None,
 ):
+    # PROTOTYPE: the ledger variants take over the page behind the env flag.
+    if sms_ledger_prototype.enabled():
+        return sms_ledger_prototype.render(request)
     # Selection: ?sms= wins; otherwise the newest listed message.
     if sms is not None:
         try:
@@ -313,4 +317,7 @@ def sms_page(
 
 @router.get("/sms/{message_id}")
 def sms_detail_page(request: Request, message_id: int):
+    # PROTOTYPE: the ledger variants take over the page behind the env flag.
+    if sms_ledger_prototype.enabled():
+        return sms_ledger_prototype.render(request, message_id)
     return _render_page(request, None, None, message_id)
