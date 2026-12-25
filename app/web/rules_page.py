@@ -1,7 +1,7 @@
 """SMS rule manager UI: list, edit, reorder, and the validation-error state.
 
 Server-rendered HTMX fragments over the rule-manager service (app.rules.admin).
-The picker lists are live from Securo via app.securo.lists; when a list is
+The picker lists are live from Securo via the ledger seam (app.ledger); when a list is
 unavailable the form shows a disabled select instead of failing the page.
 """
 
@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 
-from app.securo import lists as securo_lists
+from app import ledger
 from app.web.sms_browser import highlight_regex
 from app.db import db_session
 from app.models import Rule
@@ -99,7 +99,7 @@ def group_lines(regex: str) -> list:
 def _base_context(request: Request, session, sender: str | None) -> dict:
     """The shared template contract: senders, the selected sender's rules, the
     account list, and the empty form-state keys every response re-fills."""
-    accounts, available = securo_lists.accounts()
+    accounts, available = ledger.get(ledger.SECURO).accounts()
     names = _account_names(accounts)
     senders = _senders(session)
     original = sender
@@ -184,10 +184,10 @@ def save_new_rule(
         # Validate and save; a RuleError re-renders the open form with the message.
         try:
             # A stale or deleted account id must not save; the picker list is live.
-            if securo_lists.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
+            if ledger.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
                 raise RuleError("Securo account is required.")
             # A transfer's destination must be live too; empty means a normal rule.
-            if to_account_id and securo_lists.stale_pick(
+            if to_account_id and ledger.stale_pick(
                 ctx["accounts"], ctx["acc_ok"], to_account_id
             ):
                 raise RuleError("Destination account no longer exists in Securo's list.")
@@ -245,10 +245,10 @@ def save_edit_rule(
         # Validate and save; a RuleError re-renders the open form with the message.
         try:
             # A stale or deleted account id must not save; the picker list is live.
-            if securo_lists.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
+            if ledger.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
                 raise RuleError("Securo account is required.")
             # A transfer's destination must be live too; empty means a normal rule.
-            if to_account_id and securo_lists.stale_pick(
+            if to_account_id and ledger.stale_pick(
                 ctx["accounts"], ctx["acc_ok"], to_account_id
             ):
                 raise RuleError("Destination account no longer exists in Securo's list.")

@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from markupsafe import escape
 
 from app.pipeline import jobs
-from app.securo import lists as securo_lists
+from app import ledger
 from app.pipeline import token_episode
 from app.web.sms_browser import date_label, display_status, highlight_body, matched_rule, regex_legend
 from app.web.inbox import keys
@@ -56,7 +56,7 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
     # The Transfer pick: empty means a normal rule (#21).
     to_value = form.get("to_account_id") or ""
 
-    accounts, acc_ok = securo_lists.accounts()
+    accounts, acc_ok = ledger.get(ledger.SECURO).accounts()
     if acc_ok and account_value and account_value not in {a["id"] for a in accounts}:
         account_value = ""
 
@@ -201,7 +201,7 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
     suggestion = session.get(Suggestion, suggestion_id)
     parse = session.get(LlmParse, suggestion.parse_id)
     message = session.get(Message, parse.message_id) if parse else None
-    accounts, _ = securo_lists.accounts()
+    accounts, _ = ledger.get(ledger.SECURO).accounts()
     account_id = (result or {}).get("account_id", "")
     account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id)
 
@@ -273,13 +273,13 @@ def dead_letter_write_context(session, write_id: int) -> dict:
     txn = jobs.stored_transaction(write)
     if txn is None and rule is not None:
         txn = find_transaction([rule], message.body, received_at=message.received_at)
-    accounts, _ = securo_lists.accounts()
+    accounts, _ = ledger.get(ledger.SECURO).accounts()
     account_id = txn.account_id if txn else (rule.account_id if rule else "")
     account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id or "—")
     category_name = ""
     category_id = txn.category_id if txn else None
     if category_id:
-        categories, _ = securo_lists.categories()
+        categories, _ = ledger.get(ledger.SECURO).categories()
         category_name = next((c["name"] for c in categories if c["id"] == category_id), category_id)
 
     # The 401 line belongs to the template: it links the token row.

@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 
 import app.config as config
 from app.pipeline import llm
-from app.securo import lists as securo_lists
+from app import ledger
 from app.web.sms_browser import highlight_body, regex_legend
 from app.db import db_session
 from app.models import Rule
@@ -174,7 +174,7 @@ def _context(request: Request, session, **overrides) -> dict:
         "max_groups": MAX_CAPTURE_GROUPS,
     }
     # The account list feeds the save section.
-    accounts, acc_ok = securo_lists.accounts()
+    accounts, acc_ok = ledger.get(ledger.SECURO).accounts()
     ctx.update(accounts=accounts, acc_ok=acc_ok)
     ctx.update(
         sender_value="",
@@ -258,8 +258,8 @@ def propose(
         rules = _sender_rules(session, sender)
         # The prompt classifies against Securo's live lists; unavailable
         # lists simply read "(none)" in the prompt.
-        account_list, _acc_ok = securo_lists.accounts()
-        category_list, _cat_ok = securo_lists.categories()
+        account_list, _acc_ok = ledger.get(ledger.SECURO).accounts()
+        category_list, _cat_ok = ledger.get(ledger.SECURO).categories()
         # A transient message: the playground stores nothing (user decision).
         transient = SimpleNamespace(
             sender=sender, body=body, received_at=datetime.now(timezone.utc)
@@ -367,7 +367,7 @@ def save(
     """Save through the rule manager: the same validation, account mapping,
     and append-at-end placement as #14 (user decisions on #17)."""
     with db_session() as session:
-        accounts, acc_ok = securo_lists.accounts()
+        accounts, acc_ok = ledger.get(ledger.SECURO).accounts()
         try:
             # A declined answer can never become a rule (user decision).
             if llm_kind == "declined":
@@ -395,9 +395,9 @@ def save(
             # No account is preselected, so an empty pick is a user error.
             if not account_id.strip():
                 raise RuleError("Securo account is required.")
-            if securo_lists.stale_pick(accounts, acc_ok, account_id):
+            if ledger.stale_pick(accounts, acc_ok, account_id):
                 raise RuleError("Securo account is required.")
-            if to_account_id and securo_lists.stale_pick(
+            if to_account_id and ledger.stale_pick(
                 accounts, acc_ok, to_account_id
             ):
                 raise RuleError("Destination account no longer exists in Securo's list.")

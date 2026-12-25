@@ -3,14 +3,16 @@
 Both lists change rarely, so one in-process entry per tool spares Securo a
 call per form load. A fetch error falls back to the stale entry; without one
 it raises. The malformed-list check is the trust boundary: a picker never
-renders a list Securo did not actually answer with. The stale-pick check is
-the save routes' guard against an id that left the live list.
+renders a list Securo did not actually answer with. Callers reach these
+lists through the ledger seam (app.ledger), which also owns the stale-pick
+check.
 """
 
 import time
 from typing import Optional
 
 import app.config as config
+from app.ledger import stale_pick  # noqa: F401  (re-exported for callers of this module)
 from app.securo.mcp import McpClient, McpError
 
 # Picker cache lifetime; short enough that list edits show up quickly.
@@ -72,13 +74,6 @@ def categories() -> tuple[list[dict], bool]:
         return get_list("list_categories", client()), True
     except McpError:
         return [], False
-
-
-def stale_pick(picks: list[dict], available: bool, pick_id: str) -> bool:
-    """True when a submitted pick is stale: the list is live and the id is
-    not in it (an empty pick counts as stale). A route that treats an empty
-    pick as valid checks for emptiness before calling."""
-    return available and pick_id not in {p["id"] for p in picks}
 
 
 def forget(tool: str) -> None:

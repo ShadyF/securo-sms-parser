@@ -21,8 +21,9 @@ import app.config as config
 from app.models import AppSetting, PayeeCategory
 from app.pipeline import llm
 from app.rules.engine import Transaction
-from app.securo import lists as securo_lists
-from app.securo.mcp import McpClient, McpError
+from app import ledger
+# Not called here; existing tests patch the picker lists through this name.
+from app.securo import lists as securo_lists  # noqa: F401
 
 
 # The app_settings key of the categorization switch; on by default.
@@ -89,16 +90,14 @@ def _ask_llm(message, txn: Transaction, categories: list) -> Optional[str]:
 
 def assign_category(session: Session, message, txn: Transaction) -> None:
     """Fill txn.category_id for one parsed SMS; it stays None when nothing fits."""
-    categories, available = securo_lists.categories()
+    # Securo is the only ledger today; its category list comes through the seam.
+    target = ledger.get(ledger.SECURO)
+    categories, available = target.categories()
 
     # A transfer moves money between the owner's accounts: both legs take
-    # the "Transfers" category when Securo has one, as the imported
-    # transfers do.
+    # the ledger's transfer category (Securo's "Transfers"), if it has one.
     if txn.to_account_id:
-        txn.category_id = next(
-            (c["id"] for c in categories if str(c.get("name", "")).lower() == "transfers"),
-            None,
-        )
+        txn.category_id = target.transfer_category_id(categories)
         return
 
     # The switch off sets no categories at all: no payee memory, no LLM.

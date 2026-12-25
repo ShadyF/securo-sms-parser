@@ -30,7 +30,7 @@ from app.web.inbox.queue import items, token_condition
 import app.config as config
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.pipeline import llm
-from app.securo import lists as securo_lists
+from app import ledger
 from app.rules.admin import RuleError
 
 router = APIRouter()
@@ -338,11 +338,11 @@ def approve_route(
         d = review_context(session, suggestion_id, form=form)
         try:
             # Stale picks must not save, like the rules page checks.
-            if account_id and securo_lists.stale_pick(
+            if account_id and ledger.stale_pick(
                 d["accounts"], d["acc_ok"], account_id
             ):
                 raise RuleError("Securo account is required.")
-            if to_account_id and securo_lists.stale_pick(
+            if to_account_id and ledger.stale_pick(
                 d["accounts"], d["acc_ok"], to_account_id
             ):
                 raise RuleError("Destination account no longer exists in Securo's list.")
@@ -459,7 +459,7 @@ def ask_again_route(
             content = llm.chat(
                 providers[0],
                 llm.build_messages(
-                    message, rules, securo_lists.categories()[0], d["accounts"], feedback
+                    message, rules, ledger.get(ledger.SECURO).categories()[0], d["accounts"], feedback
                 ),
             )
             proposed = llm.parse_answer(content).get("proposed_regex")
@@ -492,7 +492,7 @@ def retry_write_route(request: Request, write_id: int):
         txn = jobs.stored_transaction(write) if write else None
         rule = matched_rule(session, message) if message and txn is None else None
         account_id = txn.account_id if txn else (rule.account_id if rule else "")
-        accounts, _ = securo_lists.accounts()
+        accounts, _ = ledger.get(ledger.SECURO).accounts()
         account_name = next(
             (a["name"] for a in accounts if a["id"] == account_id),
             account_id or "—",

@@ -6,10 +6,10 @@ endpoint is never contacted from this repo.
 """
 
 import json
-from typing import Optional
 
 import httpx
 
+from app.ledger import LedgerAuthError, LedgerError
 from app.pipeline import token_episode
 
 # Short enough that a hung MCP call fails the attempt instead of stalling the
@@ -17,17 +17,15 @@ from app.pipeline import token_episode
 MCP_TIMEOUT = 10.0
 
 
-class McpError(Exception):
-    """The MCP server answered with an error (retryable)."""
+class McpError(LedgerError):
+    """The MCP server answered with an error (retryable).
 
-    def __init__(self, message: str, payload: Optional[dict] = None):
-        super().__init__(message)
-        # Tool results can carry their own error detail (e.g.
-        # duplicate_payee_name); callers that need it read .payload.
-        self.payload = payload or {}
+    Tool results can carry their own error detail (e.g.
+    duplicate_payee_name); callers that need it read .payload.
+    """
 
 
-class McpAuthError(McpError):
+class McpAuthError(McpError, LedgerAuthError):
     """HTTP 401: the bearer JWT is expired. Retries cannot fix it."""
 
     # True only on the 401 that starts an episode (#19): callers fire the

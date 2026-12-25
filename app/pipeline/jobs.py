@@ -1,4 +1,7 @@
-"""RQ jobs: parse an accepted SMS into a transaction, then write it to Securo.
+"""RQ jobs: parse an accepted SMS into a transaction, then write it to a ledger.
+
+Every ledger call goes through the ledger seam (app.ledger); Securo is the
+only ledger today.
 
 The parse step stores the transaction it produced on the write row (#8): the
 write job resends exactly that data, so retries need no re-parse and a rule
@@ -6,19 +9,22 @@ edited between parse and write cannot change what a retry sends. Enqueueing
 happens after commit so the worker never sees an uncommitted row.
 """
 
-import re
 from typing import Optional
 
 import redis
 from rq import Queue, Retry
 
 import app.config as config
+from app import ledger
 from app.pipeline import categorize, llm, notify, token_episode
 from app.db import db_session
 from app.web.inbox import keys
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.rules.engine import Transaction, evaluate, find_transaction, trial
-from app.securo.mcp import McpAuthError, McpClient, McpError
+from app.ledger import LedgerAuthError
+# The adopt check moved to the Securo ledger; existing tests still reach the
+# tag match through this name.
+from app.securo.ledger import tag_in_notes as _tag_in_notes  # noqa: F401
 
 # Spec #11: jobs retry three times with backoff, then dead-letter. RQ Retry(3)
 # gives one initial attempt plus three retries; the fourth failure marks the
@@ -32,18 +38,6 @@ JOB_RETRY_BACKOFF = 10
 # No LLM provider configured: one attempt, terminal; the fixed reason class
 # the notification carries (#19).
 NO_PROVIDER_ERROR = "no LLM provider configured"
-# The adopt tag every create carries (#9): the retry's duplicate check matches
-# on this tag only, so a hand-entered look-alike transaction is never claimed.
-TAG_PREFIX = "securo-sms-parser:"
-
-
-def _tag_in_notes(notes: Optional[str], tag: str) -> bool:
-    """The tag matches as a whole token inside the notes (#5).
-
-    The owner may append FX details around the tag, so exact equality is
-    wrong; a token boundary keeps ":1" from matching ":12".
-    """
-    return re.search(rf"(?:^|\s){re.escape(tag)}(?:\s|$)", notes or "") is not None
 
 
 def redis_connection():
@@ -56,7 +50,7 @@ def queue():
 
 def _error_kind(exc: Exception) -> str:
     """The failure class of an exception (#7): auth, timeout, or other."""
-    if isinstance(exc, McpAuthError):
+    if isinstance(exc, LedgerAuthError):
         return "auth"
     if "timed out" in str(exc):
         return "timeout"
@@ -297,18 +291,15 @@ def _llm_fallback(session, message, rules) -> None:
 
     try:
         provider = providers[0]
-        # Securo reference lists classify the parse against (spec #11).
-        client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
         # Securo's category and account lists feed the LLM prompt (#11 spec).
-        categories = client.call_tool("list_categories", {}).get("items") or []
-        accounts = client.call_tool("list_accounts", {}).get("items") or []
+        categories, accounts = ledger.get(ledger.SECURO).reference_lists()
         messages = llm.build_messages(message, rules, categories, accounts)
         result = llm.parse_answer(llm.chat(provider, messages))
         # The answer becomes suggestion fields through the shared normalizer.
         # It runs inside the try so a failure is a recorded failure below,
         # never an unhandled raise that leaves the row without a kind.
         fields = llm.normalize_answer(result, accounts, categories)
-    except McpAuthError as exc:
+    except LedgerAuthError as exc:
         # An expired Securo JWT cannot be fixed by retrying: dead-letter at
         # once with the auth kind (#7). The token-expired event decision
         # lives in the token episode module (#19).
@@ -431,6 +422,9 @@ def _self_checked_regex(provider, message, rules, categories, accounts, fields) 
 
 
 def write_message(message_id: int) -> None:
+    # Securo is the only ledger today; every write goes through the seam.
+    target = ledger.get(ledger.SECURO)
+
     with db_session() as session:
         message = session.get(Message, message_id)
         if message is None:
@@ -491,29 +485,17 @@ def write_message(message_id: int) -> None:
         notify.event_dead_letter(
             sender,
             keys.write_key(write_id),
-            "Securo write",
+            f"{target.label} write",
             notify.reason_class(None, "no_transaction"),
             exhausted=False,
         )
         return
 
     try:
-        client = McpClient(config.securo_mcp_url(), config.securo_mcp_token())
-        txn_id = _deliver(
-            client,
-            transaction,
-            _create_payload(transaction, message_id),
-            check_existing,
-            claimed,
-        )
-        # A transfer rule (#21) also writes the opposite leg on the
-        # destination account and links the two as one transfer.
-        leg_id = None
-        if transaction.to_account_id:
-            leg_id = _deliver_transfer_leg(
-                client, transaction, message_id, txn_id, check_existing, claimed
-            )
-    except McpAuthError as exc:
+        # The ledger writes the SMS (both legs for a transfer rule) and
+        # adopts a copy an earlier attempt made instead of duplicating it.
+        result = target.write(transaction, message_id, check_existing, claimed)
+    except LedgerAuthError as exc:
         # An expired JWT cannot be fixed by retrying: dead-letter at once.
         # The token-expired event decision lives in the token episode module.
         _record_failure(message_id, str(exc), dead=True, kind="auth")
@@ -530,7 +512,7 @@ def write_message(message_id: int) -> None:
             notify.event_dead_letter(
                 sender,
                 keys.write_key(write_id),
-                "Securo write",
+                f"{target.label} write",
                 # The same class the row records, so the notice and the
                 # queue agree on the reason (#7).
                 notify.reason_class(str(exc), _error_kind(exc)),
@@ -538,150 +520,9 @@ def write_message(message_id: int) -> None:
             )
         raise
 
-    _record_success(message_id, txn_id, leg_id)
+    _record_success(message_id, result.transaction_id, result.transfer_leg_id)
 
 
-def _create_payload(transaction: Transaction, message_id: int) -> dict:
-    # Securo's propose_create_transaction: amount is always positive, the
-    # direction comes from type; the rule's outflow/inflow maps to Securo's
-    # debit/credit. The currency rides along exactly as captured. Money
-    # converts to the wire format here and nowhere else (#10). The notes tag
-    # lets the adopt check find this message's own transaction (#9).
-    payload = {
-        "description": transaction.description,
-        "amount": float(abs(transaction.amount)),
-        "type": "debit" if transaction.type == "outflow" else "credit",
-        "account_id": transaction.account_id,
-        "date": transaction.date,
-        "apply": True,
-        # The tag is the notes value this create writes; an owner who appends
-        # FX details later keeps them, and the token match still finds the
-        # tag (#5).
-        "notes": f"{TAG_PREFIX}{message_id}",
-    }
-    if transaction.currency:
-        payload["currency"] = transaction.currency
-    # This SMS's category (#21), from the category step.
-    if transaction.category_id:
-        payload["category_id"] = transaction.category_id
-    return payload
-
-
-def _deliver_transfer_leg(
-    client: McpClient,
-    transaction: Transaction,
-    message_id: int,
-    first_id: str,
-    check_existing: bool,
-    claimed: set,
-) -> str:
-    """Write the transfer's opposite leg, then link both legs in Securo.
-
-    The leg carries its own notes tag, so a retry adopts it like the first
-    leg instead of creating a second copy.
-    """
-    # The mirror of the first leg: same money and date, opposite direction,
-    # on the destination account, with the first leg's category.
-    leg = Transaction(
-        account_id=transaction.to_account_id,
-        type="inflow" if transaction.type == "outflow" else "outflow",
-        date=transaction.date,
-        amount=transaction.amount,
-        currency=transaction.currency,
-        description=transaction.description,
-        payee=transaction.payee,
-        category_id=transaction.category_id,
-    )
-    payload = _create_payload(leg, message_id)
-    payload["notes"] = f"{TAG_PREFIX}{message_id}:to"
-    leg_id = _deliver(client, leg, payload, check_existing, claimed)
-
-    # A retry may follow a successful link: Securo reports an existing pair
-    # through the candidates call, so the link runs only once.
-    if check_existing:
-        found = client.call_tool("list_transfer_candidates", {"transaction_id": first_id})
-        if isinstance(found, dict) and found.get("linked"):
-            return leg_id
-    client.call_tool(
-        "propose_link_transfer", {"transaction_ids": [first_id, leg_id], "apply": True}
-    )
-    return leg_id
-
-
-def _deliver(
-    client: McpClient,
-    transaction: Transaction,
-    payload: dict,
-    check_existing: bool,
-    claimed: set,
-) -> str:
-    if check_existing:
-        # A prior attempt may have created the row (timeout, crash, or a later
-        # step failing). Look for an existing transaction and adopt it instead
-        # of duplicating (spec #11 idempotency). The adopt check matches on
-        # the message tag only (#9), so a hand-entered look-alike row is
-        # never claimed; ids other write rows recorded are skipped.
-        args = {
-            "account_ids": [payload["account_id"]],
-            "from_date": payload["date"],
-            "to_date": payload["date"],
-            "tx_type": payload["type"],
-            "limit": 50,
-        }
-        if payload.get("currency"):
-            args["currency"] = payload["currency"]
-        found = client.call_tool("list_transactions", args).get("items") or []
-        tag = payload["notes"]
-        matching = [
-            txn
-            for txn in found
-            if _tag_in_notes(txn.get("notes"), tag)
-            and str(txn["id"]) not in claimed
-        ]
-        if matching:
-            txn_id = str(matching[0]["id"])
-            _link_payee(client, txn_id, transaction.payee)
-            return txn_id
-
-    txn_id = str(client.call_tool("propose_create_transaction", payload)["id"])
-    _link_payee(client, txn_id, transaction.payee)
-    return txn_id
-
-
-def _find_payee_id(client: McpClient, payee: str) -> Optional[str]:
-    # list_payees answers {items: [{id, name}, ...]}.
-    items = client.call_tool("list_payees", {}).get("items") or []
-    return next(
-        (
-            str(p["id"])
-            for p in items
-            if str(p.get("name", "")).lower() == payee.lower()
-        ),
-        None,
-    )
-
-
-def _link_payee(client: McpClient, txn_id: str, payee: Optional[str]) -> None:
-    # Payee: check list_payees, create when missing, link via
-    # propose_update_transaction (payee_id) after creation.
-    if not payee:
-        return
-    payee_id = _find_payee_id(client, payee)
-    if payee_id is None:
-        try:
-            created = client.call_tool(
-                "propose_create_payee", {"name": payee, "apply": True}
-            )
-            payee_id = str(created["payee"]["id"])
-        except McpError as exc:
-            if exc.payload.get("error") != "duplicate_payee_name":
-                raise
-            # Another caller created it in the meantime: re-list.
-            payee_id = _find_payee_id(client, payee)
-    client.call_tool(
-        "propose_update_transaction",
-        {"transaction_id": txn_id, "payee_id": payee_id, "apply": True},
-    )
 
 
 def _record_failure(message_id: int, error: str, dead: bool, kind: str) -> None:

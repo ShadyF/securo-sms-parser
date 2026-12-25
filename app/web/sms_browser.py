@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.db import db_session
 from app.models import LlmParse, Message, Rule, Write
 from app.rules.engine import evaluate
-from app.securo import lists as securo_lists
+from app import ledger
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
@@ -264,8 +264,8 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
     # when there is a receipt, and an id stands in when Securo is down.
     names = {}
     if detail and detail["txn"]:
-        accounts, _ = securo_lists.accounts()
-        categories, _ = securo_lists.categories()
+        accounts, _ = ledger.get(ledger.SECURO).accounts()
+        categories, _ = ledger.get(ledger.SECURO).categories()
         names = {item["id"]: item["name"] for item in accounts + categories}
 
     return templates.TemplateResponse(
