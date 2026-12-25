@@ -436,7 +436,7 @@ def write_message(message_id: int) -> None:
         if write.status in ("succeeded", "dead", "discarded"):
             return
 
-        # Count the attempt before the MCP call so a crash mid-call is visible.
+        # Count the attempt before the ledger call so a crash mid-call is visible.
         prior_error = bool(write.last_error)
         write.attempts += 1
         attempts = write.attempts
@@ -521,8 +521,6 @@ def write_message(message_id: int) -> None:
         raise
 
     _record_success(message_id, result.transaction_id, result.transfer_leg_id)
-
-
 
 
 def _record_failure(message_id: int, error: str, dead: bool, kind: str) -> None:

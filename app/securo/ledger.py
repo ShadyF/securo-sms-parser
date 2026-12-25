@@ -64,6 +64,7 @@ class SecuroLedger:
         check_existing: bool,
         claimed: set,
     ) -> WriteResult:
+        # One client serves every call of this write.
         client = lists.client()
 
         # The rule's account gets this SMS's transaction, adopted when an

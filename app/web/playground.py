@@ -258,8 +258,9 @@ def propose(
         rules = _sender_rules(session, sender)
         # The prompt classifies against Securo's live lists; unavailable
         # lists simply read "(none)" in the prompt.
-        account_list, _acc_ok = ledger.get(ledger.SECURO).accounts()
-        category_list, _cat_ok = ledger.get(ledger.SECURO).categories()
+        target = ledger.get(ledger.SECURO)
+        account_list, _acc_ok = target.accounts()
+        category_list, _cat_ok = target.categories()
         # A transient message: the playground stores nothing (user decision).
         transient = SimpleNamespace(
             sender=sender, body=body, received_at=datetime.now(timezone.utc)

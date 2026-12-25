@@ -3,7 +3,7 @@
 Validation on save rejects with clear messages the UI shows verbatim; the
 regex check is the shared validator from app.rules.validation (the same one
 the suggestion approval reuses). Account liveness is the route's job via
-app.securo.lists, not this service's.
+the ledger seam (app.ledger), not this service's.
 """
 
 from sqlalchemy import func, select

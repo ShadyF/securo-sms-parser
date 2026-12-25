@@ -12,14 +12,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.ledger
+import app.pipeline.notify
 import app.main as main_module
 import app.pipeline.categorize as categorize
 import app.pipeline.jobs as jobs
-from app.ledger import LedgerAuthError, LedgerError, WriteResult
-from app.models import Message, Write
+from app.ledger import Ledger, LedgerAuthError, LedgerError, WriteResult
+from app.models import LlmParse, Message, Write
+from app.securo.ledger import SecuroLedger
 from app.rules.engine import Transaction
 
-ACCOUNTS = [{"id": "stub-acct-1", "name": "Stub Everyday"}]
+ACCOUNTS = [
+    {"id": "stub-acct-1", "name": "Stub Everyday"},
+    {"id": "stub-acct-2", "name": "Stub Savings"},
+]
+PROVIDER = {"name": "stub", "base_url": "http://stub", "model": "m", "api_key": "k"}
 CATEGORIES = [
     {"id": "stub-cat-1", "name": "Stub Dining"},
     {"id": "stub-cat-2", "name": "Stub Moves"},
@@ -32,17 +38,20 @@ class StubLedger:
     name = "securo"
     label = "Securo"
 
-    def __init__(self):
-        self.writes = []
-        self.outcome = WriteResult("stub-txn-1", None)
-
     def accounts(self):
         return ACCOUNTS, True
 
     def categories(self):
         return CATEGORIES, True
 
+    def __init__(self):
+        self.writes = []
+        self.outcome = WriteResult("stub-txn-1", None)
+        self.lists_error = None
+
     def reference_lists(self):
+        if self.lists_error is not None:
+            raise self.lists_error
         return CATEGORIES, ACCOUNTS
 
     def transfer_category_id(self, categories):
@@ -65,6 +74,28 @@ def stub(monkeypatch):
     ledger = StubLedger()
     monkeypatch.setitem(app.ledger._registry, app.ledger.SECURO, lambda: ledger)
     return ledger
+
+
+@pytest.fixture
+def pushes(monkeypatch):
+    # The jobs run in-process here, so a list records every notification.
+    sent = []
+    monkeypatch.setattr(app.pipeline.notify, "push", lambda title, body, priority, click: sent.append((title, body)))
+    return sent
+
+
+# Both ledgers must offer what the pipeline calls; a static check of the
+# Protocol, since the repo runs no type checker.
+_securo: Ledger = SecuroLedger()
+_stub: Ledger = StubLedger()
+
+
+def test_securo_and_stub_cover_the_ledger_protocol():
+    members = {"name", "label"} | {
+        attr for attr, value in vars(Ledger).items() if callable(value) and not attr.startswith("_")
+    }
+    for ledger in (SecuroLedger(), StubLedger()):
+        assert all(hasattr(ledger, attr) for attr in members), type(ledger).__name__
 
 
 def txn(**overrides) -> Transaction:
@@ -119,18 +150,24 @@ def test_write_job_keeps_the_transfer_leg_id(db_session, stub):
     assert write.securo_transfer_leg_id == "stub-leg-1"
 
 
-def test_auth_refusal_from_any_ledger_dead_letters_at_once(db_session, stub):
-    stub.outcome = LedgerAuthError("stub: credentials refused")
+def test_auth_refusal_from_any_ledger_dead_letters_at_once(db_session, stub, pushes):
+    # The refusal that starts an episode carries the episode flag.
+    refusal = LedgerAuthError("stub: credentials refused")
+    refusal.episode = True
+    stub.outcome = refusal
     message_id = _parsed_message(db_session, txn())
 
     jobs.write_message(message_id)
 
+    # The episode notice fires once, and the row waits on it as a dead letter.
+    assert [title for title, _ in pushes] == ["Securo token expired"]
     db_session.expire_all()
     write = db_session.query(Write).filter(Write.message_id == message_id).one()
     assert (write.status, write.error_kind) == ("dead", "auth")
 
 
 def test_other_ledger_failure_counts_an_attempt_and_raises(db_session, stub):
+    # A plain ledger failure on the first attempt.
     stub.outcome = LedgerError("stub: unavailable")
     message_id = _parsed_message(db_session, txn())
 
@@ -141,6 +178,58 @@ def test_other_ledger_failure_counts_an_attempt_and_raises(db_session, stub):
     db_session.expire_all()
     write = db_session.query(Write).filter(Write.message_id == message_id).one()
     assert (write.status, write.attempts, write.error_kind) == ("pending", 1, "other")
+
+
+def test_last_failed_attempt_names_the_ledger_in_the_notice(db_session, stub, pushes):
+    # One attempt is left before the row dead-letters.
+    stub.outcome = LedgerError("stub: unavailable")
+    message_id = _parsed_message(db_session, txn())
+    write = db_session.query(Write).filter(Write.message_id == message_id).one()
+    write.attempts = jobs.MAX_ATTEMPTS - 1
+    db_session.commit()
+
+    with pytest.raises(LedgerError):
+        jobs.write_message(message_id)
+
+    # The notice quotes the ledger's label, as it did before the seam.
+    [(_, body)] = pushes
+    assert body.startswith("Securo write failed")
+
+
+def _unmatched_message(session) -> int:
+    """An accepted SMS from a sender with no rules, bound for the LLM fallback."""
+    message = Message(sender="UNKNOWN-BANK", body="synthetic unknown format", status="accepted")
+    session.add(message)
+    session.commit()
+    return message.id
+
+
+def test_llm_fallback_auth_refusal_dead_letters_the_parse(db_session, stub, monkeypatch):
+    # A provider is set, so the fallback reaches the ledger's lists.
+    monkeypatch.setattr(jobs.config, "llm_providers", lambda: [PROVIDER])
+    stub.lists_error = LedgerAuthError("stub: credentials refused")
+    message_id = _unmatched_message(db_session)
+
+    jobs.parse_message(message_id)
+
+    # Retrying cannot fix refused credentials: the parse stops at once.
+    db_session.expire_all()
+    parse = db_session.query(LlmParse).filter(LlmParse.message_id == message_id).one()
+    assert (parse.status, parse.error_kind) == ("dead", "auth")
+
+
+def test_llm_fallback_list_failure_raises_for_a_retry(db_session, stub, monkeypatch):
+    # The lists are read live, so a ledger failure reaches the retry policy.
+    monkeypatch.setattr(jobs.config, "llm_providers", lambda: [PROVIDER])
+    stub.lists_error = LedgerError("stub: unavailable")
+    message_id = _unmatched_message(db_session)
+
+    with pytest.raises(LedgerError):
+        jobs.parse_message(message_id)
+
+    db_session.expire_all()
+    parse = db_session.query(LlmParse).filter(LlmParse.message_id == message_id).one()
+    assert (parse.status, parse.error_kind, parse.attempts) == (None, "other", 1)
 
 
 def test_category_step_reads_the_stub(db_session, stub):

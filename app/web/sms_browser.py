@@ -264,8 +264,9 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
     # when there is a receipt, and an id stands in when Securo is down.
     names = {}
     if detail and detail["txn"]:
-        accounts, _ = ledger.get(ledger.SECURO).accounts()
-        categories, _ = ledger.get(ledger.SECURO).categories()
+        target = ledger.get(ledger.SECURO)
+        accounts, _ = target.accounts()
+        categories, _ = target.categories()
         names = {item["id"]: item["name"] for item in accounts + categories}
 
     return templates.TemplateResponse(

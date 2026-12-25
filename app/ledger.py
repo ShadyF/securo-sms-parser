@@ -20,7 +20,7 @@ SECURO = "securo"
 
 
 class LedgerError(Exception):
-    """A ledger call failed; the write job retries it."""
+    """A ledger call failed; the calling job's retry policy decides."""
 
     def __init__(self, message: str, payload: Optional[dict] = None):
         super().__init__(message)
@@ -109,6 +109,6 @@ def _securo() -> Ledger:
 _registry: dict[str, Callable[[], Ledger]] = {SECURO: _securo}
 
 
-def get(name: str = SECURO) -> Ledger:
+def get(name: str) -> Ledger:
     """The ledger stored under ``name``."""
     return _registry[name]()
