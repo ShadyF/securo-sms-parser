@@ -91,6 +91,7 @@ def _store_parsed(
     session, message_id: int, rule_id: Optional[int], txn: Transaction
 ) -> None:
     """Keep what the parse extracted, once per SMS (ADR 0001)."""
+    # A re-run (legacy recompute, approval) updates the one row in place.
     parsed = (
         session.query(ParsedTransaction)
         .filter(ParsedTransaction.message_id == message_id)
@@ -99,6 +100,8 @@ def _store_parsed(
     if parsed is None:
         parsed = ParsedTransaction(message_id=message_id)
         session.add(parsed)
+
+    # Only ledger-neutral fields: accounts and category belong to writes.
     parsed.rule_id = rule_id
     parsed.type = txn.type
     parsed.date = txn.date
@@ -155,18 +158,37 @@ def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SE
     """Give a dead-lettered write a fresh attempt budget (owner decision).
 
     The prior error stays as the marker that keeps the adopt check on: the
-    failed attempts may have reached Securo. False when there is no dead
+    failed attempts may have reached the ledger. False when there is no dead
     write to reset (stale tab, or already retried).
     """
     write = _ledger_write(session, message_id, ledger_name)
     if write is None or write.status != "dead":
         return False
+
+    # A no-account refusal resent as-is would refuse again: the retry takes
+    # the accounts from the rule as it is now (GLOSSARY: Ledger write).
+    if write.error_kind == "no_account":
+        _reread_rule_accounts(session, write)
+
     write.status = "pending"
     write.attempts = 0
     # The failure kind goes with the retry: a stale auth marker must not pin
     # the token row (#7).
     write.error_kind = None
     return True
+
+
+def _reread_rule_accounts(session, write: Write) -> None:
+    """Refill a write's account and destination from its rule as it is now.
+
+    A deleted rule or a rule still without an account leaves them empty, so
+    the next attempt refuses again with the same reason.
+    """
+    rule_id = write.parsed.rule_id if write.parsed else None
+    rule = session.get(Rule, rule_id) if rule_id is not None else None
+    write.account_id, write.to_account_id = (
+        rule.accounts_for(write.ledger) if rule else (None, None)
+    )
 
 
 def parse_dead_letter(parse: Optional[LlmParse]) -> bool:
@@ -266,8 +288,10 @@ def parse_message(message_id: int) -> None:
             return
 
         # The SMS gets its own category (#21): Securo's payee memory, then
-        # the LLM; no fit leaves it empty for the owner to set in Securo.
-        categorize.assign_category(session, message, transaction)
+        # the LLM; no fit leaves it empty for the owner to set in Securo. A
+        # rule with no Securo account is refused at write, so it asks nothing.
+        if transaction.account_id is not None:
+            categorize.assign_category(session, message, transaction)
 
         message.status = "parsed"
         # Store the parse and the Securo write row (#8): the write job

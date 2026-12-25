@@ -77,6 +77,12 @@ def test_sms_page_filters_by_sender_and_status(db_session):
     assert f'data-id="{hsbc.id}"' in by_status.text
     assert f'data-id="{cib.id}"' not in by_status.text
 
+    # "parsed" is the parsed stage minus the SMS a ledger already wrote.
+    parsed = client.get("/sms", params={"status": "parsed"})
+    assert parsed.status_code == 200
+    assert f'data-id="{cib.id}"' in parsed.text
+    assert f'data-id="{hsbc.id}"' not in parsed.text
+
 
 def seed_rule(session, sender, regex, position=1):
     from app.models import Rule

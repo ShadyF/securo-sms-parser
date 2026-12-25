@@ -449,3 +449,57 @@ def test_retry_write_panel_shows_the_stored_transactions_account(client, db_sess
     assert resp.status_code == 200
     assert "acct-2" in resp.text  # the stored account, unnamed in the list
     assert "Everyday Card" not in resp.text  # the current rule's account
+
+
+@pytest.fixture
+def enqueued_ledgers(monkeypatch):
+    # Records the ledger each re-enqueued write goes to.
+    calls = []
+    monkeypatch.setattr(
+        app.pipeline.jobs, "enqueue_write",
+        lambda mid, ledger_name="securo": calls.append((mid, ledger_name)),
+    )
+    return calls
+
+
+def _two_ledger_writes(db):
+    """One SMS with a succeeded Securo write and a dead Sure write."""
+    message = _message(db, hours_ago=6)
+    db.add(Write(message_id=message.id, ledger="securo", status="succeeded", attempts=1,
+                 ledger_transaction_id="securo-txn-1"))
+    sure = Write(message_id=message.id, ledger="sure", status="dead", attempts=4,
+                 last_error=TIMEOUT_ERROR, error_kind="timeout")
+    db.add(sure)
+    db.commit()
+    return message, sure.id
+
+
+def _rows(db, message_id):
+    db.expire_all()
+    return {w.ledger: w for w in db.query(Write).filter(Write.message_id == message_id)}
+
+
+def test_retry_acts_on_the_dead_rows_own_ledger(client, db_session, enqueued_ledgers):
+    message, sure_id = _two_ledger_writes(db_session)
+
+    resp = client.post(f"/dead-letters/writes/{sure_id}/retry", headers=HTMX)
+
+    # Only the Sure row resets, and the job is queued for Sure.
+    assert resp.status_code == 200
+    rows = _rows(db_session, message.id)
+    assert (rows["sure"].status, rows["sure"].attempts) == ("pending", 0)
+    assert (rows["securo"].status, rows["securo"].attempts) == ("succeeded", 1)
+    assert enqueued_ledgers == [(message.id, "sure")]
+
+
+def test_discard_acts_on_the_dead_rows_own_ledger(client, db_session, enqueued_ledgers):
+    message, sure_id = _two_ledger_writes(db_session)
+
+    resp = client.post(f"/dead-letters/writes/{sure_id}/discard", headers=HTMX)
+
+    # Only the Sure row is discarded; nothing is queued.
+    assert resp.status_code == 200
+    rows = _rows(db_session, message.id)
+    assert rows["sure"].status == "discarded"
+    assert rows["securo"].status == "succeeded"
+    assert enqueued_ledgers == []

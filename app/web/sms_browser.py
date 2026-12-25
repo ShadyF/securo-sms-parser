@@ -13,11 +13,10 @@ from typing import Iterable, Optional
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
+from sqlalchemy import exists
 from sqlalchemy.orm import Session
 
 from app.db import db_session
-from sqlalchemy import exists
-
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Write
 from app.rules.engine import evaluate
 from app import ledger
@@ -52,14 +51,15 @@ WRITE_TONES = {"succeeded": "ok", "pending": "amb", "dead": "bad"}
 GROUP_SPAN = re.compile(r"\(\?P<(\w+)>([^()]*(?:\([^()]*\))*)\)")
 
 
-def display_status(message_status: str, write_statuses: Iterable[str] = ()) -> str:
+def display_status(message_status: str, ledger_statuses: Iterable[str] = ()) -> str:
     """The status a row or badge shows, from the pipeline stage and the
     statuses of the SMS's ledger writes.
 
     A dead write reads dead, never success. Written is per ledger (ADR
     0001): a parsed SMS reads written once any ledger write succeeded.
     """
-    statuses = set(write_statuses)
+    # A failure anywhere outranks success, so a dead write is never hidden.
+    statuses = set(ledger_statuses)
     if "dead" in statuses:
         return "dead"
     if message_status == "parsed" and "succeeded" in statuses:
@@ -72,6 +72,8 @@ def write_statuses(session: Session, message_ids: list[int]) -> dict[int, list[s
     found: dict[int, list[str]] = {}
     if not message_ids:
         return found
+
+    # Group the statuses per message; a message with no writes is absent.
     rows = session.query(Write.message_id, Write.status).filter(Write.message_id.in_(message_ids))
     for message_id, status in rows:
         found.setdefault(message_id, []).append(status)
@@ -93,11 +95,15 @@ def filter_status(query, status: Optional[str]):
     """
     if not status:
         return query
+
+    # The two derived statuses split the parsed stage on a succeeded write.
     succeeded = exists().where(Write.message_id == Message.id, Write.status == "succeeded")
     if status == "written":
         return query.filter(Message.status == "parsed", succeeded)
     if status == "parsed":
         return query.filter(Message.status == "parsed", ~succeeded)
+
+    # Every other status is the pipeline stage itself.
     return query.filter(Message.status == status)
 
 

@@ -88,9 +88,12 @@ class Rule(Base):
         accounts for a ledger has no account for it (GLOSSARY: Transfer
         rule), so both come back None.
         """
+        # A plain rule needs only its account in this ledger.
         account = getattr(self, f"{ledger}_account_id") or None
         if not self.is_transfer:
             return account, None
+
+        # A transfer needs both legs' accounts, or it has none here.
         destination = getattr(self, f"{ledger}_to_account_id") or None
         if account is None or destination is None:
             return None, None

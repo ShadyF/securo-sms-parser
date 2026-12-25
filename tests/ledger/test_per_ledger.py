@@ -13,7 +13,7 @@ import pytest
 import app.ledger
 import app.pipeline.jobs as jobs
 from app.ledger import SECURO, SURE, WriteResult, resolve_active_ledger
-from app.models import Message, ParsedTransaction, PayeeCategory, Rule, Write
+from app.models import AppSetting, Message, ParsedTransaction, PayeeCategory, Rule, Write
 from app.pipeline import categorize
 from app.rules.engine import Transaction, find_transaction
 
@@ -161,6 +161,30 @@ def test_rule_without_an_account_for_the_ledger_is_refused_at_write(db_session, 
     assert ledgers[SECURO].writes == []
 
 
+def test_retry_of_a_no_account_refusal_takes_the_rules_accounts_again(db_session, ledgers):
+    # A refused Securo write for a rule that had no Securo account.
+    rule = Rule(sender="ALERTS-BANK", position=1, regex="x", type="outflow",
+                sure_account_id="sure-acct-1")
+    db_session.add(rule)
+    db_session.flush()
+    message_id = _message(db_session)
+    jobs.store_parsed_transaction(db_session, message_id, rule.id, txn(account_id=None))
+    write = _write(db_session, message_id, SECURO)
+    write.status, write.error_kind = "dead", "no_account"
+    db_session.commit()
+
+    # The owner adds a Securo account, then retries.
+    rule.securo_account_id = "securo-acct-2"
+    assert jobs.reset_write_for_retry(db_session, message_id) is True
+    db_session.commit()
+    jobs.write_message(message_id)
+
+    # The retry sent the rule's current account and the write succeeded.
+    [(sent, _claimed)] = ledgers[SECURO].writes
+    assert sent.account_id == "securo-acct-2"
+    assert _write(db_session, message_id, SECURO).status == "succeeded"
+
+
 def test_payee_memory_never_answers_for_the_other_ledger(db_session):
     sale = txn()
 
@@ -233,3 +257,13 @@ def test_engine_carries_the_named_ledgers_accounts():
 def test_active_ledger_resolution(stored, securo_set, sure_set, active):
     # Missing row: Securo if its key is set, else Sure; one key set wins.
     assert resolve_active_ledger(stored, securo_set, sure_set) == active
+
+
+def test_active_ledger_reads_the_stored_setting(db_session, monkeypatch):
+    # Both keys set: the stored row decides, and no row means Securo.
+    monkeypatch.setattr(app.ledger.config, "securo_configured", lambda: True)
+    monkeypatch.setattr(app.ledger.config, "sure_configured", lambda: True)
+    assert app.ledger.active_ledger(db_session) == SECURO
+    db_session.add(AppSetting(key=app.ledger.ACTIVE_LEDGER_KEY, value=SURE))
+    db_session.flush()
+    assert app.ledger.active_ledger(db_session) == SURE

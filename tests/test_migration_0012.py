@@ -231,7 +231,7 @@ def test_writes_are_unique_per_sms_per_ledger_and_ids_per_ledger(fresh_db):
         ))
 
 
-def test_downgrade_restores_0011_when_no_sure_rows_exist(fresh_db):
+def test_downgrade_restores_0011_when_no_blocking_rows_exist(fresh_db):
     url, engine = fresh_db
     ids = _seed_0011(engine)
     assert _alembic(["upgrade", "0012"], url).returncode == 0
@@ -265,21 +265,28 @@ def test_downgrade_restores_0011_when_no_sure_rows_exist(fresh_db):
 
 
 @pytest.mark.parametrize(
-    "sure_row",
+    "blocking_row",
     [
         "UPDATE writes SET ledger = 'sure' WHERE status = 'succeeded'",
         "UPDATE payee_categories SET ledger = 'sure'",
         "UPDATE rules SET sure_account_id = 'sure-acct-1'",
         "INSERT INTO app_settings (key, value) VALUES ('active_ledger', 'sure')",
+        "UPDATE rules SET securo_account_id = NULL WHERE is_transfer = false",
+        "UPDATE rules SET securo_to_account_id = NULL WHERE is_transfer = true",
+        "DELETE FROM writes WHERE status = 'succeeded'",
     ],
-    ids=["sure-write", "sure-payee-memory", "sure-rule-account", "sure-active"],
+    ids=[
+        "sure-write", "sure-payee-memory", "sure-rule-account", "sure-active",
+        "rule-without-securo-account", "transfer-without-securo-destination",
+        "parse-without-write",
+    ],
 )
-def test_downgrade_refuses_once_any_sure_row_exists(fresh_db, sure_row):
+def test_downgrade_refuses_data_0011_cannot_hold(fresh_db, blocking_row):
     url, engine = fresh_db
     _seed_0011(engine)
     assert _alembic(["upgrade", "0012"], url).returncode == 0
     with engine.begin() as conn:
-        conn.execute(text(sure_row))
+        conn.execute(text(blocking_row))
 
     result = _alembic(["downgrade", "0011"], url)
 

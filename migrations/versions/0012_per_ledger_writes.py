@@ -98,6 +98,8 @@ def upgrade() -> None:
     op.add_column(
         "rules", sa.Column("is_transfer", sa.Boolean, nullable=False, server_default=sa.false())
     )
+    # A blank destination from an old save is no destination at all.
+    op.execute("UPDATE rules SET securo_to_account_id = NULL WHERE securo_to_account_id = ''")
     op.execute("UPDATE rules SET is_transfer = (securo_to_account_id IS NOT NULL)")
 
     # Payee memory per ledger: everything remembered so far is Securo's.
