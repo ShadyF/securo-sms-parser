@@ -503,3 +503,23 @@ def test_discard_acts_on_the_dead_rows_own_ledger(client, db_session, enqueued_l
     assert rows["sure"].status == "discarded"
     assert rows["securo"].status == "succeeded"
     assert enqueued_ledgers == []
+
+
+def test_inbox_retries_are_owner_started_writes(client, db_session, monkeypatch):
+    # Inbox Retry and Retry all queue writes the owner started, so they
+    # never carry the automatic flag and push no dead letter (#27, #42).
+    flags = []
+    monkeypatch.setattr(
+        app.pipeline.jobs, "enqueue_write",
+        lambda mid, ledger_name="securo", automatic=False, **_: flags.append(automatic),
+    )
+    message = _message(db_session, hours_ago=6)
+    w_id = _write(db_session, message)
+    client.post(f"/dead-letters/writes/{w_id}/retry", headers=HTMX)
+
+    stopped = _message(db_session, hours_ago=3)
+    _write(db_session, stopped, attempts=1, last_error=AUTH_ERROR, error_kind="auth")
+    app.pipeline.token_episode.mark_expired()
+    client.post("/token/retry-all", follow_redirects=False)
+
+    assert flags == [False, False]

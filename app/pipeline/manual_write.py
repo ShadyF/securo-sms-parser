@@ -165,9 +165,20 @@ def request(
         # Each row is prepared under lock; a lost race is a skip.
         if jobs.request_owner_write(session, item.message_id, ledger_name):
             queued.append(item.message_id)
-        else:
-            item.kind = SKIP
-            item.reason = f"A {LABELS[ledger_name]} write is already in progress"
+            continue
+
+        # The skip names what the row turned into: written, or queued.
+        status = (
+            session.query(Write.status)
+            .filter(Write.message_id == item.message_id, Write.ledger == ledger_name)
+            .scalar()
+        )
+        label = LABELS[ledger_name]
+        item.kind = SKIP
+        item.reason = (
+            f"Already in {label}" if status == "succeeded"
+            else f"A {label} write is already in progress"
+        )
     return outcomes, queued
 
 

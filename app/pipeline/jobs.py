@@ -43,6 +43,10 @@ NO_PROVIDER_ERROR = "no LLM provider configured"
 # The failure kinds whose retry takes the ledger fields again instead of
 # resending the snapshot (#39): the same data would fail the same way.
 RETAKE_FIELDS_KINDS = ("no_account", "rejected")
+# A manual or bulk write over a failed row also takes the fields again when
+# nothing reached the ledger: no kind (a discard before any failure), or no
+# stored transaction (#42).
+RETAKE_ON_REQUEST_KINDS = RETAKE_FIELDS_KINDS + (None, "no_transaction")
 
 
 def redis_connection():
@@ -85,13 +89,21 @@ def stored_transaction(write: Write) -> Optional[Transaction]:
     )
 
 
-def _ledger_write(session, message_id: int, ledger_name: str) -> Optional[Write]:
-    """The message's write row for one ledger, if it has one."""
-    return (
-        session.query(Write)
-        .filter(Write.message_id == message_id, Write.ledger == ledger_name)
-        .one_or_none()
+def _ledger_write(
+    session, message_id: int, ledger_name: str, lock: bool = False
+) -> Optional[Write]:
+    """The message's write row for one ledger, if it has one.
+
+    ``lock`` takes the row lock for an owner action that changes the
+    status (#42): a concurrent Retry or manual write waits, then reads the
+    status the other one committed, never a copy the session loaded before.
+    """
+    query = session.query(Write).filter(
+        Write.message_id == message_id, Write.ledger == ledger_name
     )
+    if lock:
+        query = query.with_for_update().populate_existing()
+    return query.one_or_none()
 
 
 def _store_parsed(
@@ -183,12 +195,7 @@ def request_owner_write(session, message_id: int, ledger_name: str) -> bool:
     """
     # The row under lock, so an Inbox Retry at the same moment cannot
     # reset it a second time.
-    write = (
-        session.query(Write)
-        .filter(Write.message_id == message_id, Write.ledger == ledger_name)
-        .with_for_update()
-        .one_or_none()
-    )
+    write = _ledger_write(session, message_id, ledger_name, lock=True)
 
     # No row yet: create one. A row the pipeline or another click created
     # in between fails the unique key, and only the savepoint rolls back.
@@ -202,11 +209,19 @@ def request_owner_write(session, message_id: int, ledger_name: str) -> bool:
         except IntegrityError:
             return False
     elif write.status in ("dead", "discarded"):
-        # A failed or discarded write gets a fresh attempt budget. The prior
-        # error stays as the adopt-check marker, as on an Inbox Retry.
+        # A write whose attempts may have reached the ledger (timeout, 5xx,
+        # auth) keeps its snapshot, as an Inbox Retry does: new accounts
+        # would hide the earlier copy from the adopt check and write a
+        # second one. Any other failure takes the ledger fields again.
+        keep = write.attempts > 0 and write.error_kind not in RETAKE_ON_REQUEST_KINDS
+
+        # A fresh attempt budget; the prior error stays as the adopt-check
+        # marker, as on an Inbox Retry.
         write.status = "pending"
         write.attempts = 0
         write.error_kind = None
+        if keep:
+            return True
     else:
         return False
 
@@ -225,7 +240,7 @@ def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SE
     rule's Inbox row standing (no_account.refuse). False when there is no dead
     write to reset (stale tab, or already retried).
     """
-    write = _ledger_write(session, message_id, ledger_name)
+    write = _ledger_write(session, message_id, ledger_name, lock=True)
     if write is None or write.status != "dead":
         return False
 
@@ -349,7 +364,7 @@ def discard_write(session, message_id: int, ledger_name: str = ledger.SECURO) ->
 
     The message status stays untouched (owner decision).
     """
-    write = _ledger_write(session, message_id, ledger_name)
+    write = _ledger_write(session, message_id, ledger_name, lock=True)
     if write is None or write.status != "dead":
         return False
     write.status = "discarded"
@@ -785,6 +800,7 @@ def _pick_missing_category(session, message: Message, write: Write) -> None:
     transfer category at the click, and a write without an account is
     refused anyway. The pick is remembered for the payee, as at parse time.
     """
+    # Only a plain write with an account and no category asks.
     transaction = stored_transaction(write)
     if (
         transaction is None
@@ -795,9 +811,12 @@ def _pick_missing_category(session, message: Message, write: Write) -> None:
         return
 
     # Any failure here means no fit: the write goes out with no category
-    # rather than failing a job whose ledger call has not run yet.
+    # rather than failing a job whose ledger call has not run yet. The
+    # savepoint covers the payee memory insert, which a parallel pick for
+    # the same payee may have made first.
     try:
-        categorize.assign_category(session, message, transaction, write.ledger)
+        with session.begin_nested():
+            categorize.assign_category(session, message, transaction, write.ledger)
     except Exception:
         return
     write.category_id = transaction.category_id

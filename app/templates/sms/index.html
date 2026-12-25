@@ -2,7 +2,8 @@
    with a status column per ledger. Each ledger header is a state filter with
    counts. Clicking a row's date or text opens its detail inline under the
    row, one at a time; clicking again closes it. hx-boost keeps links and the
-   filter form as plain GETs that also work without JavaScript.
+   filter form as plain GETs that also work without JavaScript; the tick
+   boxes and their bar need it.
    Manual and bulk writes (#42): row tick boxes and "Tick all N matching"
    raise a floating bar that picks the ledger and opens the Preview write
    drawer; its confirm, and a ledger card's inline confirm, post to
@@ -151,6 +152,7 @@
       var ids = [];
       page.querySelectorAll('input[name="ids"]:checked').forEach(function (b) { ids.push(b.value); });
       if (ids.length) event.detail.parameters["ids"] = ids;
+      if (page.querySelector("[data-tick-all]")) event.detail.parameters["all"] = "1";
       var to = page.querySelector('input[name="to"]:checked');
       if (to) event.detail.parameters["to"] = to.value;
     });

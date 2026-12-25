@@ -570,6 +570,7 @@ def list_names(names: list[str]) -> dict[str, dict]:
     """Each ledger's id -> name lookup, from its cached picker lists. A
     ledger without a key has an empty lookup. Call it with no session open:
     the lists may call the ledgers."""
+    # A keyed ledger answers from its lists; any other has no names.
     lookup = {}
     for name in names:
         if ledger.configured(name):
@@ -732,6 +733,7 @@ def page_url(params: dict, **changes) -> str:
 def _ids(values: list[str]) -> list[int]:
     """The numeric values of a repeated id field, in order, once each; any
     other value is dropped."""
+    # Keep each number once, in the order given.
     found = []
     for value in values:
         if value.isdigit() and int(value) not in found:
@@ -843,7 +845,7 @@ def _render_page(
             "ticked": set(ticked),
             "tick_all": tick_all,
             "target": target,
-            "confirm_ledger": pick.get("write"),
+            "confirm_ledger": pick.get("write") if pick.get("write") in names else None,
             "bulk": bulk,
             "result": result,
             "outcomes": OUTCOMES,
@@ -858,6 +860,7 @@ def _render_page(
 def _name_confirms(cards: list[dict], names: list[str]) -> None:
     """Swap the account ids each card's inline confirm names for the
     ledger's own names; an id that left the list stays as it is."""
+    # Only the ledgers with an open confirm need their lists.
     lookup = list_names([card["name"] for card in cards if card.get("confirm")])
     for card in cards:
         confirm = card.get("confirm")
@@ -912,6 +915,7 @@ async def sms_write(request: Request):
     """Confirm a manual or bulk write (#42): queue ordinary write jobs and
     show what happened. The form carries the SMS ids, the ledger, where the
     confirm came from (the drawer or a row's card) and the list filters."""
+    # The ledger must be a known one; the ids are the SMS to write.
     form = await request.form()
     target = form.get("to")
     if target not in ledger.LEDGERS:
@@ -950,6 +954,7 @@ def sms_live(request: Request, ids: list[str] = Query(default=[])):
     """The status cells of listed SMS whose writes were queued, swapped in
     place as their jobs finish, plus the next refresh while any is still
     queued. The ticks and the open row stay as they are."""
+    # The asked-for rows' states in every shown ledger column.
     wanted = _ids(ids)
     with db_session() as session:
         names = shown_ledgers(session)

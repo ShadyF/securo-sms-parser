@@ -121,7 +121,7 @@ def _seed(session):
     m["pending"] = _sms(session, "BANK-A", rule=both, day=3)
     _write(session, m["pending"], "sure", "pending", account_id="sure-acct-1")
     m["dead"] = _sms(session, "BANK-A", rule=both, day=4)
-    _write(session, m["dead"], "sure", "dead", attempts=4, account_id="sure-acct-2",
+    _write(session, m["dead"], "sure", "dead", attempts=4, account_id="sure-acct-1",
            last_error="Sure HTTP 503", error_kind="other")
     m["discarded"] = _sms(session, "BANK-A", rule=both, day=5)
     _write(session, m["discarded"], "sure", "discarded", account_id="sure-acct-1")
@@ -324,13 +324,34 @@ def test_confirm_takes_the_ledger_fields_again_at_the_click(client, db_session, 
     _post(client, [m["new"].id, m["dead"].id, m["discarded"].id])
 
     db_session.expire_all()
-    for key in ("new", "dead", "discarded"):
+    for key in ("new", "discarded"):
         write = db_session.query(Write).filter_by(message_id=m[key].id, ledger="sure").one()
         assert (write.status, write.attempts, write.error_kind) == ("pending", 0, None)
         assert (write.account_id, write.category_id) == ("sure-acct-2", "sure-cat-1")
-    # The dead write keeps its prior error as the adopt-check marker.
+
+    # The write that failed with HTTP 5xx may be in Sure already: it keeps
+    # its snapshot, so the adopt check looks where the copy would be, and
+    # its prior error stays as the adopt-check marker.
     dead = db_session.query(Write).filter_by(message_id=m["dead"].id, ledger="sure").one()
+    assert (dead.status, dead.attempts, dead.error_kind) == ("pending", 0, None)
+    assert (dead.account_id, dead.category_id) == ("sure-acct-1", None)
     assert dead.last_error == "Sure HTTP 503"
+
+
+@pytest.mark.parametrize("kind", ["rejected", "no_account"])
+def test_a_rejected_or_refused_write_takes_the_fields_again(client, db_session, enqueued, kind):
+    rule = _rule(db_session, "BANK-A", sure="sure-acct-2")
+    message = _sms(db_session, "BANK-A", rule=rule)
+    _write(db_session, message, "sure", "dead", account_id="sure-acct-1" if kind == "rejected" else None,
+           error_kind=kind, last_error="synthetic failure")
+    db_session.commit()
+
+    _post(client, [message.id])
+
+    # Nothing reached Sure, and the same data would fail again.
+    db_session.expire_all()
+    write = db_session.query(Write).filter_by(message_id=message.id, ledger="sure").one()
+    assert (write.status, write.account_id) == ("pending", "sure-acct-2")
 
 
 def test_refusals_store_nothing(client, db_session, enqueued):
@@ -371,6 +392,9 @@ def test_a_concurrent_create_loses_to_the_unique_key(db_session):
         def with_for_update(self):
             return self
 
+        def populate_existing(self):
+            return self
+
         def one_or_none(self):
             other = Write(message_id=m["new"].id, ledger="sure", status="pending", attempts=0)
             db_session.add(other)
@@ -388,6 +412,25 @@ def test_a_concurrent_create_loses_to_the_unique_key(db_session):
     # The other request's row stands untouched, and the session still works.
     assert ready is False
     assert db_session.query(Write).filter_by(message_id=m["new"].id, ledger="sure").count() == 1
+
+
+def test_a_retry_another_session_committed_first_is_not_reset_twice(db_session):
+    from sqlalchemy.orm import Session
+
+    m, _ = _seed(db_session)
+    # This request's plan loaded the dead row into its session.
+    assert _outcomes(db_session, [m["dead"].id])[m["dead"].id][0] == "retry"
+
+    # Meanwhile an Inbox Retry in another session reset it and committed.
+    with Session(db_session.get_bind()) as other:
+        write = other.query(Write).filter_by(message_id=m["dead"].id, ledger="sure").one()
+        write.status, write.attempts = "pending", 0
+        other.commit()
+
+    # The locked read sees that committed status, not the loaded copy, so
+    # the row is not reset a second time and no second job is queued.
+    assert app.pipeline.jobs.request_owner_write(db_session, m["dead"].id, "sure") is False
+    db_session.rollback()
 
 
 def test_an_unknown_ledger_is_a_bad_request(client, db_session, enqueued):
