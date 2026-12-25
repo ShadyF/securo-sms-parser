@@ -368,8 +368,8 @@ def test_playground_save_section_lists_the_active_ledger(client, db_session, led
     assert "securo-acct-1" not in body
 
 
-
 def test_ask_again_sends_only_the_active_ledger_lists(client, db_session, ledgers, prompts, monkeypatch):
+    # Sure-only install; the LLM answers with the default reply.
     keys(monkeypatch, securo=False, sure=True)
     suggestion_id = seed_suggestion(db_session)
     sent, _replies = prompts
@@ -389,6 +389,7 @@ def test_ask_again_sends_only_the_active_ledger_lists(client, db_session, ledger
 
 
 def test_playground_propose_sends_only_the_active_ledger_lists(client, ledgers, prompts, monkeypatch):
+    # Sure-only install; the LLM names a Sure account.
     keys(monkeypatch, securo=False, sure=True)
     sent, replies = prompts
     replies.append(answer("Sure Savings"))
@@ -410,6 +411,7 @@ def test_approval_pinned_ledger_wins_over_the_active_one(db_session, ledgers, mo
     db_session.commit()
     suggestion_id = seed_suggestion(db_session)
 
+    # The approval pins Securo explicitly.
     approval.approve_suggestion(
         db_session,
         suggestion_id,
@@ -419,6 +421,7 @@ def test_approval_pinned_ledger_wins_over_the_active_one(db_session, ledgers, mo
         ledger_name=app.ledger.SECURO,
     )
 
+    # The pinned ledger gets the account; the active one stays blank.
     rule = db_session.query(Rule).one()
     assert (rule.securo_account_id, rule.sure_account_id) == ("securo-acct-1", None)
 
@@ -529,3 +532,27 @@ def test_sure_list_refusal_joins_the_sure_auth_episode(
     # The LLM is never asked, and the episode notifies once.
     assert prompts[0] == []
     assert len(pushed) == 1
+
+
+def test_playground_save_refuses_when_the_list_cannot_load(client, db_session, ledgers, monkeypatch):
+    # Sure's list cannot be read, so the pick cannot be checked.
+    keys(monkeypatch, securo=False, sure=True)
+    ledgers[app.ledger.SURE].available = False
+
+    response = client.post(
+        "/rules/playground/save",
+        data={
+            "sender": SENDER,
+            "body": BODY,
+            "regex": REGEX,
+            "account_id": "securo-acct-1",
+            "rule_type": "outflow",
+            "ledger": "sure",
+        },
+        follow_redirects=False,
+    )
+
+    # The refusal names the reason, and nothing saves.
+    assert response.status_code == 422
+    assert "Sure accounts could not be loaded." in response.text
+    assert db_session.query(Rule).count() == 0

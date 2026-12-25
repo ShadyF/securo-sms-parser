@@ -409,6 +409,10 @@ def save(
             # the wrong ledger: refuse it and show the new ledger's list.
             if shown_ledger and shown_ledger != target_name:
                 raise RuleError(f"The active ledger changed to {label}. Pick a {label} account.")
+
+            # An unreadable list cannot check the pick, so nothing saves.
+            if not acc_ok:
+                raise RuleError(f"{label} accounts could not be loaded. Retry, then save.")
             if not account_id.strip():
                 raise RuleError(f"{label} account is required.")
             if ledger.stale_pick(accounts, acc_ok, account_id):
