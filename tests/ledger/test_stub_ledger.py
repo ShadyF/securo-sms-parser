@@ -242,7 +242,10 @@ def test_category_step_reads_the_stub(db_session, stub):
     assert transfer.category_id == "stub-cat-2"
 
 
-def test_rule_page_lists_the_stub_accounts(db_session, stub):
+def test_rule_page_lists_the_stub_accounts(db_session, stub, monkeypatch):
+    # The grid asks only a ledger with its keys set for accounts (#36).
+    monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
     body = TestClient(main_module.app).get("/rules/new").text
 
     assert "Stub Everyday" in body

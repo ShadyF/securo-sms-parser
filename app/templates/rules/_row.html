@@ -1,10 +1,16 @@
-{# A closed rule row: position, regex (named groups coloured), account, type,
-   and the move/edit controls. The first row cannot move up, the last down. #}
+{# A closed rule row: position, regex (named groups coloured), one account
+   line per ledger (→ destination for a transfer; "no account" when the
+   ledger has none), type, and the move/edit controls. The first row cannot
+   move up, the last down. #}
 <li>
   <div class="rr">
     <span class="pos">{{ pos }}</span>
     <span class="rx">{{ rule.regex | highlight }}</span>
-    <span class="acct">{{ rule.account_name }}{% if rule.to_account_id %} · Transfer → {{ rule.to_account_name }}{% endif %}</span>
+    <span class="acct">
+      {% for line in rule.lines %}
+      <span><b>{{ line.label }}</b> {% if line.account %}{{ line.account }}{% if line.destination %} → {{ line.destination }}{% endif %}{% else %}<i class="none">no account</i>{% endif %}</span>
+      {% endfor %}
+    </span>
     {% set out = rule.type == 'outflow' %}
     <span class="ty {{ 'out' if out else 'in' }}">
       <svg class="i" aria-hidden="true"><use href="#i-{{ 'out' if out else 'in' }}"/></svg>

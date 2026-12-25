@@ -1,8 +1,10 @@
 """SMS rule manager UI: list, edit, reorder, and the validation-error state.
 
 Server-rendered HTMX fragments over the rule-manager service (app.rules.admin).
-The picker lists are live from Securo via the ledger seam (app.ledger); when a list is
-unavailable the form shows a disabled select instead of failing the page.
+The editor is a ledger grid (#24, variant B): one row per ledger, active ledger
+first, with an account, a transfer destination and what happens for that ledger.
+The picker lists are live from each ledger via the ledger seam (app.ledger); when
+a list is unavailable the row shows a disabled select instead of failing the page.
 """
 
 from pathlib import Path
@@ -24,8 +26,43 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templa
 templates.env.filters["highlight"] = highlight_regex
 
 
-def _account_names(accounts: list[dict]) -> dict:
-    return {a["id"]: a["name"] for a in accounts}
+# The env vars a ledger with no key needs, named in its muted grid row.
+ENV_VARS = {
+    ledger.SECURO: "SECURO_MCP_URL and SECURO_MCP_TOKEN",
+    ledger.SURE: "SURE_API_URL and SURE_API_KEY",
+}
+
+# Owner-facing ledger names for the grid, the closed rows and the refusals.
+LABELS = {ledger.SECURO: "Securo", ledger.SURE: "Sure"}
+
+
+def _ledgers(session) -> list[dict]:
+    """One entry per ledger, the active ledger first, with its live account list.
+
+    An unset ledger is listed too, so the grid can show its muted row; its
+    list is never fetched.
+    """
+    active = ledger.active_ledger(session)
+    order = [active] + [name for name in ledger.LEDGERS if name != active]
+    rows = []
+    for name in order:
+        configured = ledger.configured(name)
+
+        # Only a ledger with its keys set is asked for its accounts.
+        accounts, available = ledger.get(name).accounts() if configured else ([], False)
+        rows.append(
+            {
+                "key": name,
+                "label": LABELS[name],
+                "active": name == active,
+                "configured": configured,
+                "env": ENV_VARS[name],
+                "accounts": accounts,
+                "acc_ok": available,
+                "names": {a["id"]: a["name"] for a in accounts},
+            }
+        )
+    return rows
 
 
 def _senders(session) -> list[dict]:
@@ -37,7 +74,27 @@ def _senders(session) -> list[dict]:
     return [{"sender": s, "count": c} for s, c in rows]
 
 
-def _rules_for(session, sender: str | None, names: dict) -> list[dict]:
+def _account_lines(rule: Rule, ledgers: list[dict]) -> list[dict]:
+    """The closed row's one line per ledger: account, and destination for a
+    transfer. Ledgers with no key are left out unless no ledger has one."""
+    shown = [row for row in ledgers if row["configured"]] or ledgers
+    lines = []
+    for row in shown:
+        # A transfer half filled in has no account for the ledger (GLOSSARY).
+        account, destination = rule.accounts_for(row["key"])
+        names = row["names"]
+        lines.append(
+            {
+                "label": row["label"],
+                # An account id with no live name still shows, as the raw id.
+                "account": names.get(account, account) if account else "",
+                "destination": names.get(destination, destination) if destination else "",
+            }
+        )
+    return lines
+
+
+def _rules_for(session, sender: str | None, ledgers: list[dict]) -> list[dict]:
     if not sender:
         return []
     rules = (
@@ -53,19 +110,61 @@ def _rules_for(session, sender: str | None, names: dict) -> list[dict]:
             "position": r.position,
             "regex": r.regex,
             "type": r.type,
-            "account_id": r.securo_account_id,
-            # An account id with no live name still shows, as the raw id.
-            "account_name": names.get(r.securo_account_id, r.securo_account_id),
-            "to_account_id": r.securo_to_account_id or "",
-            # A transfer rule names its destination; a normal rule shows none.
-            "to_account_name": (
-                names.get(r.securo_to_account_id, r.securo_to_account_id)
-                if r.securo_to_account_id
-                else ""
-            ),
+            "is_transfer": r.is_transfer,
+            "lines": _account_lines(r, ledgers),
         }
         for r in rules
     ]
+
+
+def _empty_picks() -> dict:
+    """The form's per-ledger (account, destination) values with nothing picked."""
+    return {name: ("", "") for name in ledger.LEDGERS}
+
+
+def _form_picks(form) -> dict:
+    """The submitted (account, destination) per ledger the grid could edit.
+
+    A ledger with no key has no pickers, so it is left out and keeps what
+    it has. A destination arrives only while Transfer is ticked.
+    """
+    return {
+        name: (
+            str(form.get(f"{name}_account_id", "")),
+            str(form.get(f"{name}_to_account_id", "")),
+        )
+        for name in ledger.LEDGERS
+        if ledger.configured(name)
+    }
+
+
+def _check_picks(picks: dict, is_transfer: bool) -> None:
+    """Refuse a pick that left its ledger's live list (a stale pick).
+
+    A saved account that Sure now omits, such as a disabled account, counts
+    as stale too, so the owner picks again instead of saving a dead id.
+    """
+    for name, (account, destination) in picks.items():
+        label = LABELS[name]
+        if ledger.refuses_pick(name, "accounts", account):
+            raise RuleError(
+                f"The {label} account is no longer in {label}'s list. Pick another.",
+                field="accounts",
+            )
+        if is_transfer and ledger.refuses_pick(name, "accounts", destination):
+            raise RuleError(
+                f"The {label} destination is no longer in {label}'s list. Pick another.",
+                field="accounts",
+            )
+
+
+def _no_ledger_error() -> RuleError:
+    """The refusal when no ledger has a key, so no account can be picked."""
+    return RuleError(
+        "No ledger has a key set, so no account can be picked.",
+        "Set " + " or ".join(ENV_VARS[name] for name in ledger.LEDGERS) + ".",
+        field="accounts",
+    )
 
 
 # Named-group -> Securo field, per the decision comment on #11. payee also fills
@@ -102,9 +201,8 @@ def group_lines(regex: str) -> list:
 
 def _base_context(request: Request, session, sender: str | None) -> dict:
     """The shared template contract: senders, the selected sender's rules, the
-    account list, and the empty form-state keys every response re-fills."""
-    accounts, available = ledger.get(ledger.SECURO).accounts()
-    names = _account_names(accounts)
+    ledger grid, and the empty form-state keys every response re-fills."""
+    ledgers = _ledgers(session)
     senders = _senders(session)
     original = sender
     if not sender and senders:
@@ -114,17 +212,17 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
         "nav_active": "rules",
         "senders": senders,
         "sender": sender,
-        "rules": _rules_for(session, sender, names),
-        "accounts": accounts,
-        "acc_ok": available,
+        "ledgers": ledgers,
+        "rules": _rules_for(session, sender, ledgers),
         "total": sum(s["count"] for s in senders),
         "open_id": None,
         "is_new": False,
         "error": None,
+        "error_field": None,
         "regex_value": "",
         "sender_value": original or "",
-        "account_value": "",
-        "to_value": "",
+        "picks": _empty_picks(),
+        "transfer_value": False,
         "type_value": "outflow",
         "groups": [],
         "join_position": 1,
@@ -166,8 +264,14 @@ def edit_rule_form(request: Request, rule_id: int):
             rule_pos=rule.position,
             regex_value=rule.regex,
             sender_value=rule.sender,
-            account_value=rule.securo_account_id,
-            to_value=rule.securo_to_account_id or "",
+            picks={
+                name: (
+                    getattr(rule, f"{name}_account_id") or "",
+                    getattr(rule, f"{name}_to_account_id") or "",
+                )
+                for name in ledger.LEDGERS
+            },
+            transfer_value=rule.is_transfer,
             type_value=rule.type,
             groups=group_lines(rule.regex),
         )
@@ -175,53 +279,52 @@ def edit_rule_form(request: Request, rule_id: int):
 
 
 @router.post("/rules")
-def save_new_rule(
+async def save_new_rule(
     request: Request,
     sender: str = Form(...),
     regex: str = Form(...),
-    account_id: str = Form(default=""),
     rule_type: str = Form(...),
-    to_account_id: str = Form(default=""),
+    is_transfer: str = Form(default=""),
 ):
+    picks = _form_picks(await request.form())
+    transfer = bool(is_transfer)
     with db_session() as session:
         ctx = _base_context(request, session, sender)
+
         # Validate and save; a RuleError re-renders the open form with the message.
         try:
-            # A stale or deleted account id must not save; the picker list is live.
-            if ledger.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
-                raise RuleError("Securo account is required.")
-            # A transfer's destination must be live too; empty means a normal rule.
-            if to_account_id and ledger.stale_pick(
-                ctx["accounts"], ctx["acc_ok"], to_account_id
-            ):
-                raise RuleError("Destination account no longer exists in Securo's list.")
+            if not picks:
+                raise _no_ledger_error()
+            _check_picks(picks, transfer)
             create_rule(
                 session,
                 sender=sender,
                 regex=regex,
-                account_id=account_id,
                 rule_type=rule_type,
-                to_account_id=to_account_id,
+                accounts=picks,
+                is_transfer=transfer,
             )
         except RuleError as exc:
             ctx.update(
                 is_new=True,
                 regex_value=regex,
                 sender_value=sender,
-                account_value=account_id,
-                to_value=to_account_id,
+                picks={**ctx["picks"], **picks},
+                transfer_value=transfer,
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
+                error_field=exc.field,
                 hint=exc.hint,
                 join_position=len(ctx["rules"]) + 1,
             )
             return templates.TemplateResponse(
                 request, "rules/_list_response.html", ctx, status_code=422
             )
+
         # Rebuild the list and sender counts so the saved rule and any new
         # sender row appear in the list pane.
-        ctx["rules"] = _rules_for(session, sender, _account_names(ctx["accounts"]))
+        ctx["rules"] = _rules_for(session, sender, ctx["ledgers"])
         ctx["senders"] = _senders(session)
         ctx["total"] = sum(s["count"] for s in ctx["senders"])
         ctx["sender"] = sender
@@ -231,39 +334,36 @@ def save_new_rule(
 
 
 @router.post("/rules/{rule_id}")
-def save_edit_rule(
+async def save_edit_rule(
     request: Request,
     rule_id: int,
     sender: str = Form(...),
     regex: str = Form(...),
-    account_id: str = Form(default=""),
     rule_type: str = Form(...),
-    to_account_id: str = Form(default=""),
+    is_transfer: str = Form(default=""),
 ):
+    picks = _form_picks(await request.form())
+    transfer = bool(is_transfer)
     with db_session() as session:
         rule = session.get(Rule, rule_id)
         if rule is None:
             raise HTTPException(status_code=404)
         # The list keeps the rule's own sender so the open editor matches a row.
         ctx = _base_context(request, session, rule.sender)
+
         # Validate and save; a RuleError re-renders the open form with the message.
         try:
-            # A stale or deleted account id must not save; the picker list is live.
-            if ledger.stale_pick(ctx["accounts"], ctx["acc_ok"], account_id):
-                raise RuleError("Securo account is required.")
-            # A transfer's destination must be live too; empty means a normal rule.
-            if to_account_id and ledger.stale_pick(
-                ctx["accounts"], ctx["acc_ok"], to_account_id
-            ):
-                raise RuleError("Destination account no longer exists in Securo's list.")
+            if not picks:
+                raise _no_ledger_error()
+            _check_picks(picks, transfer)
             edit_rule(
                 session,
                 rule_id,
                 sender=sender,
                 regex=regex,
-                account_id=account_id,
                 rule_type=rule_type,
-                to_account_id=to_account_id,
+                accounts=picks,
+                is_transfer=transfer,
             )
         except RuleError as exc:
             ctx.update(
@@ -271,18 +371,20 @@ def save_edit_rule(
                 rule_pos=rule.position,
                 regex_value=regex,
                 sender_value=sender,
-                account_value=account_id,
-                to_value=to_account_id,
+                picks={**ctx["picks"], **picks},
+                transfer_value=transfer,
                 type_value=rule_type,
                 groups=group_lines(regex),
                 error=str(exc),
+                error_field=exc.field,
                 hint=exc.hint,
             )
             return templates.TemplateResponse(
                 request, "rules/_list_response.html", ctx, status_code=422
             )
+
         # Rebuild the list for the (possibly moved) sender.
-        ctx["rules"] = _rules_for(session, rule.sender, _account_names(ctx["accounts"]))
+        ctx["rules"] = _rules_for(session, rule.sender, ctx["ledgers"])
     return templates.TemplateResponse(request, "rules/_list_response.html", ctx)
 
 

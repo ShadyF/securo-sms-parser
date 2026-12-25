@@ -1,7 +1,8 @@
-{% from "_transfer.html" import transfer_field %}
 {# The open editor, in the rule's own place in the order. New rules open at the
-   end at the position they will get. On a RuleError the regex field turns red
-   and the alert repeats the validator message word for word. #}
+   end at the position they will get. On a RuleError the field at fault (the
+   regex, or the ledger grid) turns red and the alert repeats the message
+   word for word. #}
+{% set regex_error = error and error_field != 'accounts' %}
 <li class="open">
   <form class="ed" id="rule-form"
         hx-post="{{ '/rules/' ~ open_id if not is_new else '/rules' }}"
@@ -15,11 +16,11 @@
     </div>
 
     <label class="fld"><span>Regex (Python syntax, named groups)</span>
-      <textarea class="inp{% if error %} bad{% endif %}" name="regex" rows="2"
-        {% if error %}aria-invalid="true" aria-describedby="rule-error"{% endif %}>{{ regex_value }}</textarea>
+      <textarea class="inp{% if regex_error %} bad{% endif %}" name="regex" rows="2"
+        {% if regex_error %}aria-invalid="true" aria-describedby="rule-error"{% endif %}>{{ regex_value }}</textarea>
     </label>
 
-    {% if error %}
+    {% if regex_error %}
     <div class="verr" id="rule-error" role="alert">
       <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
       <strong>Not saved. {{ error }}</strong>
@@ -34,27 +35,10 @@
     </ul>
     {% endif %}
 
-    <div class="trio">
+    <div class="duo">
       <label class="fld"><span>Sender</span>
         <input class="inp" name="sender" value="{{ sender_value }}">
         <span class="hint">Changing the sender moves the rule to the end of that sender's list.</span>
-      </label>
-      <label class="fld"><span>Securo account</span>
-        {% if acc_ok %}
-        <select class="inp" name="account_id">
-          {% for a in accounts %}
-          <option value="{{ a['id'] }}" {% if a['id'] == account_value %}selected{% endif %}>{{ a['name'] }}</option>
-          {% endfor %}
-        </select>
-        <span class="hint">Live from Securo</span>
-        {% else %}
-        <select class="inp" disabled></select>
-        <div class="verr" role="alert">
-          <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
-          <strong>Securo accounts could not be loaded.</strong>
-          <p>Retry.</p>
-        </div>
-        {% endif %}
       </label>
       <div class="fld"><span>Type</span>
         <div class="seg" role="radiogroup">
@@ -67,6 +51,6 @@
         </div>
       </div>
     </div>
-    {{ transfer_field(accounts, acc_ok, to_value) }}
+    {% include "rules/_grid.html" %}
   </form>
 </li>

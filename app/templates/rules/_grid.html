@@ -1,0 +1,106 @@
+{# The ledger grid (#24, variant B): one row per ledger, the active ledger
+   first, with Account, Destination and Effect columns. The Transfer checkbox
+   shows or hides Destination for every ledger; a hidden destination select
+   is disabled, so the form sends none and the server reads "plain rule".
+   A ledger with no key gets one muted row naming its env vars. The Effect
+   cell is rendered here and kept current by ruleGrid() below. #}
+{% set grid_error = error and error_field == 'accounts' %}
+{% macro picker(row, value, dest) -%}
+{% set fname = row.key ~ ('_to_account_id' if dest else '_account_id') %}
+{% set what = 'destination' if dest else 'account' %}
+{% if row.acc_ok %}
+<select class="inp{{ ' rg-dest' if dest else ' rg-acc' }}" name="{{ fname }}"
+        aria-label="{{ row.label }} {{ what }}"{% if dest and not transfer_value %} disabled{% endif %}>
+  <option value="">no account</option>
+  {% for a in row.accounts %}
+  <option value="{{ a['id'] }}" {% if a['id'] == value %}selected{% endif %}>{{ a['name'] }}</option>
+  {% endfor %}
+  {# A saved id the live list omits (deleted, or disabled in Sure) stays
+     selected and named as such, so the browser does not quietly swap it for
+     another option; saving it is refused as a stale pick. #}
+  {% if value and value not in row.names %}
+  <option value="{{ value }}" selected>{{ value }} · not in {{ row.label }}'s list</option>
+  {% endif %}
+</select>
+{% else %}
+{# The list could not be loaded: show the saved pick and send it back as is,
+   so an outage never clears the rule's account. #}
+<select class="inp{{ ' rg-dest' if dest else ' rg-acc' }}" aria-label="{{ row.label }} {{ what }}" disabled>
+  <option value="{{ value }}">{{ value or 'no account' }}</option>
+</select>
+<input type="hidden" name="{{ fname }}" value="{{ value }}">
+{% endif %}
+{%- endmacro %}
+
+<div class="rg{{ ' xfer' if transfer_value }}{{ ' bad' if grid_error }}" data-active="{{ ledgers[0].key }}">
+  <label class="chk"><input type="checkbox" name="is_transfer" value="1" {% if transfer_value %}checked{% endif %}
+    onchange="ruleGrid(this)"> Transfer to another account</label>
+
+  {% if grid_error %}
+  <div class="verr" id="rule-error" role="alert">
+    <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+    <strong>Not saved. {{ error }}</strong>
+    {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+  </div>
+  {% endif %}
+
+  <table class="rg-t" onchange="ruleGrid(this)">
+    <thead><tr><th>Ledger</th><th>Account</th><th class="rg-x">Destination</th><th>Effect</th></tr></thead>
+    <tbody>
+    {% for row in ledgers %}
+      {% if row.configured %}
+      {% set account, destination = picks[row.key] %}
+      {% set has = account and (destination or not transfer_value) %}
+      <tr data-ledger="{{ row.key }}">
+        <th scope="row">{{ row.label }}{% if row.active %} <em class="rg-tag">active</em>{% endif %}</th>
+        <td>
+          {{ picker(row, account, false) }}
+          {% if not row.acc_ok %}<span class="hint">{{ row.label }} accounts could not be loaded; the saved pick stays.</span>{% endif %}
+        </td>
+        <td class="rg-x">
+          {{ picker(row, destination, true) }}
+          {% if row.key == 'sure' %}<span class="hint">Use a manual account: a bank-synced one also imports the inflow and doubles it.</span>{% endif %}
+        </td>
+        <td class="rg-eff{{ ' amb' if not has }}"
+            data-auto="Written automatically for new SMS"
+            data-manual="Manual and bulk writes only"
+            data-none="No account: writes refused">
+          {%- if not has %}No account: writes refused
+          {%- elif row.active %}Written automatically for new SMS
+          {%- else %}Manual and bulk writes only{% endif -%}
+        </td>
+      </tr>
+      {% else %}
+      <tr class="rg-nokey">
+        <th scope="row">{{ row.label }}</th>
+        <td colspan="3">No key set · add {{ row.env }} to pick an account</td>
+      </tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<script>
+/* Keep the grid in step with the form: Transfer shows the Destination
+   column and enables its selects, and each Effect cell says what happens
+   for its ledger with the current picks. Defined once; HTMX swaps re-run it. */
+window.ruleGrid = function (el) {
+  var grid = el.closest(".rg");
+  var box = grid.querySelector('input[name="is_transfer"]');
+
+  // Show or hide Destination; a disabled select is not submitted.
+  grid.classList.toggle("xfer", box.checked);
+  grid.querySelectorAll("select.rg-dest[name]").forEach(function (s) { s.disabled = !box.checked; });
+
+  // A ledger has an account when its account is set, plus its destination
+  // for a transfer; the active ledger writes automatically.
+  grid.querySelectorAll("tr[data-ledger]").forEach(function (tr) {
+    var acc = tr.querySelector(".rg-acc"), dest = tr.querySelector(".rg-dest");
+    var has = !!acc.value && (!box.checked || !!dest.value);
+    var eff = tr.querySelector(".rg-eff");
+    var key = !has ? "none" : (tr.dataset.ledger === grid.dataset.active ? "auto" : "manual");
+    eff.textContent = eff.dataset[key];
+    eff.classList.toggle("amb", !has);
+  });
+};
+</script>

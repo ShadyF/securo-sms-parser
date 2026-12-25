@@ -182,3 +182,58 @@ def test_transfer_destination_is_stored_and_clears_when_dropped(db_session):
 def test_transfer_to_the_same_account_is_refused(db_session):
     with pytest.raises(rules_admin.RuleError):
         create(db_session, to_account_id="acct-1")
+
+# Per-ledger picks (#36): each account is optional, but one ledger needs one.
+
+
+def test_every_account_empty_is_refused(db_session):
+    with pytest.raises(rules_admin.RuleError, match="at least one ledger") as caught:
+        create(db_session, account_id="", accounts={"securo": ("", ""), "sure": ("", "")})
+    assert caught.value.field == "accounts"
+    assert ordered(db_session) == []
+
+
+def test_sure_only_rule_is_stored(db_session):
+    rule = create(db_session, accounts={"securo": ("", ""), "sure": ("s-1", "")})
+    assert (rule.securo_account_id, rule.sure_account_id) == (None, "s-1")
+    assert rule.is_transfer is False
+
+
+def test_explicit_transfer_flag_wins(db_session):
+    # A Sure-only transfer stays a transfer though Securo has no destination.
+    rule = create(
+        db_session,
+        accounts={"securo": ("", ""), "sure": ("s-1", "s-2")},
+        is_transfer=True,
+    )
+    assert rule.is_transfer is True
+    assert rule.accounts_for("sure") == ("s-1", "s-2")
+    assert rule.accounts_for("securo") == (None, None)
+
+
+def test_plain_rule_drops_destinations(db_session):
+    rule = create(db_session, accounts={"sure": ("s-1", "s-2")}, is_transfer=False)
+    assert rule.sure_to_account_id is None
+
+
+@pytest.mark.parametrize(
+    "accounts, message",
+    [
+        ({"sure": ("s-1", "")}, "both a Sure account and a Sure destination"),
+        ({"securo": ("", "a-2"), "sure": ("s-1", "s-2")}, "both a Securo account"),
+        ({"sure": ("s-1", "s-1")}, "Sure destination other than the Sure account"),
+        ({"securo": ("", ""), "sure": ("", "")}, "an account and a destination"),
+    ],
+)
+def test_transfer_picks_are_checked_per_ledger(db_session, accounts, message):
+    with pytest.raises(rules_admin.RuleError, match=message):
+        create(db_session, accounts=accounts, is_transfer=True)
+
+
+def test_edit_leaves_ledgers_it_was_not_given(db_session):
+    rule = create(db_session, accounts={"securo": ("a-1", ""), "sure": ("s-1", "")})
+    rules_admin.edit_rule(
+        db_session, rule.id, sender=SENDER, regex=REGEX, rule_type="outflow",
+        accounts={"securo": ("a-2", "")}, is_transfer=False,
+    )
+    assert (rule.securo_account_id, rule.sure_account_id) == ("a-2", "s-1")

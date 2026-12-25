@@ -183,17 +183,20 @@ mark { color: inherit; border-radius: .2em; padding: 0 .12em; }
 /* Ordered rule list: position, regex, account, type, controls. */
 .rl { list-style: none; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); overflow: hidden; }
 .rl > li + li { border-top: 1px solid var(--line); }
-.rr { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) 9rem 5.5rem auto; gap: .9rem; align-items: center; padding: .55rem .5rem .55rem .9rem; }
+.rr { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) 13rem 5.5rem auto; gap: .9rem; align-items: center; padding: .55rem .5rem .55rem .9rem; }
 .rr:hover { background: var(--hover); }
 .pos { color: var(--mut); font-variant-numeric: tabular-nums; font-size: .8125rem; }
 .rx { font: .8125rem/1.5 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.acct { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.acct { display: grid; gap: .1rem; min-width: 0; font-size: .8125rem; }
+.acct > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.acct b { font-weight: 500; color: var(--mut); margin-right: .3rem; }
+.acct .none { color: var(--amb); }
 .ctl { display: flex; gap: .15rem; }
 .ty { display: inline-flex; align-items: center; gap: .3rem; font-size: .8125rem; }
 .ty.out { color: var(--tx); } .ty.in { color: var(--ok); }
 .ty .i { color: var(--mut); }
 .ty.in .i { color: var(--ok); }
-.cols { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) 9rem 5.5rem 5.6rem; gap: .9rem; padding: 0 .5rem 0 .9rem; font-size: .75rem; color: var(--mut); }
+.cols { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) 13rem 5.5rem 5.6rem; gap: .9rem; padding: 0 .5rem 0 .9rem; font-size: .75rem; color: var(--mut); }
 
 /* The open row: the editor takes the rule's place in the order. */
 .rl > li.open { background: var(--bg); box-shadow: inset 0 0 0 1px var(--amb); border-radius: .5rem; }
@@ -209,6 +212,22 @@ textarea.inp { font: .8125rem/1.6 "JetBrains Mono", "SF Mono", ui-monospace, Men
 .inp:focus { outline: 2px solid var(--amb); outline-offset: -1px; border-color: transparent; }
 .fld .hint { color: var(--mut); font-size: .75rem; }
 .trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) auto; gap: .9rem; align-items: start; }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .9rem; align-items: start; }
+
+/* The ledger grid (#24): one row per ledger, Destination shown only for a transfer. */
+.rg { display: grid; gap: .5rem; }
+.rg:not(.xfer) .rg-x { display: none; }
+.rg-t { width: 100%; border-collapse: collapse; font-size: .8125rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); }
+.rg.bad .rg-t { border-color: var(--bad); }
+.rg-t th, .rg-t td { padding: .45rem .6rem; text-align: left; vertical-align: top; }
+.rg-t thead th { color: var(--mut); font-weight: 500; font-size: .75rem; border-bottom: 1px solid var(--line); }
+.rg-t tbody tr + tr > * { border-top: 1px solid var(--line); }
+.rg-t tbody th { font-weight: 600; white-space: nowrap; padding-top: .7rem; }
+.rg-t td .hint { display: block; color: var(--mut); font-size: .75rem; margin-top: .25rem; }
+.rg-eff { color: var(--mut); font-size: .75rem; padding-top: .7rem !important; }
+.rg-eff.amb { color: var(--amb); }
+.rg-nokey th, .rg-nokey td { color: var(--mut); font-style: italic; font-weight: 400; }
+.rg-tag { font-style: normal; font-weight: 400; font-size: .6875rem; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: 999px; padding: 0 .4rem; margin-left: .3rem; }
 .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: .4rem; background: var(--pan); padding: .15rem; gap: .15rem; }
 .seg label { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: .3rem; color: var(--mut); font-size: .8125rem; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }

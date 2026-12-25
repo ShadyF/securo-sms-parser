@@ -18,10 +18,17 @@ RULE_TYPES = ("outflow", "inflow")
 class RuleError(ValueError):
     """A rule input refusal; the message is shown to the user as-is."""
 
-    def __init__(self, message: str, hint: str | None = None):
+    def __init__(self, message: str, hint: str | None = None, field: str = "regex"):
         super().__init__(message)
         # An optional one-line fix hint the error box shows under the message.
         self.hint = hint
+        # The form part at fault, "regex" or "accounts", so the editor marks it.
+        self.field = field
+
+
+# The owner-facing ledger names the refusals quote, by ledger key
+# (app.ledger.LEDGERS); spelled out so the service needs no ledger import.
+LEDGER_LABELS = {"securo": "Securo", "sure": "Sure"}
 
 
 def create_rule(
@@ -29,25 +36,35 @@ def create_rule(
     *,
     sender: str,
     regex: str,
-    account_id: str,
     rule_type: str,
+    account_id: str = "",
     to_account_id: str = "",
+    accounts: dict[str, tuple[str, str]] | None = None,
+    is_transfer: bool | None = None,
 ) -> Rule:
-    """Add a rule at the end of its sender's order."""
+    """Add a rule at the end of its sender's order.
+
+    ``accounts`` maps a ledger key to its (account, destination) picks; a
+    ledger left out gets no account. Callers that edit Securo only pass
+    ``account_id`` / ``to_account_id`` instead, and a destination then makes
+    the rule a transfer (#21).
+    """
     sender = sender.strip()
+    accounts, is_transfer = _picks(accounts, account_id, to_account_id, is_transfer)
+
     # Reject invalid input before it can reach the table.
-    _validate_inputs(sender, regex, account_id, rule_type)
-    _validate_transfer(account_id, to_account_id)
+    _validate_inputs(sender, regex, rule_type)
+    _validate_accounts(accounts, is_transfer)
+
+    # Build the row with every ledger's picks; ledgers left out stay empty.
     rule = Rule(
         sender=sender,
         position=_next_position(session, sender),
         regex=regex,
         type=rule_type,
-        securo_account_id=account_id,
-        # A destination account makes the rule a transfer (#21).
-        securo_to_account_id=to_account_id or None,
-        is_transfer=bool(to_account_id),
     )
+    _apply_accounts(rule, accounts, is_transfer)
+
     # Flush so the row id exists and the order is written before the caller renders.
     session.add(rule)
     session.flush()
@@ -60,36 +77,103 @@ def edit_rule(
     *,
     sender: str,
     regex: str,
-    account_id: str,
     rule_type: str,
+    account_id: str = "",
     to_account_id: str = "",
+    accounts: dict[str, tuple[str, str]] | None = None,
+    is_transfer: bool | None = None,
 ) -> Rule:
-    """Update a rule's fields; its position within the sender stays put."""
+    """Update a rule's fields; its position within the sender stays put.
+
+    Only the ledgers in ``accounts`` change; a ledger left out keeps its
+    stored picks, so a form that cannot show a ledger never clears it.
+    """
     sender = sender.strip()
-    _validate_inputs(sender, regex, account_id, rule_type)
-    _validate_transfer(account_id, to_account_id)
+    accounts, is_transfer = _picks(accounts, account_id, to_account_id, is_transfer)
+
+    # Reject invalid input before touching the stored row.
+    _validate_inputs(sender, regex, rule_type)
+    _validate_accounts(accounts, is_transfer)
     rule = session.get(Rule, rule_id)
     if rule is None:
         raise RuleError("Rule not found.")
+
     # Positions are unique per sender, so a sender change re-appends the rule
     # at the end of the new sender's order.
     if rule.sender != sender:
         rule.position = _next_position(session, sender)
     rule.sender = sender
     rule.regex = regex
-    # The form edits Securo's accounts only; Sure's stay as they are.
-    rule.securo_account_id = account_id
     rule.type = rule_type
-    rule.securo_to_account_id = to_account_id or None
-    rule.is_transfer = bool(to_account_id)
+
+    # Write the edited ledgers' picks and the transfer flag together.
+    _apply_accounts(rule, accounts, is_transfer)
     session.flush()
     return rule
 
 
-def _validate_transfer(account_id: str, to_account_id: str) -> None:
-    """A transfer moves money between two different accounts."""
-    if to_account_id and to_account_id == account_id:
-        raise RuleError("A transfer needs a destination account other than the rule's account.")
+def _picks(
+    accounts: dict[str, tuple[str, str]] | None,
+    account_id: str,
+    to_account_id: str,
+    is_transfer: bool | None,
+) -> tuple[dict[str, tuple[str, str]], bool]:
+    """The per-ledger picks and transfer flag from either calling style."""
+    # The Securo-only style: the destination alone says "transfer".
+    if accounts is None:
+        accounts = {"securo": (account_id, to_account_id)}
+    if is_transfer is None:
+        is_transfer = any(dest for _account, dest in accounts.values())
+    return accounts, is_transfer
+
+
+def _validate_accounts(accounts: dict[str, tuple[str, str]], is_transfer: bool) -> None:
+    """Each ledger's picks make sense, and at least one ledger has an account.
+
+    Every account is optional on its own (#24), but a rule with no account
+    anywhere could never be written (#26). A transfer needs both accounts
+    for a ledger, or neither, and they must differ.
+    """
+    usable = False
+    for name, (account, destination) in accounts.items():
+        label = LEDGER_LABELS[name]
+
+        # A plain rule needs only the account; its destination is ignored.
+        if not is_transfer:
+            usable = usable or bool(account)
+            continue
+
+        # A transfer half filled in for a ledger would silently have no
+        # account there (GLOSSARY: Transfer rule): refuse it instead.
+        if bool(account) != bool(destination):
+            raise RuleError(
+                f"A transfer needs both a {label} account and a {label} destination, "
+                f"or neither.",
+                field="accounts",
+            )
+        if account and account == destination:
+            raise RuleError(
+                f"A transfer needs a {label} destination other than the {label} account.",
+                field="accounts",
+            )
+        usable = usable or bool(account)
+
+    # The "no account" option everywhere must not add up to an unwritable rule.
+    if not usable:
+        raise RuleError(
+            "Pick an account for at least one ledger."
+            if not is_transfer
+            else "Pick an account and a destination for at least one ledger.",
+            field="accounts",
+        )
+
+
+def _apply_accounts(rule: Rule, accounts: dict[str, tuple[str, str]], is_transfer: bool) -> None:
+    """Store the picks; a plain rule keeps no destination in the edited ledgers."""
+    rule.is_transfer = is_transfer
+    for name, (account, destination) in accounts.items():
+        setattr(rule, f"{name}_account_id", account or None)
+        setattr(rule, f"{name}_to_account_id", (destination or None) if is_transfer else None)
 
 
 def move_rule(session: Session, rule_id: int, direction: str) -> Rule:
@@ -127,11 +211,9 @@ def move_rule(session: Session, rule_id: int, direction: str) -> Rule:
     return rule
 
 
-def _validate_inputs(sender: str, regex: str, account_id: str, rule_type: str) -> None:
+def _validate_inputs(sender: str, regex: str, rule_type: str) -> None:
     if not sender.strip():
         raise RuleError("Sender is required.")
-    if not account_id:
-        raise RuleError("Securo account is required.")
     if rule_type not in RULE_TYPES:
         raise RuleError(f"Type must be one of: {', '.join(RULE_TYPES)}.")
     message, hint = validate_regex_with_hint(regex)
