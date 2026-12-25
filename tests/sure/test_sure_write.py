@@ -333,21 +333,137 @@ def test_write_enqueued_for_sure_stays_on_sure_after_a_switch_back(sure, db_sess
     assert len(sure.posts) == 1
 
 
-def test_sure_transfer_dead_letters_at_once_until_transfer_legs_land(sure, db_session, llm, monkeypatch):
-    # Seam for #38: a Sure transfer sends nothing and stops on the first try.
+# --- transfer legs (#38) ---
+
+DESTINATION = "00000000-0000-4000-8000-000000000002"
+
+
+def _transfer_rule(session, kind="outflow"):
+    # The SMS's rule becomes a Sure transfer to the synthetic destination.
+    session.query(Rule).update(
+        {Rule.type: kind, Rule.is_transfer: True, Rule.sure_to_account_id: DESTINATION}
+    )
+    session.commit()
+
+
+def test_outflow_transfer_writes_two_mirrored_legs(sure):
+    result = app.ledger.get(SURE).write(
+        txn(to_account_id=DESTINATION, category_id=CATEGORIES[0]["id"]), 41, False, set()
+    )
+
+    account_leg, destination_leg = (p["transaction"] for p in sure.posts)
+    # The rule's account sends the money: expense, positive, under sms-<id>.
+    assert (account_leg["account_id"], account_leg["external_id"]) == (SURE_ACCOUNT, "sms-41")
+    assert (account_leg["nature"], account_leg["amount"]) == ("expense", 500.0)
+    # The destination receives it: income, negative, under sms-<id>:to.
+    assert (destination_leg["account_id"], destination_leg["external_id"]) == (DESTINATION, "sms-41:to")
+    assert (destination_leg["nature"], destination_leg["amount"]) == ("income", -500.0)
+
+    # Both legs mirror each other and carry no category, even when the
+    # transaction holds one.
+    for field in ("date", "currency", "name", "source"):
+        assert account_leg[field] == destination_leg[field]
+    assert "category_id" not in account_leg and "category_id" not in destination_leg
+
+    # Sure stored the signs the legs meant; the result names both legs.
+    stored = {t["external_id"]: t for t in sure.transactions.values()}
+    assert (stored["sms-41"]["amount"], stored["sms-41:to"]["amount"]) == (500.0, -500.0)
+    assert (result.transaction_id, result.transfer_leg_id) == (
+        stored["sms-41"]["id"], stored["sms-41:to"]["id"]
+    )
+
+
+def test_inflow_transfer_swaps_the_accounts(sure):
+    app.ledger.get(SURE).write(txn(type="inflow", to_account_id=DESTINATION), 41, False, set())
+
+    account_leg, destination_leg = (p["transaction"] for p in sure.posts)
+    # The rule's account receives the money; the destination sends it.
+    assert (account_leg["account_id"], account_leg["nature"], account_leg["amount"]) == (
+        SURE_ACCOUNT, "income", -500.0
+    )
+    assert (destination_leg["account_id"], destination_leg["nature"], destination_leg["amount"]) == (
+        DESTINATION, "expense", 500.0
+    )
+    assert destination_leg["external_id"] == "sms-41:to"
+
+
+def test_transfer_makes_no_link_call(sure):
+    app.ledger.get(SURE).write(txn(to_account_id=DESTINATION), 41, False, set())
+
+    # Two creates and nothing else: no transfer endpoint, no list lookup.
+    assert len(sure.posts) == 2
+    assert sure.calls == []
+
+
+def test_sure_transfer_is_written_with_both_legs(sure, db_session, llm, monkeypatch):
     _activate_sure(db_session)
     message_id = _sms(db_session)
-    db_session.query(Rule).update(
-        {Rule.is_transfer: True, Rule.sure_to_account_id: "00000000-0000-4000-8000-000000000002"}
-    )
-    db_session.commit()
-    events = []
-    monkeypatch.setattr(jobs.notify, "event_dead_letter", lambda *a, **k: events.append(a))
+    _transfer_rule(db_session)
 
     _parse_and_write(db_session, message_id, monkeypatch)
 
+    # One write row holds both legs; no category was looked for.
     write = db_session.query(Write).one()
-    assert (write.ledger, write.status, write.attempts) == (SURE, "dead", 1)
-    assert sure.posts == []
+    stored = {t["external_id"]: t["id"] for t in sure.transactions.values()}
+    assert (write.ledger, write.status, write.attempts) == (SURE, "succeeded", 1)
+    assert (write.ledger_transaction_id, write.ledger_transfer_leg_id) == (
+        stored[f"sms-{message_id}"], stored[f"sms-{message_id}:to"]
+    )
+    assert write.category_id is None
     assert llm["prompts"] == []
-    assert len(events) == 1
+
+
+def test_transfer_is_not_written_until_both_legs_succeed(sure, db_session, llm, monkeypatch):
+    _activate_sure(db_session)
+    message_id = _sms(db_session)
+    _transfer_rule(db_session)
+    # The second create (the destination leg) fails once.
+    sure.fail_post_numbers = {2}
+
+    with pytest.raises(app.sure.client.SureError):
+        _parse_and_write(db_session, message_id, monkeypatch)
+
+    # The account leg landed, but the row is not Written and names no leg.
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert write.status == "pending"
+    assert (write.ledger_transaction_id, write.ledger_transfer_leg_id) == (None, None)
+    assert len(sure.transactions) == 1
+
+    # The job's retry resends both legs: the account leg answers its stored
+    # copy, the destination leg is created, and nothing doubles.
+    jobs.write_message(message_id, SURE)
+
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert [p["transaction"]["external_id"] for p in sure.posts] == [
+        f"sms-{message_id}", f"sms-{message_id}:to", f"sms-{message_id}", f"sms-{message_id}:to"
+    ]
+    assert write.status == "succeeded"
+    assert len(sure.transactions) == 2
+
+
+def test_owner_retry_of_a_transfer_resends_both_legs_without_doubling(sure, db_session, llm, monkeypatch):
+    _activate_sure(db_session)
+    message_id = _sms(db_session)
+    _transfer_rule(db_session)
+    _parse_and_write(db_session, message_id, monkeypatch)
+    first = db_session.query(Write).one()
+    ids = (first.ledger_transaction_id, first.ledger_transfer_leg_id)
+
+    # The owner retries the row as after a lost answer.
+    first.status = "dead"
+    first.last_error = "synthetic lost answer"
+    db_session.commit()
+    assert jobs.reset_write_for_retry(db_session, message_id, SURE)
+    db_session.commit()
+    jobs.write_message(message_id, SURE)
+
+    # Both legs went again; Sure still holds two transactions, the same ids.
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert len(sure.posts) == 4
+    assert len(sure.transactions) == 2
+    assert (write.status, write.ledger_transaction_id, write.ledger_transfer_leg_id) == (
+        "succeeded", *ids
+    )

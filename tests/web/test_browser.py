@@ -150,6 +150,59 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     assert "succeeded" in response.text
 
 
+def test_sms_detail_shows_both_sure_transfer_legs(db_session):
+    from app.models import Write
+
+    client = TestClient(app)
+    message = seed_message(
+        db_session, "ALERTS-BANK", "synthetic transfer", "parsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    # A written Sure transfer: one write row holding both legs (#38).
+    db_session.add(
+        Write(
+            message_id=message.id,
+            ledger="sure",
+            status="succeeded",
+            attempts=1,
+            to_account_id="sure-dest-1",
+            ledger_transaction_id="SURE-LEG-OUT",
+            ledger_transfer_leg_id="SURE-LEG-IN",
+        )
+    )
+    db_session.commit()
+
+    response = client.get(f"/sms/{message.id}")
+
+    assert response.status_code == 200
+    assert "2 legs written · confirm the transfer in Sure" in response.text
+    assert "SURE-LEG-OUT" in response.text
+    assert "SURE-LEG-IN" in response.text
+
+
+def test_sms_detail_shows_no_legs_line_before_the_transfer_is_written(db_session):
+    from app.models import Write
+
+    client = TestClient(app)
+    message = seed_message(
+        db_session, "ALERTS-BANK", "synthetic transfer", "parsed",
+        datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+    )
+    # A Sure transfer still retrying: the legs line waits for both legs.
+    db_session.add(
+        Write(
+            message_id=message.id, ledger="sure", status="pending", attempts=1,
+            to_account_id="sure-dest-1", last_error="synthetic HTTP 500",
+        )
+    )
+    db_session.commit()
+
+    response = client.get(f"/sms/{message.id}")
+
+    assert "2 legs written" not in response.text
+    assert "synthetic HTTP 500" in response.text
+
+
 def test_sms_page_defaults_detail_to_newest_message(db_session):
     client = TestClient(app)
     seed_rule(db_session, "ALERTS-BANK", RULE_REGEX)

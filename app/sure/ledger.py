@@ -13,6 +13,8 @@ Writes go to POST /api/v1/transactions (spec §1, Sure API fit #23):
 - Dedupe: ``external_id = sms-<message id>`` plus a fixed ``source``. Sure
   answers a repeat with the transaction it already stored, so a retry after
   a timeout adopts the first copy and never needs a list-and-match check.
+- Transfers: a transfer rule writes two mirrored, unlinked legs
+  (``transfer_legs``, spec §3); the owner confirms the pair in Sure.
 """
 
 from decimal import Decimal
@@ -50,8 +52,8 @@ def nature(transaction: Transaction) -> str:
 def create_fields(transaction: Transaction, message_id: int) -> dict:
     """The ``transaction`` object of one Sure create for this SMS.
 
-    The transfer legs (#38) build on this payload with their own account,
-    direction and external id.
+    The transfer legs (``transfer_legs``) build on this payload with their
+    own account, direction and external id.
     """
     # The required fields: account, date, the signed amount with its
     # explicit direction, and the payee text as Sure's name. Money becomes
@@ -80,6 +82,33 @@ def create_fields(transaction: Transaction, message_id: int) -> dict:
     if transaction.category_id:
         fields["category_id"] = transaction.category_id
     return fields
+
+
+def transfer_legs(transaction: Transaction, message_id: int) -> tuple[dict, dict]:
+    """The two mirrored creates of a transfer rule: (account leg, destination leg).
+
+    The account leg sits on the rule's Sure account under ``sms-<id>``; the
+    destination leg sits on its destination under ``sms-<id>:to``. Both
+    carry the same amount, currency, date and name with opposite direction:
+    an outflow rule's account leg is the outgoing one (expense, positive),
+    and an inflow rule swaps them. Sure auto-matches exactly this opposite
+    pair, and the owner confirms the transfer in Sure (Transfer rules on
+    Sure, #28). Neither leg takes a category, and the app makes no link call.
+    """
+    # The account leg is the plain create for this SMS, minus any category.
+    account_leg = create_fields(transaction, message_id)
+    account_leg.pop("category_id", None)
+
+    # The destination leg mirrors it on the other account, in the opposite
+    # direction, under its own dedupe key.
+    destination_leg = dict(
+        account_leg,
+        account_id=transaction.to_account_id,
+        amount=-account_leg["amount"],
+        nature="income" if account_leg["nature"] == "expense" else "expense",
+        external_id=f"{external_id(message_id)}:to",
+    )
+    return account_leg, destination_leg
 
 
 class SureLedger:
@@ -115,11 +144,19 @@ class SureLedger:
         # Sure's external_id dedupe replaces the adopt check: every attempt
         # sends the same key and gets the one stored copy back, so
         # check_existing and claimed are not needed here.
-        # shortcut: transfer rules write two mirrored legs with #38; until
-        # then a Sure transfer write dead-letters at once, sending nothing.
+        client = lists.client()
+
+        # A transfer rule writes both legs as one ledger write (spec §3). The
+        # legs go one after the other; a failure on either raises, so the
+        # row stays unwritten and the retry resends both. Each leg's own
+        # external_id answers the copy an earlier attempt stored, so nothing
+        # doubles.
         if transaction.to_account_id:
-            raise NotImplementedError("Sure transfer legs arrive with #38")
+            account_leg, destination_leg = transfer_legs(transaction, message_id)
+            first = client.create_transaction(account_leg)
+            second = client.create_transaction(destination_leg)
+            return WriteResult(str(first["id"]), str(second["id"]))
 
         # One create; a repeat answers the transaction an earlier attempt made.
-        created = lists.client().create_transaction(create_fields(transaction, message_id))
+        created = client.create_transaction(create_fields(transaction, message_id))
         return WriteResult(str(created["id"]))

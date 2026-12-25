@@ -44,6 +44,8 @@ class SureStubState:
         self.transactions: dict[tuple, dict] = {}
         # When set, every create answers this HTTP status.
         self.fail_posts_status = None
+        # 1-based numbers of the creates (counted in posts) that answer 500.
+        self.fail_post_numbers: set[int] = set()
 
     def calls_to(self, path: str) -> list[dict]:
         return [params for called, params in self.calls if called == path]
@@ -140,6 +142,8 @@ def make_sure_app(state: SureStubState) -> FastAPI:
             )
         if state.fail_posts_status:
             return JSONResponse({"error": "scripted"}, status_code=state.fail_posts_status)
+        if len(state.posts) in state.fail_post_numbers:
+            return JSONResponse({"error": "internal_server_error"}, status_code=500)
 
         fields = body.get("transaction") or {}
         if not fields.get("account_id"):
@@ -165,6 +169,8 @@ def make_sure_app(state: SureStubState) -> FastAPI:
             "amount": amount,
             "name": fields.get("name"),
             "category_id": fields.get("category_id"),
+            "account_id": fields["account_id"],
+            "external_id": fields.get("external_id"),
         }
         state.transactions[key if fields.get("external_id") else (stored["id"],)] = stored
         return JSONResponse(stored, status_code=201)

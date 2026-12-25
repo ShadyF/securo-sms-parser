@@ -250,6 +250,11 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
         .filter(Write.message_id == message_id, Write.ledger == ledger.SECURO)
         .one_or_none()
     )
+    sure_write = (
+        session.query(Write)
+        .filter(Write.message_id == message_id, Write.ledger == ledger.SURE)
+        .one_or_none()
+    )
     rule = matched_rule(session, message, parsed.rule_id if parsed else None)
 
     return {
@@ -298,6 +303,20 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
                 "last_error": write.last_error,
             }
             if write
+            else None
+        ),
+        # The Sure card: a transfer rule's one write carries both legs, so
+        # the card reads both references (spec §3). #41 folds this into the
+        # per-ledger cards.
+        "sure_write": (
+            {
+                "ledger_transaction_id": sure_write.ledger_transaction_id,
+                "ledger_transfer_leg_id": sure_write.ledger_transfer_leg_id,
+                "status": sure_write.status,
+                "attempts": sure_write.attempts,
+                "last_error": sure_write.last_error,
+            }
+            if sure_write
             else None
         ),
     }
