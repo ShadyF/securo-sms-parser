@@ -53,11 +53,19 @@ An SMS that matched no **SMS rule** and that the LLM also failed to parse. Store
 _Avoid_: failed SMS, miss
 
 **Transfer rule**:
-An **SMS rule** with a Transfer flag and a destination account per **Ledger**. Its SMS moves money between two of the owner's own accounts: the write creates this leg on the rule's account and the opposite-type leg on the destination, and never asks for a category. A transfer rule without both accounts for a ledger has no account for that ledger.
+An **SMS rule** with a Transfer flag and a destination account per **Ledger**. Its SMS moves money between two of the owner's own accounts: the write creates this leg on the rule's account and the opposite-type leg on the destination, and never asks for a category. Both legs belong to one **Ledger write**. A transfer rule without both accounts for a ledger has no account for that ledger.
 _Avoid_: internal move, two-way rule
 
+**Transfer leg**:
+One of the two mirrored transactions that a **Transfer rule** writes to a **Ledger**: same amount, currency, date and name, opposite direction. In Securo the app links the two legs as one transfer. In Sure the legs stay unlinked until Sure matches them and the owner confirms the pair in Sure.
+_Avoid_: half, side, mirror row
+
+**Unconfirmed transfer**:
+A pair of Sure **Transfer legs** that the owner has not yet confirmed as a transfer in Sure. Until the owner confirms it, Sure counts one leg as income and the other as expense. The app does not track when the owner confirms.
+_Avoid_: pending transfer, unlinked pair
+
 **Payee memory**:
-The stored `payee → category` pairs, kept separately for each **Ledger**; one ledger's memory never answers for the other. Every category the LLM picks is saved. A later SMS from the same payee takes the remembered category with no LLM call. When no category fits, the SMS is written with no category and the owner sets it in Securo. The **categorization** switch on the Settings page turns both the payee memory and the LLM pick off: with it off, no categories are set (transfers still take the Transfers category).
+The stored `payee → category` pairs, kept separately for each **Ledger**; one ledger's memory never answers for the other. Every category the LLM picks is saved. A later SMS from the same payee takes the remembered category with no LLM call. When no category fits, the SMS is written with no category and the owner sets it in Securo. The **categorization** switch on the Settings page turns both the payee memory and the LLM pick off: with it off, no categories are set (Securo transfers still take the Transfers category; Sure transfers never take a category).
 _Avoid_: category cache, payee map
 
 **Securo list**:
