@@ -393,6 +393,7 @@ def test_transfer_makes_no_link_call(sure):
     # Two creates and nothing else: no transfer endpoint, no list lookup.
     assert len(sure.posts) == 2
     assert sure.calls == []
+    assert sure.unserved == []
 
 
 def test_sure_transfer_is_written_with_both_legs(sure, db_session, llm, monkeypatch):
@@ -439,7 +440,10 @@ def test_transfer_is_not_written_until_both_legs_succeed(sure, db_session, llm, 
     assert [p["transaction"]["external_id"] for p in sure.posts] == [
         f"sms-{message_id}", f"sms-{message_id}:to", f"sms-{message_id}", f"sms-{message_id}:to"
     ]
-    assert write.status == "succeeded"
+    stored = {t["external_id"]: t["id"] for t in sure.transactions.values()}
+    assert (write.status, write.ledger_transaction_id, write.ledger_transfer_leg_id) == (
+        "succeeded", stored[f"sms-{message_id}"], stored[f"sms-{message_id}:to"]
+    )
     assert len(sure.transactions) == 2
 
 

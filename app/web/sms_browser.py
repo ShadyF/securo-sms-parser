@@ -238,8 +238,8 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
         return None
 
     # The parsed transaction's rule_id wins when there is one (legacy rows
-    # recompute). The delivery card shows the Securo write, the one ledger
-    # this page reads until it gets a column per ledger.
+    # recompute). The delivery card shows the Securo write and the Sure card
+    # the Sure write, until the page gets a column per ledger (#41).
     parsed = (
         session.query(ParsedTransaction)
         .filter(ParsedTransaction.message_id == message_id)

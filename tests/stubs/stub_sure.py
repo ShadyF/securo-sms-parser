@@ -46,6 +46,8 @@ class SureStubState:
         self.fail_posts_status = None
         # 1-based numbers of the creates (counted in posts) that answer 500.
         self.fail_post_numbers: set[int] = set()
+        # Every request to an endpoint the stub does not serve, as (method, path).
+        self.unserved: list[tuple[str, str]] = []
 
     def calls_to(self, path: str) -> list[dict]:
         return [params for called, params in self.calls if called == path]
@@ -185,5 +187,12 @@ def make_sure_app(state: SureStubState) -> FastAPI:
             "api_key": {"name": "Synthetic key", "scopes": state.scopes},
             "rate_limit": {"tier": "noop", "limit": None},
         }
+
+    @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    async def unserved(request: Request, path: str):
+        # Any other endpoint (e.g. a transfer link call) is recorded and
+        # answers 404, so a test can prove the app never called it.
+        state.unserved.append((request.method, request.url.path))
+        return JSONResponse({"error": "not_found"}, status_code=404)
 
     return app
