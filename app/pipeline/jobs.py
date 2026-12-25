@@ -17,7 +17,7 @@ from rq import Queue, Retry, get_current_job
 
 import app.config as config
 from app import ledger
-from app.pipeline import auth_episode, categorize, llm, notify, token_episode
+from app.pipeline import auth_episode, categorize, llm, notify
 from app.db import db_session
 from app.web.inbox import keys
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
@@ -399,15 +399,18 @@ def _llm_fallback(session, message, rules, target: str = ledger.SECURO) -> None:
         # never an unhandled raise that leaves the row without a kind.
         fields = llm.normalize_answer(result, accounts, categories)
     except LedgerAuthError as exc:
-        # An expired Securo JWT cannot be fixed by retrying: dead-letter at
-        # once with the auth kind (#7). The token-expired event decision
-        # lives in the token episode module (#19).
+        # The active ledger refused its credentials while serving the lists:
+        # retrying cannot fix that, so the parse dead-letters at once with
+        # the auth kind (#7). Recording the ledger makes the parse wait on
+        # that ledger's auth episode; the episode module decides whether
+        # this refusal sends the one notification (#43).
         parse.last_error = str(exc)
         parse.error_kind = "auth"
         parse.status = "dead"
+        parse.ledger = target
         message.status = "unparsed"
         session.commit()
-        token_episode.notify_start(exc)
+        auth_episode.notify_start(exc, target)
         return
     except Exception as exc:
         parse.last_error = str(exc)

@@ -2,7 +2,8 @@
 
 The LLM sees only the active ledger's account and category lists, and
 approving a suggestion (or saving a playground rule) fills that ledger's
-account while the other ledger stays "no account". Both ledgers are
+account while the other ledger stays "no account". A credential refusal
+while reading those lists joins that ledger's auth episode. Both ledgers are
 in-process stubs swapped into app.ledger's registry; a stub records every
 list read, so a read of the wrong ledger shows up. Synthetic accounts,
 categories and SMS only; the repo is public.
@@ -18,9 +19,12 @@ import app.ledger
 import app.main as main_module
 import app.pipeline.jobs as jobs
 import app.pipeline.notify
+import app.sure.client
 import app.web.inbox.routes as routes
+from helpers import serve_stub
+from stubs.stub_sure import SureStubState, make_sure_app
 from app.models import LlmParse, Message, Rule, Suggestion
-from app.pipeline import approval
+from app.pipeline import approval, auth_episode
 from app.rules.admin import RuleError
 
 PROVIDER = {"name": "stub", "base_url": "http://stub", "model": "m", "api_key": "k"}
@@ -343,3 +347,51 @@ def test_playground_save_section_lists_the_active_ledger(client, db_session, led
     assert "Sure account" in body
     assert "sure-acct-1" in body
     assert "securo-acct-1" not in body
+
+
+# A 401/403 while fetching the active ledger's lists joins its auth episode.
+
+
+@pytest.fixture
+def sure_server(monkeypatch):
+    """The real Sure ledger against the stub Sure server; Sure is active."""
+    state = SureStubState(key="sure-key-synthetic")
+    thread, server, port = serve_stub(make_sure_app(state))
+    monkeypatch.setenv("SURE_API_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("SURE_API_KEY", state.key)
+    monkeypatch.delenv("SECURO_MCP_URL", raising=False)
+    monkeypatch.delenv("SECURO_MCP_TOKEN", raising=False)
+    monkeypatch.setattr(app.sure.client, "SURE_TIMEOUT", 2.0)
+    yield state
+    server.should_exit = True
+    thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_sure_list_refusal_joins_the_sure_auth_episode(
+    db_session, sure_server, prompts, monkeypatch, status
+):
+    # Every notification is kept, so the episode's one event shows.
+    pushed = []
+    monkeypatch.setattr(
+        app.pipeline.notify, "push", lambda title, body, priority, click: pushed.append(title)
+    )
+    sure_server.refuse_status = status
+    first, second = unmatched(db_session), unmatched(db_session)
+
+    jobs.parse_message(first)
+    jobs.parse_message(second)
+
+    # Both parses stop at once and wait on Sure's episode, not Securo's.
+    db_session.expire_all()
+    parses = db_session.query(LlmParse).order_by(LlmParse.id).all()
+    assert [(p.status, p.error_kind, p.ledger) for p in parses] == [("dead", "auth", "sure")] * 2
+    assert auth_episode.started(app.ledger.SURE) is not None
+    assert auth_episode.started(app.ledger.SECURO) is None
+    _writes, waiting = auth_episode.waiters(db_session, app.ledger.SURE)
+    assert {p.message_id for p in waiting} == {first, second}
+    assert auth_episode.waiters(db_session, app.ledger.SECURO) == ([], [])
+
+    # The LLM is never asked, and the episode notifies once.
+    assert prompts[0] == []
+    assert len(pushed) == 1
