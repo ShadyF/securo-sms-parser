@@ -116,7 +116,7 @@ class SureLedger:
         # sends the same key and gets the one stored copy back, so
         # check_existing and claimed are not needed here.
         # shortcut: transfer rules write two mirrored legs with #38; until
-        # then a Sure transfer write fails like any other write error.
+        # then a Sure transfer write dead-letters at once, sending nothing.
         if transaction.to_account_id:
             raise NotImplementedError("Sure transfer legs arrive with #38")
 

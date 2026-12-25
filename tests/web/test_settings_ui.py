@@ -753,10 +753,22 @@ def test_unknown_ledger_is_ignored(client, real_db):
 def test_database_down_hides_the_switch(client_text):
     page = client_text("/settings")
 
-    # Rule counts are unknown and no switch is offered, but the keys still
-    # decide the active ledger.
-    assert "Active</span>" in _ledger_row(page, "securo")
+    # With both keys set the stored choice is unknown: no ledger claims
+    # Active, and no switch is offered.
+    for name in ("securo", "sure"):
+        assert "Active</span>" not in _ledger_row(page, name)
+        assert "unknown · database down" in _ledger_row(page, name)
     assert 'action="/settings/active-ledger"' not in page
+
+
+def test_database_down_still_shows_the_one_key_lock(client_text, monkeypatch):
+    monkeypatch.delenv("SURE_API_URL")
+    monkeypatch.delenv("SURE_API_KEY")
+
+    page = client_text("/settings")
+
+    # One key decides the active ledger without the database.
+    assert "Active · only key" in _ledger_row(page, "securo")
 
 
 def test_categorization_note_limits_transfers_to_securo(client_text):

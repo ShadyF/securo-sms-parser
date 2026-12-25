@@ -70,6 +70,7 @@
                 <input type="hidden" name="ledger" value="{{ row.name }}">
                 <button type="submit" class="btn sm">Make active</button>
               </form>
+              {% elif row.has and row.rule_total is none %}<span class="mut">unknown · database down</span>
               {% elif row.has %}—
               {% else %}<span class="mut">needs a key</span>
               {% endif %}

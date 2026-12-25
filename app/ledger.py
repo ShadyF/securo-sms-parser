@@ -69,8 +69,11 @@ def set_active_ledger(session, name: str) -> None:
     Raises ValueError for a ledger the owner cannot switch to, so a stale
     or forged form never stores a value the page would not offer.
     """
+    # Only a ledger the Settings page offers may be stored.
     if not can_switch(name):
         raise ValueError(f"cannot make {name!r} the active ledger")
+
+    # One row holds the choice: update it, or add it on the first switch.
     row = session.get(AppSetting, ACTIVE_LEDGER_KEY)
     if row is None:
         session.add(AppSetting(key=ACTIVE_LEDGER_KEY, value=name))

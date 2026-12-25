@@ -278,16 +278,19 @@ def _ledger_table(state: Optional[dict]) -> list:
     and the active ledger come from ``state``; without it (database down)
     they read as unknown and the switch is hidden.
     """
-    # Without the database the active ledger still follows the keys.
-    active = (
-        state["active"]
-        if state
-        else ledger.resolve_active_ledger(
-            None, ledger.configured(ledger.SECURO), ledger.configured(ledger.SURE)
-        )
-    )
     # One key only locks the active ledger: there is nothing to switch to.
     locked = sum(ledger.configured(n) for n in ledger.LEDGERS) == 1
+
+    # Without the database only a lock still tells the active ledger; with
+    # both keys set the stored choice is unknown, so no ledger shows Active.
+    if state is not None:
+        active = state["active"]
+    elif locked:
+        active = ledger.resolve_active_ledger(
+            None, ledger.configured(ledger.SECURO), ledger.configured(ledger.SURE)
+        )
+    else:
+        active = None
 
     rows = []
     for name in ledger.LEDGERS:
@@ -345,7 +348,10 @@ def _switch_warning(ledgers: list, switch: Optional[str]) -> Optional[dict]:
     """The warning shown before a switch, or None when there is nothing to
     warn about: the asked-for ledger must be switchable, not already active,
     and have rules with no account."""
+    # The asked-for ledger's table row, when the name is a ledger at all.
     row = next((row for row in ledgers if row["name"] == switch), None)
+
+    # Warn only when a switch is possible and some rules would be refused.
     if row is None or not row["switchable"] or row["active"] or not row["missing_rules"]:
         return None
     return {"name": row["name"], "label": row["label"], "rules": row["missing_rules"]}

@@ -284,14 +284,19 @@ def dead_letter_write_context(session, write_id: int) -> dict:
     # stored before that recomputes from the rule that matches the SMS.
     txn = jobs.stored_transaction(write)
     if txn is None and rule is not None:
-        txn = find_transaction([rule], message.body, received_at=message.received_at)
-    accounts, _ = ledger.get(ledger.SECURO).accounts()
-    account_id = txn.account_id if txn else (rule.securo_account_id if rule else "")
+        txn = find_transaction(
+            [rule], message.body, received_at=message.received_at, ledger=write.ledger
+        )
+
+    # Names come from the lists of the ledger this write went to.
+    target = ledger.get(write.ledger)
+    accounts, _ = target.accounts()
+    account_id = txn.account_id if txn else (rule.accounts_for(write.ledger)[0] if rule else "")
     account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id or "—")
     category_name = ""
     category_id = txn.category_id if txn else None
     if category_id:
-        categories, _ = ledger.get(ledger.SECURO).categories()
+        categories, _ = target.categories()
         category_name = next((c["name"] for c in categories if c["id"] == category_id), category_id)
 
     # The 401 line belongs to the template: it links the token row.

@@ -577,6 +577,18 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         _record_failure(message_id, ledger_name, str(exc), dead=True, kind="auth")
         token_episode.notify_start(exc)
         return
+    except NotImplementedError as exc:
+        # A write this ledger cannot make yet (Sure transfer legs, #38):
+        # retrying cannot help, so it dead-letters at once.
+        _record_failure(message_id, ledger_name, str(exc), dead=True, kind="other")
+        notify.event_dead_letter(
+            sender,
+            keys.write_key(write_id),
+            f"{target.label} write",
+            notify.reason_class(str(exc), "other"),
+            exhausted=False,
+        )
+        return
     except Exception as exc:
         # Any failure retries; once the attempts are exhausted the row goes
         # dead and the dead-letter event fires with the fixed reason class.

@@ -285,3 +285,69 @@ def test_rule_without_a_sure_account_is_refused_when_sure_is_active(sure, db_ses
     assert (write.ledger, write.status, write.error_kind) == (SURE, "dead", "no_account")
     assert llm["prompts"] == []
     assert sure.posts == []
+
+
+def test_retried_sure_write_stores_the_same_transaction(sure, db_session, llm, monkeypatch):
+    _activate_sure(db_session)
+    message_id = _sms(db_session)
+    llm["answers"] = [json.dumps({"category": None})]
+    _parse_and_write(db_session, message_id, monkeypatch)
+    first_id = db_session.query(Write).one().ledger_transaction_id
+
+    # The owner retries the row (as after a lost answer): the repeat create
+    # answers the stored copy, so the row keeps the one Sure transaction.
+    write = db_session.query(Write).one()
+    write.status = "dead"
+    write.last_error = "synthetic lost answer"
+    db_session.commit()
+    assert jobs.reset_write_for_retry(db_session, message_id, SURE)
+    db_session.commit()
+    jobs.write_message(message_id, SURE)
+
+    db_session.expire_all()
+    assert db_session.query(Write).one().ledger_transaction_id == first_id
+    assert len(sure.posts) == 2
+    assert len(sure.transactions) == 1
+
+
+def test_write_enqueued_for_sure_stays_on_sure_after_a_switch_back(sure, db_session, llm, monkeypatch):
+    _activate_sure(db_session)
+    message_id = _sms(db_session)
+    llm["answers"] = [json.dumps({"category": None})]
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO: queued.append((mid, name)))
+    jobs.parse_message(message_id)
+
+    # The owner switches back to Securo before the write job runs.
+    db_session.query(AppSetting).filter(AppSetting.key == "active_ledger").update(
+        {AppSetting.value: SECURO}
+    )
+    db_session.commit()
+    for mid, name in queued:
+        jobs.write_message(mid, name)
+
+    # The ledger was fixed when the write was requested.
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert (write.ledger, write.status) == (SURE, "succeeded")
+    assert len(sure.posts) == 1
+
+
+def test_sure_transfer_dead_letters_at_once_until_transfer_legs_land(sure, db_session, llm, monkeypatch):
+    # Seam for #38: a Sure transfer sends nothing and stops on the first try.
+    _activate_sure(db_session)
+    message_id = _sms(db_session)
+    db_session.query(Rule).update(
+        {Rule.is_transfer: True, Rule.sure_to_account_id: "00000000-0000-4000-8000-000000000002"}
+    )
+    db_session.commit()
+    events = []
+    monkeypatch.setattr(jobs.notify, "event_dead_letter", lambda *a, **k: events.append(a))
+
+    _parse_and_write(db_session, message_id, monkeypatch)
+
+    write = db_session.query(Write).one()
+    assert (write.ledger, write.status, write.attempts) == (SURE, "dead", 1)
+    assert sure.posts == []
+    assert llm["prompts"] == []
+    assert len(events) == 1

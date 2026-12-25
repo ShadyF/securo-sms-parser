@@ -152,7 +152,10 @@ class SureClient:
         when the account already holds this external_id and source, so a
         repeat never makes a second copy. The answer must carry its id.
         """
+        # Sure reads every field from the outer "transaction" object.
         created = self.post("/api/v1/transactions", {"transaction": fields})
+
+        # The id is what the write row stores; an answer without it is malformed.
         if not created.get("id"):
             raise SureError("POST /api/v1/transactions: no transaction id in the answer")
         return created
