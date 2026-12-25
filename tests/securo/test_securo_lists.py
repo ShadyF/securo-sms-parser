@@ -111,6 +111,8 @@ def test_categories_malformed_raises(fresh_cache):
 
 def test_picker_lists_carry_their_availability(monkeypatch, fresh_cache):
     # A Securo blip answers ([], False): the form shows a disabled select.
+    monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
     monkeypatch.setattr(
         app.securo.lists,
         "client",
@@ -136,6 +138,17 @@ def test_picker_lists_carry_their_availability(monkeypatch, fresh_cache):
 )
 def test_stale_pick(fresh_cache, available, pick_id, expected):
     assert stale_pick(ACCOUNTS, available, pick_id) is expected
+
+def test_unconfigured_securo_is_never_called(monkeypatch, fresh_cache):
+    # Either ledger may be unset: an unset Securo answers ([], False) and
+    # builds no client at all.
+    monkeypatch.delenv("SECURO_MCP_URL", raising=False)
+    monkeypatch.delenv("SECURO_MCP_TOKEN", raising=False)
+    monkeypatch.setattr(app.securo.lists, "client", lambda: pytest.fail("client built"))
+
+    assert app.securo.lists.accounts() == ([], False)
+    assert app.securo.lists.categories() == ([], False)
+
 
 def test_forget_drops_the_cached_list(fresh_cache):
     # A write to Securo's data invalidates the entry: the next read refetches,

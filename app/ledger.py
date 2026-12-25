@@ -4,19 +4,27 @@ A ledger is a finance app that receives transactions (see GLOSSARY.md).
 Every ledger write, every account and category list fetch, and the
 duplicate check before a retried write go through a ``Ledger``; the
 pipeline and the web pages never talk to a ledger's client directly.
-Securo is the only ledger today (``app.securo.ledger``); a second ledger
-implements the same protocol and registers a factory here.
+Securo (``app.securo.ledger``) and Sure (``app.sure.ledger``) implement
+the protocol and register a factory here. Either ledger may be
+unconfigured; an unconfigured ledger answers its lists as unavailable and
+is never called.
 
-Tests stand a stub in for Securo by replacing its factory in ``_registry``.
+Tests stand a stub in for a ledger by replacing its factory in ``_registry``.
 """
 
 from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 
+import app.config as config
 from app.rules.engine import Transaction
 
-# The ledger key Securo is stored and looked up under.
+# The ledger keys each ledger is stored and looked up under.
 SECURO = "securo"
+SURE = "sure"
+
+# Every ledger in display order: the Settings table and per-ledger loops
+# walk this tuple.
+LEDGERS = (SECURO, SURE)
 
 
 class LedgerError(Exception):
@@ -98,6 +106,26 @@ def stale_pick(picks: list[dict], available: bool, pick_id: str) -> bool:
     return available and pick_id not in {p["id"] for p in picks}
 
 
+def refuses_pick(name: str, kind: str, pick_id: str) -> bool:
+    """True when a save must refuse this pick for ledger ``name``.
+
+    ``kind`` is "accounts" or "categories". An empty pick is the "no
+    account" / "no category" choice and is never refused; any other id must
+    be in that ledger's live list (the cached list, as the picker showed
+    it). A list that cannot be read refuses nothing, as for Securo.
+    """
+    if not pick_id:
+        return False
+    target = get(name)
+    picks, available = target.accounts() if kind == "accounts" else target.categories()
+    return stale_pick(picks, available, pick_id)
+
+
+def configured(name: str) -> bool:
+    """True when ledger ``name`` has its keys set in the environment."""
+    return config.securo_configured() if name == SECURO else config.sure_configured()
+
+
 def _securo() -> Ledger:
     # Imported here: the Securo client imports this module for its errors.
     from app.securo.ledger import SecuroLedger
@@ -105,8 +133,16 @@ def _securo() -> Ledger:
     return SecuroLedger()
 
 
+def _sure() -> Ledger:
+    # Imported here for the same reason: the Sure client raises this
+    # module's errors.
+    from app.sure.ledger import SureLedger
+
+    return SureLedger()
+
+
 # One factory per ledger key; tests replace an entry to stub a ledger.
-_registry: dict[str, Callable[[], Ledger]] = {SECURO: _securo}
+_registry: dict[str, Callable[[], Ledger]] = {SECURO: _securo, SURE: _sure}
 
 
 def get(name: str) -> Ledger:

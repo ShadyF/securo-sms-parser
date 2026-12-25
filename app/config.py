@@ -57,6 +57,30 @@ def securo_mcp_token() -> str:
     return os.environ["SECURO_MCP_TOKEN"]
 
 
+def securo_configured() -> bool:
+    """Securo counts as configured when both MCP variables are set; either
+    ledger may be unset, and an unset one is never called."""
+    return bool(_configured("SECURO_MCP_URL") and _configured("SECURO_MCP_TOKEN"))
+
+
+def sure_api_url() -> Optional[str]:
+    """Sure's base URL (e.g. https://sure.example), trailing slash dropped;
+    None when unset."""
+    value = _configured("SURE_API_URL")
+    return value.rstrip("/") if value else None
+
+
+def sure_api_key() -> Optional[str]:
+    """Sure's API key, sent as X-Api-Key; None when unset. Writes need a
+    read_write key."""
+    return _configured("SURE_API_KEY")
+
+
+def sure_configured() -> bool:
+    """Sure counts as configured when both its URL and key are set."""
+    return bool(sure_api_url() and sure_api_key())
+
+
 # OpenRouter serves an OpenAI-compatible API at a fixed base URL; the spec's
 # Configuration table (#11) names only its key and model.
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"

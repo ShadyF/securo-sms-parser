@@ -62,6 +62,9 @@ def _fetch(tool: str, mcp: McpClient) -> list[dict]:
 
 def accounts() -> tuple[list[dict], bool]:
     """The account list for the picker; (accounts, available)."""
+    # An unconfigured Securo is never called: its list reads as unavailable.
+    if not config.securo_configured():
+        return [], False
     try:
         return get_list("list_accounts", client()), True
     except McpError:
@@ -70,6 +73,9 @@ def accounts() -> tuple[list[dict], bool]:
 
 def categories() -> tuple[list[dict], bool]:
     """The category list for the picker; (categories, available)."""
+    # An unconfigured Securo is never called: its list reads as unavailable.
+    if not config.securo_configured():
+        return [], False
     try:
         return get_list("list_categories", client()), True
     except McpError:

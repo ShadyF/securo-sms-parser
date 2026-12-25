@@ -81,6 +81,14 @@ def _clean_securo_lists():
     securo_lists._cache.clear()
 
 
+# Sure's lists and key scope share the same kind of process cache.
+@pytest.fixture(autouse=True)
+def _clean_sure_lists():
+    from app.sure import lists as sure_lists
+
+    sure_lists._cache.clear()
+
+
 @pytest.fixture(scope="session")
 def engine(database_url):
     """Engine on the compose dev database with migrations applied (the entrypoint path)."""
