@@ -538,7 +538,14 @@ def ledger_card(name: str, state: str, write: Optional[Write], rule: Optional[Ru
     if write is not None:
         two_legs = bool(write.ledger_transfer_leg_id)
         card["write"] = {
-            "refs": [ref for ref in (write.ledger_transaction_id, write.ledger_transfer_leg_id) if ref],
+            # A transfer's write holds both legs; a plain write one transaction.
+            "refs": (
+                [("Account leg", write.ledger_transaction_id), ("Destination leg", write.ledger_transfer_leg_id)]
+                if two_legs
+                else [("%s transaction" % label, write.ledger_transaction_id)]
+                if write.ledger_transaction_id
+                else []
+            ),
             "attempts": write.attempts,
             "error": write.last_error,
             "status": write.status,

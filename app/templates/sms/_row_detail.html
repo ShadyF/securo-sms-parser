@@ -101,7 +101,9 @@
       {% if card.write %}
       {% set w = card.write %}
       {% if w.legs_note %}<p>{{ w.legs_note }}</p>{% endif %}
-      {% if w.refs %}<p class="mono mutd">{{ w.refs | join(' · ') }}</p>{% endif %}
+      {% if w.refs %}
+      <dl class="sl-refs">{% for name, ref in w.refs %}<div><dt>{{ name }}</dt><dd class="mono">{{ ref or "—" }}</dd></div>{% endfor %}</dl>
+      {% endif %}
       {% if w.error %}<p class="err">{{ w.error }}</p>{% endif %}
       <p class="mutd">{{ w.attempts }} {{ 'attempt' if w.attempts == 1 else 'attempts' }}{% if card.reason %} · {{ card.reason }}{% endif %}</p>
       {% else %}

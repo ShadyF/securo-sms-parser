@@ -294,7 +294,7 @@ def test_ledger_cards_show_reference_error_and_attempts(client, db_session):
     m = _seed_states(db_session)
 
     written = client.get("/sms", params={"sms": m["written"].id}).text
-    assert '<p class="mono mutd">SX-1</p>' in written
+    assert '<dt>Securo transaction</dt><dd class="mono">SX-1</dd>' in written
     failed = client.get("/sms", params={"sms": m["failed"].id}).text
     assert '<p class="err">Securo 502</p>' in failed
     assert "3 attempts" in failed
@@ -314,7 +314,8 @@ def test_sure_transfer_card_names_both_legs(client, db_session):
     html = client.get("/sms", params={"sms": message.id}).text
 
     assert "2 legs written · confirm the transfer in Sure" in html
-    assert "sure-tx-1 · sure-tx-2" in html
+    assert '<dt>Account leg</dt><dd class="mono">sure-tx-1</dd>' in html
+    assert '<dt>Destination leg</dt><dd class="mono">sure-tx-2</dd>' in html
 
 
 def test_open_sms_outside_the_filter_shows_on_its_own(client, db_session):
@@ -332,3 +333,21 @@ def test_deep_link_and_unknown_ids(client, db_session):
     assert 'class="sl-x"' in client.get("/sms/%d" % m["written"].id).text
     assert client.get("/sms", params={"sms": "abc"}).status_code == 404
     assert client.get("/sms", params={"sms": 999999}).status_code == 404
+
+
+def test_plain_sure_write_card(client, db_session):
+    # A non-transfer Sure write: one transaction reference, no legs line.
+    rule = _rule(db_session, "BANK-A", securo=None)
+    message = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 01/11/26", rule=rule)
+    _write(db_session, message, "sure", "succeeded", ledger_transaction_id="sure-tx-9",
+           account_id="sure-acct-1", category_id="sure-cat-1", attempts=2)
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": message.id}).text
+    card = re.search(r'<div class="sl-led">\s*<div class="sl-led-h"><b>Sure</b>(.*?)</div>\s*</div>', html, re.S).group(1)
+
+    assert _states(html, message.id) == [("bad", "No account"), ("ok", "Written")]
+    assert '<dt>Sure transaction</dt><dd class="mono">sure-tx-9</dd>' in card
+    assert "2 attempts" in card
+    assert "2 legs written" not in html
+    assert "<td>Bank A Current</td>" in html and "<td>Food</td>" in html

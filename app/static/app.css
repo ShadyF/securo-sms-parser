@@ -613,6 +613,8 @@ a.sl-by:hover b { color: var(--blu); }
 .sl-led-h { display: flex; gap: .75rem; align-items: center; }
 .sl-led-h b { flex: 1; }
 .sl-led .mono { font-size: .75rem; overflow-wrap: anywhere; }
+.sl-refs { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .75rem; color: var(--mut); }
+.sl-refs div { display: contents; }
 
 @media (max-width: 64rem) {
   .sl-xg { grid-template-columns: minmax(0, 1fr); }
