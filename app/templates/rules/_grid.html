@@ -10,7 +10,7 @@
 {% set what = 'destination' if dest else 'account' %}
 {% if row.acc_ok %}
 <select class="inp{{ ' rg-dest' if dest else ' rg-acc' }}" name="{{ fname }}"
-        aria-label="{{ row.label }} {{ what }}"{% if dest and not transfer_value %} disabled{% endif %}>
+        aria-label="{{ row.label }} {{ what }}"{% if grid_error %} aria-invalid="true" aria-describedby="rule-error"{% endif %}{% if dest and not transfer_value %} disabled{% endif %}>
   <option value="">no account</option>
   {% for a in row.accounts %}
   <option value="{{ a['id'] }}" {% if a['id'] == value %}selected{% endif %}>{{ a['name'] }}</option>

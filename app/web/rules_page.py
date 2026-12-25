@@ -122,20 +122,22 @@ def _empty_picks() -> dict:
     return {name: ("", "") for name in ledger.LEDGERS}
 
 
-def _form_picks(form) -> dict:
+def _form_picks(
+    securo_account_id: str,
+    securo_to_account_id: str,
+    sure_account_id: str,
+    sure_to_account_id: str,
+) -> dict:
     """The submitted (account, destination) per ledger the grid could edit.
 
     A ledger with no key has no pickers, so it is left out and keeps what
     it has. A destination arrives only while Transfer is ticked.
     """
-    return {
-        name: (
-            str(form.get(f"{name}_account_id", "")),
-            str(form.get(f"{name}_to_account_id", "")),
-        )
-        for name in ledger.LEDGERS
-        if ledger.configured(name)
+    submitted = {
+        ledger.SECURO: (securo_account_id, securo_to_account_id),
+        ledger.SURE: (sure_account_id, sure_to_account_id),
     }
+    return {name: picks for name, picks in submitted.items() if ledger.configured(name)}
 
 
 def _check_picks(picks: dict, is_transfer: bool) -> None:
@@ -145,6 +147,7 @@ def _check_picks(picks: dict, is_transfer: bool) -> None:
     as stale too, so the owner picks again instead of saving a dead id.
     """
     for name, (account, destination) in picks.items():
+        # The account always, the destination only when it will be stored.
         label = LABELS[name]
         if ledger.refuses_pick(name, "accounts", account):
             raise RuleError(
@@ -259,6 +262,8 @@ def edit_rule_form(request: Request, rule_id: int):
         if rule is None:
             raise HTTPException(status_code=404)
         ctx = _base_context(request, session, rule.sender)
+
+        # Fill the grid with every ledger's stored picks, keyed like the form.
         ctx.update(
             open_id=rule.id,
             rule_pos=rule.position,
@@ -279,14 +284,21 @@ def edit_rule_form(request: Request, rule_id: int):
 
 
 @router.post("/rules")
-async def save_new_rule(
+def save_new_rule(
     request: Request,
     sender: str = Form(...),
     regex: str = Form(...),
     rule_type: str = Form(...),
     is_transfer: str = Form(default=""),
+    securo_account_id: str = Form(default=""),
+    securo_to_account_id: str = Form(default=""),
+    sure_account_id: str = Form(default=""),
+    sure_to_account_id: str = Form(default=""),
 ):
-    picks = _form_picks(await request.form())
+    # The grid's picks for ledgers with a key, and the Transfer checkbox.
+    picks = _form_picks(
+        securo_account_id, securo_to_account_id, sure_account_id, sure_to_account_id
+    )
     transfer = bool(is_transfer)
     with db_session() as session:
         ctx = _base_context(request, session, sender)
@@ -334,15 +346,22 @@ async def save_new_rule(
 
 
 @router.post("/rules/{rule_id}")
-async def save_edit_rule(
+def save_edit_rule(
     request: Request,
     rule_id: int,
     sender: str = Form(...),
     regex: str = Form(...),
     rule_type: str = Form(...),
     is_transfer: str = Form(default=""),
+    securo_account_id: str = Form(default=""),
+    securo_to_account_id: str = Form(default=""),
+    sure_account_id: str = Form(default=""),
+    sure_to_account_id: str = Form(default=""),
 ):
-    picks = _form_picks(await request.form())
+    # The grid's picks for ledgers with a key, and the Transfer checkbox.
+    picks = _form_picks(
+        securo_account_id, securo_to_account_id, sure_account_id, sure_to_account_id
+    )
     transfer = bool(is_transfer)
     with db_session() as session:
         rule = session.get(Rule, rule_id)

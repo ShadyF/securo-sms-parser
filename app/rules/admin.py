@@ -78,10 +78,8 @@ def edit_rule(
     sender: str,
     regex: str,
     rule_type: str,
-    account_id: str = "",
-    to_account_id: str = "",
-    accounts: dict[str, tuple[str, str]] | None = None,
-    is_transfer: bool | None = None,
+    accounts: dict[str, tuple[str, str]],
+    is_transfer: bool,
 ) -> Rule:
     """Update a rule's fields; its position within the sender stays put.
 
@@ -89,7 +87,6 @@ def edit_rule(
     stored picks, so a form that cannot show a ledger never clears it.
     """
     sender = sender.strip()
-    accounts, is_transfer = _picks(accounts, account_id, to_account_id, is_transfer)
 
     # Reject invalid input before touching the stored row.
     _validate_inputs(sender, regex, rule_type)
@@ -97,6 +94,20 @@ def edit_rule(
     rule = session.get(Rule, rule_id)
     if rule is None:
         raise RuleError("Rule not found.")
+
+    # A ledger left out keeps its picks, but the transfer flag is the whole
+    # rule's: turning a plain rule into a transfer would leave such a ledger
+    # with an account and no destination, so no account at all (GLOSSARY:
+    # Transfer rule), with no picker to fix it.
+    if is_transfer:
+        for name in LEDGER_LABELS.keys() - accounts.keys():
+            if getattr(rule, f"{name}_account_id") and not getattr(rule, f"{name}_to_account_id"):
+                label = LEDGER_LABELS[name]
+                raise RuleError(
+                    f"{label} has an account but no destination, and no key set to pick one. "
+                    f"Untick Transfer, or set {label}'s key first.",
+                    field="accounts",
+                )
 
     # Positions are unique per sender, so a sender change re-appends the rule
     # at the end of the new sender's order.
@@ -134,6 +145,7 @@ def _validate_accounts(accounts: dict[str, tuple[str, str]], is_transfer: bool) 
     anywhere could never be written (#26). A transfer needs both accounts
     for a ledger, or neither, and they must differ.
     """
+    # Walk every edited ledger; remember whether any of them can be written.
     usable = False
     for name, (account, destination) in accounts.items():
         label = LEDGER_LABELS[name]
@@ -171,6 +183,8 @@ def _validate_accounts(accounts: dict[str, tuple[str, str]], is_transfer: bool) 
 def _apply_accounts(rule: Rule, accounts: dict[str, tuple[str, str]], is_transfer: bool) -> None:
     """Store the picks; a plain rule keeps no destination in the edited ledgers."""
     rule.is_transfer = is_transfer
+
+    # Each edited ledger's account, and its destination only for a transfer.
     for name, (account, destination) in accounts.items():
         setattr(rule, f"{name}_account_id", account or None)
         setattr(rule, f"{name}_to_account_id", (destination or None) if is_transfer else None)

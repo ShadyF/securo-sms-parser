@@ -87,7 +87,8 @@ def test_edit_updates_fields_and_keeps_position(db_session):
         rule.id,
         sender=SENDER,
         regex=REGEX,
-        account_id="acct-2",
+        accounts={"securo": ("acct-2", "")},
+        is_transfer=False,
         rule_type="inflow",
     )
     db_session.commit()
@@ -106,7 +107,8 @@ def test_edit_rejects_invalid_regex_and_keeps_rule(db_session):
             rule.id,
             sender=SENDER,
             regex=r"(unclosed",
-            account_id="acct-1",
+            accounts={"securo": ("acct-1", "")},
+            is_transfer=False,
             rule_type="outflow",
         )
 
@@ -150,7 +152,8 @@ def test_edit_sender_change_appends_to_new_sender(db_session):
         moved.id,
         sender="BETA",
         regex=REGEX,
-        account_id="acct-1",
+        accounts={"securo": ("acct-1", "")},
+        is_transfer=False,
         rule_type="outflow",
     )
     db_session.commit()
@@ -170,7 +173,8 @@ def test_transfer_destination_is_stored_and_clears_when_dropped(db_session):
         rule.id,
         sender=SENDER,
         regex=REGEX,
-        account_id="acct-1",
+        accounts={"securo": ("acct-1", "")},
+        is_transfer=False,
         rule_type="outflow",
     )
     db_session.commit()
@@ -237,3 +241,12 @@ def test_edit_leaves_ledgers_it_was_not_given(db_session):
         accounts={"securo": ("a-2", "")}, is_transfer=False,
     )
     assert (rule.securo_account_id, rule.sure_account_id) == ("a-2", "s-1")
+
+
+def test_edit_to_transfer_refuses_a_left_out_plain_ledger(db_session):
+    rule = create(db_session, accounts={"securo": ("a-1", ""), "sure": ("s-1", "")})
+    with pytest.raises(rules_admin.RuleError, match="Sure has an account but no destination"):
+        rules_admin.edit_rule(
+            db_session, rule.id, sender=SENDER, regex=REGEX, rule_type="outflow",
+            accounts={"securo": ("a-1", "a-2")}, is_transfer=True,
+        )

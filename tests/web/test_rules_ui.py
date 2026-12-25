@@ -4,6 +4,8 @@ Route-level tests in the TestClient pattern the other UI suites use; both
 ledgers' account lists are stubbed so no Securo or Sure endpoint is contacted.
 """
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -224,7 +226,7 @@ def test_grid_columns_and_transfer_toggle(client, monkeypatch):
     # A plain rule hides Destination: the grid lacks "xfer" and the
     # destination selects are disabled, so the form sends none.
     assert '<div class="rg"' in body and '<div class="rg xfer"' not in body
-    assert 'name="sure_to_account_id"\n        aria-label="Sure destination" disabled' in body
+    assert re.search(r'<select[^>]*name="sure_to_account_id"[^>]*\sdisabled>', body)
     assert 'onchange="ruleGrid(this)"' in body
 
 
@@ -237,7 +239,8 @@ def test_transfer_rule_opens_with_destination_shown(client, monkeypatch):
     assert resp.status_code == 200
     body = client.get(f"/rules/{_last_rule().id}/edit").text
     assert '<div class="rg xfer"' in body
-    assert 'name="securo_to_account_id"\n        aria-label="Securo destination">' in body
+    select = re.search(r'<select[^>]*name="securo_to_account_id"[^>]*>', body).group(0)
+    assert "disabled" not in select
 
 
 def test_every_picker_has_a_no_account_option(client, monkeypatch):
@@ -429,3 +432,39 @@ def test_no_ledger_key_refuses_the_save(client, monkeypatch):
     assert resp.status_code == 422
     assert "No ledger has a key set" in resp.text
     assert "SECURO_MCP_URL and SECURO_MCP_TOKEN" in resp.text
+
+
+def test_stale_sure_destination_is_refused(client, monkeypatch):
+    _with_sure(monkeypatch)
+    resp = _post(
+        client, is_transfer="1",
+        sure_account_id="sure-acct-1", sure_to_account_id="sure-acct-99",
+    )
+    assert resp.status_code == 422
+    assert "The Sure destination is no longer in Sure&#39;s list. Pick another." in resp.text
+
+
+def test_grid_error_marks_the_selects(client, monkeypatch):
+    _with_sure(monkeypatch)
+    resp = _post(client, securo_account_id="", sure_account_id="")
+    assert re.search(r'name="securo_account_id"[^>]*aria-invalid="true" aria-describedby="rule-error"', resp.text)
+
+
+def test_transfer_refused_when_an_unset_ledger_would_lose_its_account(client, db_session):
+    # Sure has no key here, so its stored plain account has no destination
+    # picker: ticking Transfer would leave Sure with no account.
+    rule = create_rule(
+        db_session, sender="38388", regex=VALID, rule_type="outflow",
+        accounts={"securo": ("acct-1", ""), "sure": ("sure-acct-1", "")},
+    )
+    db_session.commit()
+    resp = client.post(
+        f"/rules/{rule.id}",
+        data={
+            "sender": "38388", "regex": VALID, "rule_type": "outflow", "is_transfer": "1",
+            "securo_account_id": "acct-1", "securo_to_account_id": "acct-2",
+        },
+    )
+    assert resp.status_code == 422
+    assert "Sure has an account but no destination" in resp.text
+    assert _last_rule().is_transfer is False
