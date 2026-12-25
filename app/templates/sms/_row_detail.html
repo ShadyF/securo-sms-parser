@@ -1,7 +1,7 @@
 {# The inline row detail, in three columns: who parsed the SMS and what the
    rule extracted; the parsed transaction (shared fields, then the
-   per-ledger table); one card per ledger. Write and Retry buttons come
-   with the manual writes ticket (#42). #}
+   per-ledger table); one card per ledger with a Write / Retry button and
+   its inline confirm, or the reason it can't be written (#42). #}
 {% import "sms/_macros.html" as k %}
 {% set d = detail %}
 <div class="sl-xg">
@@ -110,6 +110,25 @@
       <p class="mutd">{{ w.attempts }} {{ 'attempt' if w.attempts == 1 else 'attempts' }}{% if card.reason %} · {{ card.reason }}{% endif %}</p>
       {% else %}
       <p class="mutd">{{ card.reason }}</p>
+      {% endif %}
+      {% set act = card.action %}
+      {% if result and result.origin == 'card' and result.ledger == card.name %}
+      {# A confirmed write: queued, or why it was not. #}
+      {% if result.queued %}<p class="sl-done"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Queued for {{ card.label }}. This card updates when you reopen the SMS.</p>
+      {% else %}<p class="sl-why">{{ k.outcome_icon(outcomes, act.kind) }}Nothing queued: {{ act.reason }}</p>{% endif %}
+      {% elif act.kind in ('write', 'retry') and confirm_ledger == card.name %}
+      {# The inline confirm names the amount and the account it goes to. #}
+      {% set c = card.confirm %}
+      <div class="sl-conf">
+        <p>{{ 'Retry' if act.kind == 'retry' else 'Write' }} <b class="amt">{{ c.amount }}{% if c.currency %} {{ c.currency }}{% endif %}</b> to <b>{{ c.accounts | join(' → ') }}</b> in {{ card.label }}?</p>
+        <button class="btn pri" form="sl-one">{{ 'Retry' if act.kind == 'retry' else 'Write' }} to {{ card.label }}</button>
+        <a class="btn ghost" href="{{ url(write=None) }}" data-keep-ticks>Cancel</a>
+      </div>
+      {% elif act.kind in ('write', 'retry') %}
+      <a class="btn" href="{{ url(write=card.name) }}" data-keep-ticks><svg class="i" aria-hidden="true"><use href="#{{ 'i-retry' if act.kind == 'retry' else 'i-send' }}"/></svg>{{ 'Retry' if act.kind == 'retry' else 'Write' }} to {{ card.label }}</a>
+      {% elif act.kind == 'refuse' and (card.write or card.state == 'none') %}
+      {# Say why it can't go again when the reason above does not. #}
+      <p class="sl-why bad">{{ k.outcome_icon(outcomes, act.kind) }}{{ act.reason }}</p>
       {% endif %}
     </div>
     {% endfor %}

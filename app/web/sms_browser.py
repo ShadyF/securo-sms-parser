@@ -14,13 +14,15 @@ import re
 from typing import Iterable, Optional
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from sqlalchemy.orm import Session
 
 from app.db import db_session
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
+from app.pipeline import manual_write
 from app.pipeline.categorize import payee_key
 from app.rules.engine import evaluate
 from app import ledger
@@ -202,15 +204,23 @@ LEDGER_STATES = {
     "cant": ("Can't write", "mut", None),
 }
 
-# Why an SMS in a stage other than parsed can't go to any ledger.
-CANT_REASONS = {
-    "accepted": "Not parsed yet",
-    "duplicate": "Duplicate: stored, never written",
-    "unparsed": "Unparsed: nothing to write",
-    "suggestion": "Waits on the LLM suggestion",
-    "rejected": "The LLM suggestion was rejected",
-    "skipped_declined": "Declined payment: never written",
+# Why an SMS in a stage other than parsed can't go to any ledger; the
+# manual write preview gives the same reasons.
+CANT_REASONS = manual_write.STAGE_REASONS
+
+# Each write outcome's preview label and icon, in preview order.
+OUTCOMES = {
+    manual_write.WRITE: ("Will write", "i-send"),
+    manual_write.RETRY: ("Will retry", "i-retry"),
+    manual_write.SKIP: ("Will skip", "i-dash"),
+    manual_write.REFUSE: ("Will refuse", "i-ban"),
 }
+
+# How many SMS each preview group lists by name; the count covers the rest.
+GROUP_LIMIT = 50
+
+# Seconds between status refreshes while listed writes are queued.
+LIVE_SECONDS = 3
 
 
 def ledger_state(
@@ -278,10 +288,15 @@ def parse_rule(
 
 
 def ledger_rows(
-    session: Session, names: list[str], sender: Optional[str], stage: Optional[str]
+    session: Session,
+    names: list[str],
+    sender: Optional[str],
+    stage: Optional[str],
+    only: Optional[list[int]] = None,
 ) -> list[dict]:
     """Every SMS the sender and stage filters keep, newest first, with its
-    state in each ledger column, as plain dicts.
+    state in each ledger column, as plain dicts. ``only`` limits the rows
+    to those message ids (the live status refresh).
 
     The ledger states mix write rows with the rule's current accounts, so
     they are worked out here rather than in SQL.
@@ -295,6 +310,8 @@ def ledger_rows(
         query = query.filter(Message.sender == sender)
     if stage:
         query = query.filter(Message.status == stage)
+    if only is not None:
+        query = query.filter(Message.id.in_(only))
     messages = query.order_by(Message.received_at.desc(), Message.id.desc()).all()
     ids = [m.id for m in messages]
 
@@ -549,14 +566,10 @@ def ledger_fields(
     return rows, sources
 
 
-def name_fields(rows: list, names: list[str]) -> list:
-    """The per-ledger rows with ids swapped for names from each ledger's
-    list, marking rows whose values differ.
-
-    Called outside the database session: the lists may call the ledgers.
-    A ledger without a key, or an id that left its list, shows the raw id.
-    """
-    # Each ledger's id -> name lookup, from its cached picker lists.
+def list_names(names: list[str]) -> dict[str, dict]:
+    """Each ledger's id -> name lookup, from its cached picker lists. A
+    ledger without a key has an empty lookup. Call it with no session open:
+    the lists may call the ledgers."""
     lookup = {}
     for name in names:
         if ledger.configured(name):
@@ -566,6 +579,17 @@ def name_fields(rows: list, names: list[str]) -> list:
             lookup[name] = {item["id"]: item["name"] for item in accounts + categories}
         else:
             lookup[name] = {}
+    return lookup
+
+
+def name_fields(rows: list, names: list[str]) -> list:
+    """The per-ledger rows with ids swapped for names from each ledger's
+    list, marking rows whose values differ.
+
+    Called outside the database session: the lists may call the ledgers.
+    A ledger without a key, or an id that left its list, shows the raw id.
+    """
+    lookup = list_names(names)
 
     # Swap ids for names; a row differs when the ledgers show different values.
     named = []
@@ -653,17 +677,29 @@ def row_detail(session: Session, message_id: int, names: list[str]) -> Optional[
     # Column 2: the shared fields and the per-ledger table (only with a parse).
     fields, sources = ledger_fields(session, names, writes, parsed, rule) if parsed else ([], {})
 
-    # Column 3: one card per ledger column.
-    cards = [
-        ledger_card(
+    # Column 3: one card per ledger column, each with what a manual write
+    # would do there (#42) and the accounts its confirm names.
+    cards = []
+    for name in names:
+        card = ledger_card(
             name,
             ledger_state(message.status, writes.get(name), rule, name),
             writes.get(name),
             rule,
             message.status,
         )
-        for name in names
-    ]
+        action = manual_write.outcome(message, parsed, writes.get(name), rule, name)
+        card["action"] = {"kind": action.kind, "reason": action.reason}
+        card["confirm"] = (
+            {
+                "amount": _signed_amount(parsed),
+                "currency": parsed.currency,
+                "accounts": rule.accounts_for(name),
+            }
+            if action.kind in (manual_write.WRITE, manual_write.RETRY)
+            else None
+        )
+        cards.append(card)
 
     return {
         "id": message.id,
@@ -685,13 +721,64 @@ def row_detail(session: Session, message_id: int, names: list[str]) -> Optional[
 
 def page_url(params: dict, **changes) -> str:
     """The /sms URL for the current filters with some of them changed; an
-    empty or None value drops the parameter."""
+    empty or None value drops the parameter, and a list repeats it."""
     merged = {**params, **changes}
-    query = urlencode({k: v for k, v in merged.items() if v not in (None, "")})
+    query = urlencode(
+        {k: v for k, v in merged.items() if v not in (None, "", [])}, doseq=True
+    )
     return "/sms?%s" % query if query else "/sms"
 
 
-def _render_page(request: Request, params: dict, selected: Optional[int]):
+def _ids(values: list[str]) -> list[int]:
+    """The numeric values of a repeated id field, in order, once each; any
+    other value is dropped."""
+    found = []
+    for value in values:
+        if value.isdigit() and int(value) not in found:
+            found.append(int(value))
+    return found
+
+
+def preview(session: Session, rows: dict[int, dict], ids: list[int], target: str) -> dict:
+    """The Preview write drawer: what writing the ticked SMS to ``target``
+    would do, counted per outcome and grouped by reason (#42)."""
+    outcomes = manual_write.plan(session, ids, target)
+
+    # One group per outcome and reason, in preview order; each lists the
+    # first SMS by date, sender and amount, and counts the rest.
+    grouped: dict[tuple[str, str], list[int]] = {}
+    for item in sorted(outcomes, key=lambda o: manual_write.KINDS.index(o.kind)):
+        grouped.setdefault((item.kind, item.reason), []).append(item.message_id)
+    groups = [
+        {
+            "kind": kind,
+            "reason": reason,
+            "count": len(found),
+            "rows": [rows[i] for i in found[:GROUP_LIMIT] if i in rows],
+        }
+        for (kind, reason), found in grouped.items()
+    ]
+
+    return {
+        "ledger": target,
+        "label": LEDGER_LABELS[target],
+        "ids": [o.message_id for o in outcomes],
+        "counts": manual_write.counts(outcomes),
+        "groups": groups,
+    }
+
+
+def _render_page(
+    request: Request,
+    params: dict,
+    selected: Optional[int],
+    pick: Optional[dict] = None,
+    result: Optional[dict] = None,
+):
+    """The SMS list page. ``pick`` holds the ticks, the target ledger and
+    the open step (preview or a card's confirm); ``result`` is a confirmed
+    write's outcome to show."""
+    pick = pick or {}
     with db_session() as session:
         # The columns, the active ledger and the Sender filter's options.
         names = shown_ledgers(session)
@@ -704,6 +791,24 @@ def _render_page(request: Request, params: dict, selected: Optional[int]):
         counts = state_counts(rows, names, filters)
         kept = [row for row in rows if _keeps(row, filters)]
 
+        # The ticks hold only listed SMS; "Tick all" takes every matching
+        # SMS, also those past the display cap.
+        tick_all = pick.get("all") == "1" and bool(kept)
+        listed = {row["id"] for row in kept}
+        ticked = [row["id"] for row in kept] if tick_all else [
+            i for i in pick.get("ids", []) if i in listed
+        ]
+
+        # The bar's target ledger: the one picked, else the active one.
+        target = pick.get("to") if pick.get("to") in names else active
+        if target not in names:
+            target = names[0]
+
+        # The Preview write drawer, when asked for with SMS ticked.
+        bulk = None
+        if pick.get("step") == "preview" and ticked:
+            bulk = preview(session, {row["id"]: row for row in kept}, ticked, target)
+
         # The open row's detail; an id that is not a stored SMS is a 404.
         detail = row_detail(session, selected, names) if selected else None
         if selected and detail is None:
@@ -712,12 +817,17 @@ def _render_page(request: Request, params: dict, selected: Optional[int]):
     # Names come from the ledgers' lists, fetched after the session closes.
     if detail is not None:
         detail["per_ledger"] = name_fields(detail["per_ledger"], names)
+        _name_confirms(detail["cards"], names)
+
+    # Listed rows with a queued write keep their status cells refreshing.
+    shown = kept[:LIST_LIMIT]
+    live = [row["id"] for row in shown if "pending" in row["states"].values()]
 
     return templates.TemplateResponse(
         request,
         "sms/index.html",
         {
-            "messages": kept[:LIST_LIMIT],
+            "messages": shown,
             "total": len(kept),
             "senders": senders,
             "stages": STAGES,
@@ -730,10 +840,31 @@ def _render_page(request: Request, params: dict, selected: Optional[int]):
             "states": LEDGER_STATES,
             "detail": detail,
             "selected": selected,
+            "ticked": set(ticked),
+            "tick_all": tick_all,
+            "target": target,
+            "confirm_ledger": pick.get("write"),
+            "bulk": bulk,
+            "result": result,
+            "outcomes": OUTCOMES,
+            "live": live,
+            "live_seconds": LIVE_SECONDS,
             "url": lambda **changes: page_url(params, **changes),
             "nav_active": "sms",
         },
     )
+
+
+def _name_confirms(cards: list[dict], names: list[str]) -> None:
+    """Swap the account ids each card's inline confirm names for the
+    ledger's own names; an id that left the list stays as it is."""
+    lookup = list_names([card["name"] for card in cards if card.get("confirm")])
+    for card in cards:
+        confirm = card.get("confirm")
+        if confirm:
+            confirm["accounts"] = [
+                lookup[card["name"]].get(i, i) for i in confirm["accounts"] if i
+            ]
 
 
 def _message_id(value: Optional[str]) -> Optional[int]:
@@ -748,6 +879,12 @@ def _message_id(value: Optional[str]) -> Optional[int]:
         raise HTTPException(status_code=404)
 
 
+def _filters(source) -> dict:
+    """The filter and open-row parameters from a query string or a form."""
+    keys = ("sender", "status", ledger.SECURO, ledger.SURE, "sms")
+    return {key: source.get(key) or None for key in keys}
+
+
 @router.get("/sms")
 def sms_page(
     request: Request,
@@ -756,10 +893,81 @@ def sms_page(
     securo: str | None = None,
     sure: str | None = None,
     sms: str | None = None,
+    ids: list[str] = Query(default=[]),
+    tick_all: str | None = Query(default=None, alias="all"),
+    to: str | None = None,
+    step: str | None = None,
+    write: str | None = None,
 ):
     # The filters ride in the query string; ?sms= opens one row's detail.
     params = {"sender": sender, "status": status, ledger.SECURO: securo, ledger.SURE: sure, "sms": sms}
-    return _render_page(request, params, _message_id(sms))
+
+    # The ticks, the bar's ledger and the open step ride along with them.
+    pick = {"ids": _ids(ids), "all": tick_all, "to": to, "step": step, "write": write}
+    return _render_page(request, params, _message_id(sms), pick)
+
+
+@router.post("/sms/write")
+async def sms_write(request: Request):
+    """Confirm a manual or bulk write (#42): queue ordinary write jobs and
+    show what happened. The form carries the SMS ids, the ledger, where the
+    confirm came from (the drawer or a row's card) and the list filters."""
+    form = await request.form()
+    target = form.get("to")
+    if target not in ledger.LEDGERS:
+        raise HTTPException(status_code=400)
+    ids = _ids(form.getlist("write_ids"))
+
+    # Prepare every row the plan writes or retries, in one transaction.
+    with db_session() as session:
+        outcomes, queued = manual_write.request(session, ids, target)
+
+    # The jobs go on the queue only after the rows committed.
+    manual_write.enqueue(queued, target)
+
+    # The page again, with the counts: queued, skipped, refused (#27).
+    tally = manual_write.counts(outcomes)
+    result = {
+        "origin": "card" if form.get("origin") == "card" else "bulk",
+        "ledger": target,
+        "label": LEDGER_LABELS[target],
+        "others": [label for name, label in LEDGER_LABELS.items() if name != target],
+        "queued": len(queued),
+        "skipped": tally[manual_write.SKIP],
+        "refused": tally[manual_write.REFUSE],
+    }
+    params = _filters(form)
+    response = _render_page(request, params, _message_id(params["sms"]), {"to": target}, result)
+
+    # The address bar drops the open preview or confirm, so a reload shows
+    # the list rather than asking again.
+    response.headers["HX-Push-Url"] = page_url(params)
+    return response
+
+
+@router.get("/sms/live", response_class=HTMLResponse)
+def sms_live(request: Request, ids: list[str] = Query(default=[])):
+    """The status cells of listed SMS whose writes were queued, swapped in
+    place as their jobs finish, plus the next refresh while any is still
+    queued. The ticks and the open row stay as they are."""
+    wanted = _ids(ids)
+    with db_session() as session:
+        names = shown_ledgers(session)
+        rows = ledger_rows(session, names, None, None, only=wanted) if wanted else []
+
+    # Only rows still queued keep refreshing.
+    live = [row["id"] for row in rows if "pending" in row["states"].values()]
+    return templates.TemplateResponse(
+        request,
+        "sms/_live.html",
+        {
+            "rows": rows,
+            "names": names,
+            "states": LEDGER_STATES,
+            "live": live,
+            "live_seconds": LIVE_SECONDS,
+        },
+    )
 
 
 @router.get("/sms/{message_id}")

@@ -230,7 +230,7 @@ def test_5xx_and_timeouts_retry_three_times_then_dead_letter(sure, db_session, p
     # raises for RQ to retry and leaves the row pending.
     for attempt in range(1, jobs.MAX_ATTEMPTS):
         with pytest.raises(SureError):
-            jobs.write_message(message_id, SURE)
+            jobs.write_message(message_id, SURE, automatic=True)
         assert (_write(db_session, message_id).status, _write(db_session, message_id).attempts) == (
             "pending", attempt
         )
@@ -238,7 +238,7 @@ def test_5xx_and_timeouts_retry_three_times_then_dead_letter(sure, db_session, p
 
     # The fourth failure dead-letters with one notification naming Sure.
     with pytest.raises(SureError):
-        jobs.write_message(message_id, SURE)
+        jobs.write_message(message_id, SURE, automatic=True)
     write = _write(db_session, message_id)
     assert (write.status, write.attempts) == ("dead", jobs.MAX_ATTEMPTS)
     assert len(pushed) == 1
@@ -256,7 +256,7 @@ def test_404_and_422_dead_letter_at_once_as_rejected(sure, db_session, pushed, s
     sure.fail_posts_status = status
 
     # No raise: RQ must not retry a rejected write.
-    jobs.write_message(message_id, SURE)
+    jobs.write_message(message_id, SURE, automatic=True)
 
     write = _write(db_session, message_id)
     assert (write.status, write.error_kind, write.attempts) == ("dead", "rejected", 1)
@@ -304,11 +304,11 @@ def test_401_and_403_dead_letter_and_notify_once_per_episode(
 ):
     first = _sure_write(db_session)
     sure.refuse_status = status
-    jobs.write_message(first, SURE)
+    jobs.write_message(first, SURE, automatic=True)
 
     # A later write during the episode still tries once, then joins it.
     second = _sure_write(db_session)
-    jobs.write_message(second, SURE)
+    jobs.write_message(second, SURE, automatic=True)
 
     for message_id in (first, second):
         write = _write(db_session, message_id)
@@ -332,13 +332,13 @@ def test_401_and_403_dead_letter_and_notify_once_per_episode(
 def test_a_sure_success_ends_the_episode_and_securo_keeps_writing(sure, db_session, pushed):
     message_id = _sure_write(db_session)
     sure.refuse_status = 401
-    jobs.write_message(message_id, SURE)
+    jobs.write_message(message_id, SURE, automatic=True)
     assert auth_episode.started(SURE) is not None
 
     # The key is fixed: the next Sure write succeeds and ends the episode.
     sure.refuse_status = None
     other = _sure_write(db_session)
-    jobs.write_message(other, SURE)
+    jobs.write_message(other, SURE, automatic=True)
     assert _write(db_session, other).status == "succeeded"
     assert auth_episode.started(SURE) is None
 
@@ -349,7 +349,7 @@ def test_a_sure_success_ends_the_episode_and_securo_keeps_writing(sure, db_sessi
 def test_sure_episode_pins_its_own_row_with_retry_all(sure, client, db_session, monkeypatch):
     sure.refuse_status = 401
     sure_mid = _sure_write(db_session)
-    jobs.write_message(sure_mid, SURE)
+    jobs.write_message(sure_mid, SURE, automatic=True)
 
     # A Securo auth write waits on Securo's episode, not on Sure's.
     securo_mid = _sure_write(db_session)
@@ -380,7 +380,7 @@ def test_sure_episode_pins_its_own_row_with_retry_all(sure, client, db_session, 
 def test_sure_auth_dead_letter_pane_names_the_ledger(sure, client, db_session):
     sure.refuse_status = 403
     message_id = _sure_write(db_session)
-    jobs.write_message(message_id, SURE)
+    jobs.write_message(message_id, SURE, automatic=True)
     write_id = _write(db_session, message_id).id
 
     pane = client.get(f"/?item=w{write_id}").text
@@ -417,7 +417,7 @@ def test_parse_stopped_by_sure_waits_on_sures_episode(sure, db_session):
 def test_retry_of_a_rejected_write_takes_the_ledger_fields_again(sure, db_session):
     message_id = _sure_write(db_session)
     sure.fail_posts_status = 422
-    jobs.write_message(message_id, SURE)
+    jobs.write_message(message_id, SURE, automatic=True)
 
     # The owner fixes the rule's Sure account; payee memory now says Groceries.
     db_session.query(Rule).update({Rule.sure_account_id: SURE_ACCOUNT_NEW})
@@ -427,7 +427,7 @@ def test_retry_of_a_rejected_write_takes_the_ledger_fields_again(sure, db_sessio
     assert jobs.reset_write_for_retry(db_session, message_id, SURE)
     db_session.commit()
     sure.fail_posts_status = None
-    jobs.write_message(message_id, SURE)
+    jobs.write_message(message_id, SURE, automatic=True)
 
     # The retry sent the rule's current account and the remembered category.
     sent = sure.posts[-1]["transaction"]
@@ -456,7 +456,7 @@ def test_other_retries_resend_the_snapshot(sure, db_session, kind):
 
     assert jobs.reset_write_for_retry(db_session, message_id, SURE)
     db_session.commit()
-    jobs.write_message(message_id, SURE)
+    jobs.write_message(message_id, SURE, automatic=True)
 
     sent = sure.posts[-1]["transaction"]
     assert (sent["account_id"], sent["category_id"]) == (SURE_ACCOUNT, DINING)
@@ -483,20 +483,20 @@ def test_sure_reason_classes(error, kind, expected):
 def test_a_read_does_not_end_a_read_only_keys_episode(sure, stub_server, db_session, pushed):
     sure.scopes = ["read"]
     first = _sure_write(db_session)
-    jobs.write_message(first, SURE)
+    jobs.write_message(first, SURE, automatic=True)
 
     # A read-only key still reads: the picker list loads fine, and the
     # episode stands, so the next refused write sends nothing new.
     _client(sure, stub_server).categories()
     assert auth_episode.started(SURE) is not None
     second = _sure_write(db_session)
-    jobs.write_message(second, SURE)
+    jobs.write_message(second, SURE, automatic=True)
     assert [title for title, _, _, _ in pushed] == ["Sure key is read-only"]
 
     # A successful write proves the key can write now: the episode ends.
     sure.scopes = ["read_write"]
     third = _sure_write(db_session)
-    jobs.write_message(third, SURE)
+    jobs.write_message(third, SURE, automatic=True)
     assert auth_episode.started(SURE) is None
 
 
@@ -511,7 +511,7 @@ def test_an_episode_a_page_load_started_still_notifies_on_the_first_job(
 
     # The first write the episode stops sends the one notification.
     for _ in range(2):
-        jobs.write_message(_sure_write(db_session), SURE)
+        jobs.write_message(_sure_write(db_session), SURE, automatic=True)
     assert [title for title, _, _, _ in pushed] == ["Sure key refused"]
 
 
@@ -555,7 +555,7 @@ def test_a_failing_destination_leg_warns_that_the_account_leg_exists(sure, db_se
     sure.fail_post_numbers = {2, 4, 6, 8}
     for _ in range(jobs.MAX_ATTEMPTS):
         with pytest.raises(SureError):
-            jobs.write_message(message_id, SURE)
+            jobs.write_message(message_id, SURE, automatic=True)
 
     # The row and its one notice both say the account leg may be in Sure.
     note = f"Leg sms-{message_id} may already exist in Sure."
@@ -591,3 +591,104 @@ def test_rejected_transfer_retry_keeps_the_account_of_a_stored_leg(sure, db_sess
     db_session.commit()
     write = _write(db_session, message_id)
     assert (write.account_id, write.to_account_id) == (SURE_ACCOUNT, other_destination)
+
+
+# --- owner-started writes send no pushes (#27, #42) ---
+
+
+def test_an_owner_started_write_that_exhausts_its_retries_sends_no_push(sure, db_session, pushed):
+    message_id = _sure_write(db_session)
+    sure.fail_posts_status = 503
+
+    # A manual or bulk write job: never automatic. It still retries, then
+    # dead-letters into the Inbox like any write.
+    for _ in range(jobs.MAX_ATTEMPTS):
+        with pytest.raises(SureError):
+            jobs.write_message(message_id, SURE)
+
+    write = _write(db_session, message_id)
+    assert (write.status, write.attempts) == ("dead", jobs.MAX_ATTEMPTS)
+    assert pushed == []
+    summaries = [item["summary"] for item in inbox_queue.items(db_session)]
+    assert summaries == ["Sure write · 4 of 4 attempts · HTTP 5xx"]
+
+
+def test_an_owner_started_rejected_write_sends_no_push(sure, db_session, pushed):
+    message_id = _sure_write(db_session)
+    sure.fail_posts_status = 422
+
+    jobs.write_message(message_id, SURE)
+
+    write = _write(db_session, message_id)
+    assert (write.status, write.error_kind) == ("dead", "rejected")
+    assert pushed == []
+
+
+def test_an_owner_started_write_without_a_transaction_sends_no_push(sure, db_session, pushed):
+    # A parsed SMS with no stored parse that no rule matches.
+    message = Message(
+        sender="OTHER-BANK", body="synthetic text no rule matches", status="parsed",
+        received_at=datetime.now(timezone.utc),
+    )
+    db_session.add(message)
+    db_session.flush()
+    db_session.add(Write(message_id=message.id, ledger=SURE, status="pending", attempts=0))
+    db_session.commit()
+
+    jobs.write_message(message.id, SURE)
+
+    write = _write(db_session, message.id)
+    assert (write.status, write.error_kind) == ("dead", "no_transaction")
+    assert pushed == []
+
+
+def test_an_owner_started_write_still_notifies_an_auth_episode_start(sure, db_session, pushed):
+    message_id = _sure_write(db_session)
+    sure.refuse_status = 403
+
+    jobs.write_message(message_id, SURE)
+
+    # The one exception (#27): the episode start is pushed once.
+    assert [title for title, _, _, _ in pushed] == ["Sure key is read-only"]
+    assert _write(db_session, message_id).error_kind == "auth"
+    _no_private_data(pushed)
+
+
+def test_a_bulk_write_lets_the_llm_pick_a_category_once_before_its_first_attempt(
+    sure, db_session, pushed, monkeypatch
+):
+    # The payee memory knew nothing at the click, so the write has no category.
+    message_id = _sure_write(db_session, category_id=None)
+    asked = []
+    monkeypatch.setattr(
+        jobs.categorize, "_ask_llm",
+        lambda message, txn, categories, label: asked.append(label) or GROCERIES,
+    )
+
+    jobs.write_message(message_id, SURE, pick_category=True)
+
+    # One LLM pick from Sure's list, sent with the write and remembered.
+    write = _write(db_session, message_id)
+    assert (write.status, write.category_id) == ("succeeded", GROCERIES)
+    assert asked == ["Sure"]
+    assert sure.posts[0]["transaction"]["category_id"] == GROCERIES
+    memory = db_session.query(PayeeCategory).filter_by(ledger=SURE, payee_key="cafe nile").one()
+    assert memory.category_id == GROCERIES
+
+
+def test_a_retried_bulk_write_never_asks_the_llm_again(sure, db_session, pushed, monkeypatch):
+    message_id = _sure_write(db_session, category_id=None)
+    sure.fail_posts_status = 503
+    asked = []
+    monkeypatch.setattr(
+        jobs.categorize, "_ask_llm",
+        lambda message, txn, categories, label: asked.append(label) or None,
+    )
+
+    # The first attempt asks and finds no fit; the retries resend as-is.
+    for _ in range(2):
+        with pytest.raises(SureError):
+            jobs.write_message(message_id, SURE, pick_category=True)
+
+    assert asked == ["Sure"]
+    assert _write(db_session, message_id).category_id is None

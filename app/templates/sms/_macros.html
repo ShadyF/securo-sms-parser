@@ -3,3 +3,14 @@
 {% set label, tone, icon = states[key] -%}
 <span class="ls {{ tone }}">{% if icon %}<svg class="i" aria-hidden="true"><use href="#{{ icon }}"/></svg>{% endif %}{{ label }}</span>
 {%- endmacro %}
+
+{# The list filters and the open row as hidden fields, so a confirm form
+   renders the same list again. #}
+{% macro filter_fields(params) -%}
+{% for key in ("sender", "status", "securo", "sure", "sms") %}{% if params[key] %}<input type="hidden" name="{{ key }}" value="{{ params[key] }}">{% endif %}{% endfor %}
+{%- endmacro %}
+
+{# One write outcome's icon in the preview and the ledger cards. #}
+{% macro outcome_icon(outcomes, kind) -%}
+<svg class="i" aria-hidden="true"><use href="#{{ outcomes[kind][1] }}"/></svg>
+{%- endmacro %}

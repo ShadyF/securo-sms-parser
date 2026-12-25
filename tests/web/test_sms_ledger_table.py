@@ -108,7 +108,7 @@ def _row(html, message_id):
 
 def _states(html, message_id):
     """The (tone, word) in each ledger column of one row, Securo then Sure."""
-    found = re.findall(r'<td class="c-led"><span class="ls (\w+)">(?:<svg.*?</svg>)?([^<]+)</span>', _row(html, message_id))
+    found = re.findall(r'<td class="c-led"[^>]*><span class="ls (\w+)">(?:<svg.*?</svg>)?([^<]+)</span>', _row(html, message_id))
     return [(tone, unescape(word)) for tone, word in found]
 
 

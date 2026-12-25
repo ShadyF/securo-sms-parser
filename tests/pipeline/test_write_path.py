@@ -499,7 +499,8 @@ def test_write_without_a_transaction_dead_letters_and_notifies(
     db_session.add(Write(message_id=message.id, ledger="securo", status="pending"))
     db_session.commit()
 
-    app.pipeline.jobs.enqueue_write(message.id)
+    # The pipeline's own write, the kind that notifies (#27).
+    app.pipeline.jobs.enqueue_write(message.id, automatic=True)
     run_one_job_cycle(redis_url)
 
     write = db_session.query(Write).one()

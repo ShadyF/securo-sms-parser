@@ -1,0 +1,15 @@
+{# A confirmed bulk write's counts (#27): queued, skipped, refused. The
+   status columns refresh as the jobs end. #}
+<a class="sl-scrim" href="{{ url() }}" aria-label="Close"></a>
+<aside class="sl-drawer" aria-label="Write result">
+  <header>
+    <h2>Write sent</h2>
+    <a class="ib" href="{{ url() }}" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></a>
+  </header>
+  <div class="sl-res">
+    <p class="sl-done big"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{{ result.queued }} {{ 'write' if result.queued == 1 else 'writes' }} queued for {{ result.label }}</p>
+    <p class="mutd">{{ result.skipped }} skipped and {{ result.refused }} refused{% if result.others %}; nothing changed in {{ result.others | join(' or ') }}{% endif %}.</p>
+    <p class="mutd">The {{ result.label }} column updates as each write finishes. A failed write retries, then waits in the Inbox.</p>
+    <a class="btn" href="{{ url() }}">Done</a>
+  </div>
+</aside>

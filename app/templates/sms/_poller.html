@@ -1,0 +1,4 @@
+{# While listed writes are queued, fetch their status cells again every few
+   seconds; the answer swaps each cell in place and replaces this poller. It
+   swaps nothing itself, so the ticks and the open row stay. #}
+<div id="sl-live"{% if oob %} hx-swap-oob="true"{% endif %}{% if live %} hx-get="/sms/live?{% for id in live %}ids={{ id }}{% if not loop.last %}&amp;{% endif %}{% endfor %}" hx-trigger="every {{ live_seconds }}s" hx-swap="none" hx-target="this" hx-select="unset" hx-push-url="false"{% endif %} hidden></div>

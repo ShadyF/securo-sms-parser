@@ -14,6 +14,7 @@ from typing import Optional
 
 import redis
 from rq import Queue, Retry, get_current_job
+from sqlalchemy.exc import IntegrityError
 
 import app.config as config
 from app import ledger
@@ -153,16 +154,66 @@ def enqueue_parse(message_id: int) -> None:
 
 
 def enqueue_write(
-    message_id: int, ledger_name: str = ledger.SECURO, automatic: bool = False
+    message_id: int,
+    ledger_name: str = ledger.SECURO,
+    automatic: bool = False,
+    pick_category: bool = False,
 ) -> None:
     """Queue one ledger write. ``automatic`` marks the write the pipeline
-    starts for a new SMS; only such a write may notify a no-account
-    refusal, since owner-started writes send no pushes (#27)."""
+    starts for a new SMS; only such a write may push a notification, since
+    owner-started writes send none except an auth episode start (#27).
+    ``pick_category`` lets a manual or bulk write ask the LLM for a
+    category its payee memory did not know, once, before its first attempt."""
     queue().enqueue_call(
         write_message,
-        [message_id, ledger_name, automatic],
+        [message_id, ledger_name, automatic, pick_category],
         retry=Retry(MAX_ATTEMPTS - 1, JOB_RETRY_BACKOFF),
     )
+
+
+def request_owner_write(session, message_id: int, ledger_name: str) -> bool:
+    """Make one SMS's write row ready for a manual or bulk write (#42).
+
+    A new row is created; a dead or discarded row is reset like an Inbox
+    Retry. Either way the ledger fields are taken again at the click (ADR
+    0001): the accounts from the rule as it is now and the category from
+    that ledger's payee memory. The caller enqueues the write after the
+    commit. False when the row is written or already queued, so the caller
+    skips it; also when a concurrent request created the row first.
+    """
+    # The row under lock, so an Inbox Retry at the same moment cannot
+    # reset it a second time.
+    write = (
+        session.query(Write)
+        .filter(Write.message_id == message_id, Write.ledger == ledger_name)
+        .with_for_update()
+        .one_or_none()
+    )
+
+    # No row yet: create one. A row the pipeline or another click created
+    # in between fails the unique key, and only the savepoint rolls back.
+    if write is None:
+        try:
+            with session.begin_nested():
+                write = Write(
+                    message_id=message_id, ledger=ledger_name, status="pending", attempts=0
+                )
+                session.add(write)
+        except IntegrityError:
+            return False
+    elif write.status in ("dead", "discarded"):
+        # A failed or discarded write gets a fresh attempt budget. The prior
+        # error stays as the adopt-check marker, as on an Inbox Retry.
+        write.status = "pending"
+        write.attempts = 0
+        write.error_kind = None
+    else:
+        return False
+
+    # The ledger fields as they are now, the same step an Inbox Retry of a
+    # no-account refusal runs.
+    _retake_ledger_fields(session, write)
+    return True
 
 
 def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SECURO) -> bool:
@@ -562,10 +613,15 @@ def _self_checked_regex(
 
 
 def write_message(
-    message_id: int, ledger_name: str = ledger.SECURO, automatic: bool = False
+    message_id: int,
+    ledger_name: str = ledger.SECURO,
+    automatic: bool = False,
+    pick_category: bool = False,
 ) -> None:
     # Jobs queued before #34 carry no ledger and are Securo writes; jobs
-    # queued before #40 carry no automatic flag and stay silent.
+    # queued before #40 carry no automatic flag and stay silent. Only an
+    # automatic write pushes a notification; an owner-started one lands in
+    # the Inbox quietly, except for an auth episode start (#27).
     target = ledger.get(ledger_name)
 
     with db_session() as session:
@@ -578,6 +634,13 @@ def write_message(
             session.add(write)
         if write.status in ("succeeded", "dead", "discarded"):
             return
+
+        # A manual or bulk write whose payee memory knew no category gets
+        # one LLM pick from that ledger's list before its first attempt
+        # (ADR 0001). It runs here, not at the click, so a bulk confirm
+        # never waits on many LLM calls; retries resend what it picked.
+        if pick_category and write.attempts == 0:
+            _pick_missing_category(session, message, write)
 
         # Count the attempt before the ledger call so a crash mid-call is visible.
         prior_error = bool(write.last_error)
@@ -620,18 +683,20 @@ def write_message(
 
     if transaction is None:
         # No stored transaction is a terminal failure (#1), not a quiet
-        # return: the row dead-letters with the fixed reason and notifies.
+        # return: the row dead-letters with the fixed reason, and an
+        # automatic write notifies.
         _record_failure(
             message_id, ledger_name, "no transaction stored for this message", dead=True,
             kind="no_transaction",
         )
-        notify.event_dead_letter(
-            sender,
-            keys.write_key(write_id),
-            f"{target.label} write",
-            notify.reason_class(None, "no_transaction"),
-            exhausted=False,
-        )
+        if automatic:
+            notify.event_dead_letter(
+                sender,
+                keys.write_key(write_id),
+                f"{target.label} write",
+                notify.reason_class(None, "no_transaction"),
+                exhausted=False,
+            )
         return
 
     if transaction.account_id is None:
@@ -668,19 +733,20 @@ def write_message(
     except LedgerRejectedError as exc:
         # The ledger refused the data itself (Rejected write): the same data
         # would fail again, so it dead-letters at once. The Inbox retry
-        # takes the ledger fields again.
+        # takes the ledger fields again. Only an automatic write notifies.
         _record_failure(
             message_id, ledger_name, _failure_text(exc, target.label), dead=True, kind="rejected"
         )
-        notify.event_dead_letter(
-            sender,
-            keys.write_key(write_id),
-            f"{target.label} write",
-            notify.reason_class(str(exc), "rejected"),
-            exhausted=False,
-            stopped=True,
-            note=_leg_note(exc, target.label),
-        )
+        if automatic:
+            notify.event_dead_letter(
+                sender,
+                keys.write_key(write_id),
+                f"{target.label} write",
+                notify.reason_class(str(exc), "rejected"),
+                exhausted=False,
+                stopped=True,
+                note=_leg_note(exc, target.label),
+            )
         return
     except Exception as exc:
         # Any failure retries; once the attempts are exhausted the row goes
@@ -695,7 +761,8 @@ def write_message(
         # the next attempt instead of the normal backoff.
         if not dead and getattr(exc, "retry_after", None) is not None:
             _delay_next_retry(exc.retry_after)
-        if dead:
+        # Only an automatic write notifies its dead letter (#27).
+        if dead and automatic:
             notify.event_dead_letter(
                 sender,
                 keys.write_key(write_id),
@@ -709,6 +776,31 @@ def write_message(
         raise
 
     _record_success(message_id, ledger_name, result.transaction_id, result.transfer_leg_id)
+
+
+def _pick_missing_category(session, message: Message, write: Write) -> None:
+    """Fill an empty category on a manual or bulk write with one LLM pick.
+
+    Only a plain write with an account asks: a transfer took its ledger's
+    transfer category at the click, and a write without an account is
+    refused anyway. The pick is remembered for the payee, as at parse time.
+    """
+    transaction = stored_transaction(write)
+    if (
+        transaction is None
+        or write.account_id is None
+        or write.to_account_id
+        or write.category_id is not None
+    ):
+        return
+
+    # Any failure here means no fit: the write goes out with no category
+    # rather than failing a job whose ledger call has not run yet.
+    try:
+        categorize.assign_category(session, message, transaction, write.ledger)
+    except Exception:
+        return
+    write.category_id = transaction.category_id
 
 
 # The fixed words of the leg warning; a rejected retry looks for them.

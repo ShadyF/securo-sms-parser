@@ -190,8 +190,9 @@ def test_last_failed_attempt_names_the_ledger_in_the_notice(db_session, stub, pu
     write.attempts = jobs.MAX_ATTEMPTS - 1
     db_session.commit()
 
+    # The pipeline's own write, the kind that notifies (#27).
     with pytest.raises(LedgerError):
-        jobs.write_message(message_id)
+        jobs.write_message(message_id, automatic=True)
 
     # The notice quotes the ledger's label, as it did before the seam.
     [(_, body)] = pushes

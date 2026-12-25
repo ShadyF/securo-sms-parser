@@ -1,0 +1,37 @@
+{# The Preview write drawer (#42): what writing the ticked SMS to one ledger
+   would do, counted as will write / will retry / will skip / will refuse,
+   then grouped by reason. Its confirm button posts the sl-bulk form. #}
+{% import "sms/_macros.html" as k %}
+{% set back = url(ids=None if tick_all else (ticked | list), all='1' if tick_all else None, to=bulk.ledger) %}
+<a class="sl-scrim" href="{{ back }}" aria-label="Close the preview"></a>
+<aside class="sl-drawer" aria-label="Write preview">
+  <header>
+    <h2>Write {{ bulk.ids | length }} SMS to {{ bulk.label }}</h2>
+    <a class="ib" href="{{ back }}" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></a>
+  </header>
+  <div class="sl-sum">
+    {% for kind, (label, _) in outcomes.items() %}
+    <div class="sl-sum-{{ kind }}"><b class="amt">{{ bulk.counts[kind] }}</b><span>{{ label }}</span></div>
+    {% endfor %}
+  </div>
+  <div class="sl-groups">
+    {% for g in bulk.groups %}
+    <details class="sl-g {{ g.kind }}"{% if g.kind == 'refuse' %} open{% endif %}>
+      <summary>{{ k.outcome_icon(outcomes, g.kind) }}<span>{{ g.reason }}</span><b class="amt">{{ g.count }}</b></summary>
+      <ul>
+        {% for m in g.rows %}<li><span>{{ m.received_at.strftime("%d %b") }}</span><span>{{ m.sender }}</span><span class="amt">{{ m.amount or '—' }}</span></li>{% endfor %}
+        {% if g.count > g.rows | length %}<li class="more">and {{ g.count - g.rows | length }} more</li>{% endif %}
+      </ul>
+    </details>
+    {% endfor %}
+  </div>
+  <footer>
+    {% set go = bulk.counts.write + bulk.counts.retry %}
+    {% if go %}
+    <button class="btn pri" form="sl-bulk">Write {{ go }} SMS to {{ bulk.label }}</button>
+    {% else %}
+    <button type="button" class="btn pri" disabled>Nothing to write</button>
+    {% endif %}
+    <a class="btn ghost" href="{{ back }}">Back to the list</a>
+  </footer>
+</aside>

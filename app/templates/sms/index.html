@@ -2,13 +2,18 @@
    with a status column per ledger. Each ledger header is a state filter with
    counts. Clicking a row's date or text opens its detail inline under the
    row, one at a time; clicking again closes it. hx-boost keeps links and the
-   filter form as plain GETs that also work without JavaScript. #}
+   filter form as plain GETs that also work without JavaScript.
+   Manual and bulk writes (#42): row tick boxes and "Tick all N matching"
+   raise a floating bar that picks the ledger and opens the Preview write
+   drawer; its confirm, and a ledger card's inline confirm, post to
+   /sms/write. Status cells of queued writes refresh until the jobs end. #}
 {% extends "base.html" %}
 {% block title %}SMS — Securo SMS{% endblock %}
 {% block body %}
 {% import "sms/_macros.html" as k %}
-<div id="sms-page" class="sl" hx-boost="true" hx-target="#sms-page" hx-select="#sms-page" hx-swap="outerHTML">
+<div id="sms-page" class="sl{% if ticked %} has-sel{% endif %}" hx-boost="true" hx-target="#sms-page" hx-select="#sms-page" hx-swap="outerHTML">
 <form class="filters" method="get" action="/sms">
+  {% if tick_all %}<input type="hidden" name="all" value="1" data-tick-all>{% endif %}
   <header class="sl-head">
     <h1>SMS</h1>
     <span class="count">{% if total > messages|length %}{{ messages|length }} of {% endif %}{{ total }}</span>
@@ -35,6 +40,7 @@
   <table class="sl-t">
     <thead>
       <tr>
+        <th class="c-chk"><input type="checkbox" data-tick-listed aria-label="Tick every listed SMS"{% if messages and ticked|length >= messages|length %} checked{% endif %}></th>
         <th class="c-when">Received</th>
         <th class="c-snd">Sender</th>
         <th>SMS</th>
@@ -56,18 +62,19 @@
       {% for m in messages %}
       {% set open = detail and detail.id == m.id %}
       {% set toggle = url(sms=None if open else m.id) %}
-      <tr class="{% if open %}open{% endif %}{% if m.status != 'parsed' %} dim{% endif %}" data-id="{{ m.id }}">
-        <td class="c-when"><a href="{{ toggle }}" aria-expanded="{{ 'true' if open else 'false' }}">{{ m.received_at.strftime("%d %b %H:%M") }}</a></td>
+      <tr class="{% if open %}open{% endif %}{% if m.status != 'parsed' %} dim{% endif %}{% if m.id in ticked %} tk{% endif %}" data-id="{{ m.id }}">
+        <td class="c-chk"><input type="checkbox" name="ids" value="{{ m.id }}" aria-label="Tick SMS {{ m.id }}"{% if m.id in ticked %} checked{% endif %}></td>
+        <td class="c-when"><a href="{{ toggle }}" data-keep-ticks aria-expanded="{{ 'true' if open else 'false' }}">{{ m.received_at.strftime("%d %b %H:%M") }}</a></td>
         <td class="c-snd">{{ m.sender }}</td>
-        <td class="c-body"><a href="{{ toggle }}">{% if m.status == 'unparsed' %}<b class="tag pur">Unparsed</b>{% elif m.status == 'duplicate' %}<b class="tag mut">Duplicate</b>{% endif %}{{ m.body }}</a></td>
+        <td class="c-body"><a href="{{ toggle }}" data-keep-ticks>{% if m.status == 'unparsed' %}<b class="tag pur">Unparsed</b>{% elif m.status == 'duplicate' %}<b class="tag mut">Duplicate</b>{% endif %}{{ m.body }}</a></td>
         <td class="c-amt amt" title="{{ m.currency or '' }}">{{ m.amount or '—' }}</td>
-        {% for name, _ in ledgers %}<td class="c-led">{{ k.state(states, m.states[name]) }}</td>{% endfor %}
+        {% for name, _ in ledgers %}<td class="c-led" id="st-{{ m.id }}-{{ name }}">{{ k.state(states, m.states[name]) }}</td>{% endfor %}
       </tr>
       {% if open %}
-      <tr class="sl-x"><td colspan="{{ 4 + ledgers|length }}">{% include "sms/_row_detail.html" %}</td></tr>
+      <tr class="sl-x"><td colspan="{{ 5 + ledgers|length }}">{% include "sms/_row_detail.html" %}</td></tr>
       {% endif %}
       {% else %}
-      <tr><td colspan="{{ 4 + ledgers|length }}" class="empty">No SMS{% if params.sender or params.status or filters %} match these filters{% endif %}.</td></tr>
+      <tr><td colspan="{{ 5 + ledgers|length }}" class="empty">No SMS{% if params.sender or params.status or filters %} match these filters{% endif %}.</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -79,10 +86,76 @@
   </section>
   {% endif %}
   </div>
+
+  {# The floating bar: how many are ticked, Tick all, the target ledger. #}
+  <div class="sl-bar" role="region" aria-label="Write ticked SMS">
+    <p><b data-tick-count>{{ ticked|length }}</b> ticked{% if tick_all %}<span data-tick-all> · all matching SMS</span>{% elif total > 1 %} · <button class="lnk" name="all" value="1">Tick all {{ total }} matching</button>{% endif %} · <a class="lnk" href="{{ url() }}">Clear</a></p>
+    <span class="sl-to">Write to
+      <span class="seg">
+        {% for name, label in ledgers %}<label><input type="radio" name="to" value="{{ name }}"{% if target == name %} checked{% endif %}>{{ label }}</label>{% endfor %}
+      </span>
+    </span>
+    <button class="btn pri" name="step" value="preview">Preview write<svg class="i" aria-hidden="true"><use href="#i-out"/></svg></button>
+  </div>
+
+  {% if bulk %}{% include "sms/_preview.html" %}{% elif result and result.origin == 'bulk' %}{% include "sms/_result.html" %}{% endif %}
 </form>
-{# Keep the open row in view after a swap or a full load. #}
+{# The confirm forms sit outside the list form: their fields never mix
+   with the ticks and the bar's ledger. #}
+{% if bulk %}
+<form id="sl-bulk" method="post" action="/sms/write" hx-push-url="false" hidden>
+  {{ k.filter_fields(params) }}
+  <input type="hidden" name="to" value="{{ bulk.ledger }}">
+  <input type="hidden" name="origin" value="bulk">
+  {% for id in bulk.ids %}<input type="hidden" name="write_ids" value="{{ id }}">{% endfor %}
+</form>
+{% endif %}
+{% if detail and confirm_ledger %}
+<form id="sl-one" method="post" action="/sms/write" hx-push-url="false" hidden>
+  {{ k.filter_fields(params) }}
+  <input type="hidden" name="to" value="{{ confirm_ledger }}">
+  <input type="hidden" name="origin" value="card">
+  <input type="hidden" name="write_ids" value="{{ detail.id }}">
+</form>
+{% endif %}
+{# Status cells of queued writes refresh in place until their jobs end. #}
+{% include "sms/_poller.html" %}
 <script>
 (function () {
+  /* Tick boxes: the bar counts them and shows once any is ticked. Unticking
+     a row in "Tick all" mode turns it into the listed ticks. */
+  var page = document.getElementById("sms-page");
+  function boxes() { return page.querySelectorAll('input[name="ids"]'); }
+  function recount() {
+    var n = page.querySelectorAll('input[name="ids"]:checked').length;
+    var count = page.querySelector("[data-tick-count]");
+    if (count) count.textContent = n;
+    page.classList.toggle("has-sel", n > 0 || !!page.querySelector("[data-tick-all]"));
+  }
+  page.addEventListener("change", function (event) {
+    var box = event.target;
+    if (box.matches("[data-tick-listed]")) boxes().forEach(function (b) { b.checked = box.checked; });
+    if (!box.matches('input[name="ids"], [data-tick-listed]')) return;
+    boxes().forEach(function (b) { b.closest("tr").classList.toggle("tk", b.checked); });
+    page.querySelectorAll("[data-tick-all]").forEach(function (el) { el.remove(); });
+    recount();
+  });
+  /* A row toggle keeps the ticks: the boxes ticked since the page loaded
+     ride along with the request. */
+  if (!window.__slKeepTicks) {
+    window.__slKeepTicks = true;
+    document.body.addEventListener("htmx:configRequest", function (event) {
+      var page = document.getElementById("sms-page");
+      var link = event.detail.elt;
+      if (!page || !link.matches || !link.matches("a[data-keep-ticks]") || !page.contains(link)) return;
+      var ids = [];
+      page.querySelectorAll('input[name="ids"]:checked').forEach(function (b) { ids.push(b.value); });
+      if (ids.length) event.detail.parameters["ids"] = ids;
+      var to = page.querySelector('input[name="to"]:checked');
+      if (to) event.detail.parameters["to"] = to.value;
+    });
+  }
+  /* Keep the open row in view after a swap or a full load. */
   function show() { var row = document.querySelector(".sl-t tr.open"); if (row) row.scrollIntoView({ block: "nearest" }); }
   if (document.readyState === "complete") show(); else window.addEventListener("load", show);
 })();

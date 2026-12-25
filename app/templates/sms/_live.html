@@ -1,0 +1,6 @@
+{# The live refresh answer: each queued SMS's status cells, swapped in by
+   id, and the next poller (an empty one once nothing is queued). #}
+{% import "sms/_macros.html" as k %}
+{% for m in rows %}{% for name in names %}<td class="c-led" id="st-{{ m.id }}-{{ name }}" hx-swap-oob="true">{{ k.state(states, m.states[name]) }}</td>
+{% endfor %}{% endfor %}
+{% set oob = true %}{% include "sms/_poller.html" %}
