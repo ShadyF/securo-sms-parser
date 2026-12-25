@@ -261,7 +261,7 @@ def auth_conditions(session) -> list[dict]:
             {
                 "key": keys.auth_key(name),
                 "ledger": name,
-                "route": f"/auth/{name}",
+                "route": keys.auth_route(name),
                 "title": title,
                 "kind": kind,
                 "reason": reason,

@@ -350,6 +350,7 @@ def dead_letter_write_context(session, write_id: int) -> dict:
         "job_label": f"{target.label} write job",
         "retry_label": "Retry write",
         "bar_kind": "write",
+        "ledger": write.ledger,
         "ledger_label": target.label,
         "sender": message.sender,
         "received": message.received_at.strftime("%d %b %Y %H:%M"),
@@ -458,7 +459,7 @@ def _auth_line(ledger_name: str, last_error: Optional[str]) -> dict:
     ledger, the refusal's reason class, and the episode row's link while
     the episode stands."""
     return {
-        "auth_ledger": ledger.get(ledger_name).label,
+        "auth_ledger": ledger_name,
         "auth_reason": notify.reason_class(last_error, "auth"),
         "auth_title": AUTH_TITLES[ledger_name],
         "auth_key": keys.auth_key(ledger_name),

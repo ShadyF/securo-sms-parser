@@ -51,5 +51,5 @@ Approving makes the rule live and writes <b>this SMS</b> to Securo.
 {# The auth line (#39): which ledger refused its credentials, with the link
    to that ledger's episode row while the episode stands. #}
 {% macro auth_refused(d) -%}
-{{ "Securo refused the token." if d.auth_key == "token" else "Sure refused the API key." }} Not retried.{% if d.episode_active %} <a href="/?item={{ d.auth_key }}">{{ d.auth_title }}</a>.{% endif %}
+{{ "Securo refused the token." if d.auth_ledger == "securo" else "Sure refused the API key." }} Not retried.{% if d.episode_active %} <a href="/?item={{ d.auth_key }}">{{ d.auth_title }}</a>.{% endif %}
 {%- endmacro %}

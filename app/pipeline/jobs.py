@@ -596,14 +596,18 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         # Refused credentials cannot be fixed by retrying: dead-letter at
         # once and wait on this ledger's auth episode. The episode module
         # decides whether this refusal sends the one notification.
-        _record_failure(message_id, ledger_name, str(exc), dead=True, kind="auth")
+        _record_failure(
+            message_id, ledger_name, _failure_text(exc, target.label), dead=True, kind="auth"
+        )
         auth_episode.notify_start(exc, ledger_name)
         return
     except LedgerRejectedError as exc:
         # The ledger refused the data itself (Rejected write): the same data
         # would fail again, so it dead-letters at once. The Inbox retry
         # takes the ledger fields again.
-        _record_failure(message_id, ledger_name, str(exc), dead=True, kind="rejected")
+        _record_failure(
+            message_id, ledger_name, _failure_text(exc, target.label), dead=True, kind="rejected"
+        )
         notify.event_dead_letter(
             sender,
             keys.write_key(write_id),
@@ -611,6 +615,7 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
             notify.reason_class(str(exc), "rejected"),
             exhausted=False,
             stopped=True,
+            note=_leg_note(exc, target.label),
         )
         return
     except Exception as exc:
@@ -618,7 +623,8 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         # dead and the dead-letter event fires with the fixed reason class.
         dead = attempts >= MAX_ATTEMPTS
         _record_failure(
-            message_id, ledger_name, str(exc), dead=dead, kind=_error_kind(exc)
+            message_id, ledger_name, _failure_text(exc, target.label), dead=dead,
+            kind=_error_kind(exc),
         )
 
         # A ledger that asked for a wait (429 Retry-After) gets it before
@@ -634,10 +640,25 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
                 # queue agree on the reason (#7).
                 notify.reason_class(str(exc), _error_kind(exc)),
                 exhausted=True,
+                note=_leg_note(exc, target.label),
             )
         raise
 
     _record_success(message_id, ledger_name, result.transaction_id, result.transfer_leg_id)
+
+
+def _leg_note(exc: Exception, label: str) -> str:
+    """The warning a failed transfer write carries when its first leg was
+    already stored (#38, #39): a discard would leave that leg behind, and a
+    retry adopts it through the ledger's dedupe. Empty for any other failure."""
+    leg = getattr(exc, "written_leg", None)
+    return f"Leg {leg} may already exist in {label}." if leg else ""
+
+
+def _failure_text(exc: Exception, label: str) -> str:
+    """The error a write row keeps: the ledger's error, plus the leg warning."""
+    note = _leg_note(exc, label)
+    return f"{exc} · {note}" if note else str(exc)
 
 
 def _delay_next_retry(seconds: int) -> None:

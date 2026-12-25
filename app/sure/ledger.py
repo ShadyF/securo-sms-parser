@@ -20,7 +20,7 @@ Writes go to POST /api/v1/transactions (spec §1, Sure API fit #23):
 from decimal import Decimal
 from typing import Optional
 
-from app.ledger import SURE, WriteResult
+from app.ledger import SURE, LedgerError, WriteResult
 from app.rules.engine import Transaction
 from app.sure import lists
 
@@ -154,7 +154,14 @@ class SureLedger:
         if transaction.to_account_id:
             account_leg, destination_leg = transfer_legs(transaction, message_id)
             first = client.create_transaction(account_leg)
-            second = client.create_transaction(destination_leg)
+
+            # The account leg is stored now: a failed destination leg names
+            # it, so the dead letter can warn that it exists in Sure (#39).
+            try:
+                second = client.create_transaction(destination_leg)
+            except LedgerError as exc:
+                exc.written_leg = account_leg["external_id"]
+                raise
             return WriteResult(str(first["id"]), str(second["id"]))
 
         # One create; a repeat answers the transaction an earlier attempt made.

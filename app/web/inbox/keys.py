@@ -48,6 +48,12 @@ def auth_key(ledger_name: str) -> str:
     return TOKEN if ledger_name == "securo" else f"{AUTH_PREFIX}{ledger_name}"
 
 
+def auth_route(ledger_name: str) -> str:
+    """The detail route of one ledger's auth episode row: Securo keeps its
+    #19 route, every other ledger has /auth/<ledger>."""
+    return "/token" if ledger_name == "securo" else f"/auth/{ledger_name}"
+
+
 def auth_ledger(key: str) -> Optional[str]:
     """The ledger behind an auth episode key, or None for any other key."""
     return next((name for name in AUTH_LEDGERS if auth_key(name) == key), None)

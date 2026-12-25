@@ -32,16 +32,32 @@ KEYS = {
 }
 
 
+# Suffixes of the per-episode markers next to a ledger's flag: the episode
+# came from a read-only key (403), and its one notification went out.
+READ_ONLY = ":read-only"
+NOTIFIED = ":notified"
+
+
 def _conn() -> redis.Redis:
     return redis.Redis.from_url(config.redis_url())
 
 
-def mark(ledger_name: str) -> bool:
-    """Start the ledger's episode: True only on the refusal that begins it (SETNX)."""
+def mark(ledger_name: str, read_only: bool = False) -> bool:
+    """Start the ledger's episode: True only on the refusal that begins it (SETNX).
+
+    ``read_only`` records a refusal of a read-only key (Sure's 403): that key
+    still reads, so only a successful write may end the episode (clear).
+    """
     try:
-        return bool(
-            _conn().set(KEYS[ledger_name], datetime.now(timezone.utc).isoformat(), nx=True)
+        conn = _conn()
+        started_now = bool(
+            conn.set(KEYS[ledger_name], datetime.now(timezone.utc).isoformat(), nx=True)
         )
+
+        # The marker stands for as long as the episode does.
+        if read_only:
+            conn.set(KEYS[ledger_name] + READ_ONLY, "1")
+        return started_now
     except redis.RedisError:
         return False
 
@@ -63,26 +79,47 @@ def started(ledger_name: str) -> Optional[datetime]:
         return None
 
 
-def clear(ledger_name: str) -> None:
-    """Lift the ledger's episode: any successful call to that ledger."""
+def clear(ledger_name: str, wrote: bool = True) -> None:
+    """Lift the ledger's episode: any successful call to that ledger.
+
+    A read (``wrote=False``) does not lift an episode a read-only key
+    started: that key reads fine and still cannot write, so lifting it would
+    restart the episode, and its notification, on every next write.
+    """
+    key = KEYS[ledger_name]
     try:
-        _conn().delete(KEYS[ledger_name])
+        conn = _conn()
+
+        # A read cannot prove a read-only key can write now.
+        if not wrote and conn.exists(key + READ_ONLY):
+            return
+        conn.delete(key, key + READ_ONLY, key + NOTIFIED)
     except redis.RedisError:
         pass
 
 
 def notify_start(exc, ledger_name: str) -> None:
-    """The episode event fires only on the refusal that starts the episode.
+    """The episode event fires once per episode, from a job's refusal.
 
-    The ledger's client stamps ``exc.episode`` from mark(); one event per
-    episode keeps a run of refusals from spamming the owner. Sure's event
-    names the refused status, so the owner knows which key to fix.
+    Securo (unchanged since #19): the MCP client stamps ``exc.episode`` from
+    mark(), and only the refusal that started the episode notifies. Other
+    ledgers: the first job refusal in the episode notifies, even when a page
+    load (a picker list, the Settings key check) started the episode and
+    told no one. Sure's event names the refused status, so the owner knows
+    which key to fix.
     """
-    if not getattr(exc, "episode", False):
-        return
+    # Securo keeps its stamp rule exactly.
     if ledger_name == ledger.SECURO:
-        notify.event_token_expired()
-    else:
+        if getattr(exc, "episode", False):
+            notify.event_token_expired()
+        return
+
+    # Another ledger: one notification per episode, claimed with SETNX.
+    try:
+        first = bool(_conn().set(KEYS[ledger_name] + NOTIFIED, "1", nx=True))
+    except redis.RedisError:
+        first = bool(getattr(exc, "episode", False))
+    if first:
         notify.event_auth_episode(ledger_name, getattr(exc, "status", None))
 
 

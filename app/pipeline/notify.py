@@ -34,6 +34,9 @@ REASONS_BY_KIND = {
 SURE_AUTH_REASONS = (
     ("Sure refused the API key (401)", "401 key refused"),
     ("Sure API key is read-only (403)", "403 read-only key"),
+    # The words of rows stored before #39 on the integration branch.
+    ("Sure refused the key (401)", "401 key refused"),
+    ("Sure refused the key (403)", "403 read-only key"),
 )
 
 
@@ -180,19 +183,30 @@ def event_unparsed(sender: str, message_id: int) -> None:
 
 
 def event_dead_letter(
-    sender: str, item_key: str, kind: str, reason: str, exhausted: bool, stopped: bool = False
+    sender: str,
+    item_key: str,
+    kind: str,
+    reason: str,
+    exhausted: bool,
+    stopped: bool = False,
+    note: str = "",
 ) -> None:
     """A job is dead-lettered (design: high priority). kind names the job
     and its ledger, e.g. "Sure write" or "LLM parse"; reason is a fixed
     class. exhausted=False is the terminal case that never retried: with
     stopped=True the ledger refused the call (a rejected write), otherwise
-    the job did not run (no provider configured)."""
+    the job did not run (no provider configured). ``note`` is a fixed extra
+    sentence, e.g. that a transfer leg may already exist; it never carries
+    SMS text, amounts, payees or account names."""
+    # The body names what failed and how; the fixed note follows it.
     if exhausted:
         body = f"{kind} failed {config.MAX_ATTEMPTS} of {config.MAX_ATTEMPTS} times: {reason}."
     elif stopped:
         body = f"{kind} stopped at once: {reason}."
     else:
         body = f"{kind} did not run: {reason}."
+    if note:
+        body = f"{body} {note}"
     _send(f"Dead letter · {sender}", body, HIGH, _link(item_key))
 
 

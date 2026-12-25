@@ -30,7 +30,7 @@
       {% if d.write_preview %}
       <div class="sec"><h3>The write that failed</h3></div>
       <dl class="tpl write">{{ failed_write(d.write_preview) }}</dl>
-      {% if d.ledger_label == "Sure" %}
+      {% if d.ledger == "sure" %}
       <p class="note"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>A timed-out attempt may have reached Sure. Retry sends the same external id, and Sure answers with the copy it already stored, so it cannot write twice.</p>
       {% else %}
       <p class="note"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>A timed-out attempt may have reached Securo. Retry first looks for this message's own tag in the transaction notes and adopts the row it finds, so it cannot write twice.</p>

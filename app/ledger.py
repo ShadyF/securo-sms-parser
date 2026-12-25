@@ -97,6 +97,9 @@ class LedgerError(Exception):
     # Seconds the ledger asked the caller to wait before the next attempt
     # (Sure's 429 Retry-After); None means the normal backoff.
     retry_after: Optional[int] = None
+    # The external id of a transfer leg this write already stored before
+    # the failure; the dead letter warns that it may exist in the ledger.
+    written_leg: Optional[str] = None
 
     def __init__(self, message: str, payload: Optional[dict] = None):
         super().__init__(message)

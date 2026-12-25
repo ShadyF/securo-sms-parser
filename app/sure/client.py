@@ -140,7 +140,7 @@ class SureClient:
             exc = SureAuthError(
                 f"{method} {path}: {AUTH_MESSAGES[status]}", status=status, payload=detail
             )
-            exc.episode = auth_episode.mark(SURE)
+            exc.episode = auth_episode.mark(SURE, read_only=status == 403)
             raise exc
         # Redirects are not followed, so the key never goes to another host;
         # the owner points SURE_API_URL at the final URL instead.
@@ -176,8 +176,9 @@ class SureClient:
         if not isinstance(payload, dict) or not payload:
             raise SureError(f"{method} {path}: invalid JSON response", status=status)
 
-        # Sure answered with the key accepted: its auth episode is over.
-        auth_episode.clear(SURE)
+        # Sure answered with the key accepted: its auth episode is over. A
+        # read does not end a read-only key's episode (auth_episode.clear).
+        auth_episode.clear(SURE, wrote=method != "GET")
         return payload
 
     def list_all(self, path: str, key: str) -> list[dict]:

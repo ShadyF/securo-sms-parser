@@ -64,7 +64,13 @@ def _clean_token_flag():
         try:
             redis_lib.Redis.from_url(
                 os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
-            ).delete(*auth_episode.KEYS.values())
+            ).delete(
+                *(
+                    key + suffix
+                    for key in auth_episode.KEYS.values()
+                    for suffix in ("", auth_episode.READ_ONLY, auth_episode.NOTIFIED)
+                )
+            )
         except redis_lib.RedisError:
             pass
 

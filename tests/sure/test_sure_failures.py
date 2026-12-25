@@ -197,9 +197,13 @@ def test_401_and_403_start_one_sure_episode_and_success_ends_it(sure, stub_serve
     # The episode is Sure's alone: Securo's token flag stays down.
     assert token_episode.is_expired() is None
 
-    # Any successful Sure call ends it.
+    # Any successful Sure call ends a 401 episode. A read-only key still
+    # reads, so only a successful write ends a 403 episode.
     sure.refuse_status = None
     client.accounts()
+    if status == 403:
+        assert auth_episode.started(SURE) is not None
+        client.create_transaction({"account_id": SURE_ACCOUNT, "external_id": "sms-1", "amount": 1})
     assert auth_episode.started(SURE) is None
 
 
@@ -471,3 +475,92 @@ def test_other_retries_resend_the_snapshot(sure, db_session, kind):
 ])
 def test_sure_reason_classes(error, kind, expected):
     assert notify.reason_class(error, kind) == expected
+
+
+# --- review follow-ups: episode edges, Securo route, backoff, transfer legs ---
+
+
+def test_a_read_does_not_end_a_read_only_keys_episode(sure, stub_server, db_session, pushed):
+    sure.scopes = ["read"]
+    first = _sure_write(db_session)
+    jobs.write_message(first, SURE)
+
+    # A read-only key still reads: the picker list loads fine, and the
+    # episode stands, so the next refused write sends nothing new.
+    _client(sure, stub_server).categories()
+    assert auth_episode.started(SURE) is not None
+    second = _sure_write(db_session)
+    jobs.write_message(second, SURE)
+    assert [title for title, _, _, _ in pushed] == ["Sure key is read-only"]
+
+    # A successful write proves the key can write now: the episode ends.
+    sure.scopes = ["read_write"]
+    third = _sure_write(db_session)
+    jobs.write_message(third, SURE)
+    assert auth_episode.started(SURE) is None
+
+
+def test_an_episode_a_page_load_started_still_notifies_on_the_first_job(
+    sure, stub_server, db_session, pushed
+):
+    # The rule editor's picker meets the refused key first: no notification.
+    sure.refuse_status = 401
+    with pytest.raises(SureAuthError):
+        _client(sure, stub_server).accounts()
+    assert pushed == []
+
+    # The first write the episode stops sends the one notification.
+    for _ in range(2):
+        jobs.write_message(_sure_write(db_session), SURE)
+    assert [title for title, _, _, _ in pushed] == ["Sure key refused"]
+
+
+def test_securo_row_keeps_its_token_route(sure, client, db_session):
+    token_episode.mark_expired()
+
+    home = client.get("/").text
+    assert 'hx-get="/token"' in home
+    assert client.get("/auth/securo", headers={"hx-request": "true"}).status_code == 404
+    assert client.post("/auth/securo/retry-all").status_code == 404
+
+
+def test_429_without_retry_after_keeps_the_normal_backoff(sure, db_session, redis_url, monkeypatch):
+    monkeypatch.setattr(jobs, "JOB_RETRY_BACKOFF", 10)
+    message_id = _sure_write(db_session)
+    sure.fail_posts_status = 429
+    connection = redis.Redis.from_url(redis_url)
+    rq_queue = Queue(queue_name(), connection=connection)
+    rq_queue.empty()
+    registry = ScheduledJobRegistry(queue=rq_queue)
+    for job_id in registry.get_job_ids():
+        registry.remove(job_id, delete_job=True)
+
+    jobs.enqueue_write(message_id, SURE)
+    before = datetime.now(timezone.utc)
+    run_one_job_cycle(redis_url)
+
+    # No Retry-After: the retry waits the normal 10 s backoff.
+    job_ids = registry.get_job_ids()
+    assert len(job_ids) == 1
+    scheduled = registry.get_scheduled_time(job_ids[0])
+    assert timedelta(seconds=5) <= scheduled - before <= timedelta(seconds=20)
+    registry.remove(job_ids[0], delete_job=True)
+
+
+def test_a_failing_destination_leg_warns_that_the_account_leg_exists(sure, db_session, pushed):
+    message_id = _sure_write(db_session, to_account_id=SURE_ACCOUNT_NEW, category_id=None)
+
+    # Every attempt stores (or adopts) the account leg, then the
+    # destination leg answers 500: posts 2, 4, 6 and 8 fail.
+    sure.fail_post_numbers = {2, 4, 6, 8}
+    for _ in range(jobs.MAX_ATTEMPTS):
+        with pytest.raises(SureError):
+            jobs.write_message(message_id, SURE)
+
+    # The row and its one notice both say the account leg may be in Sure.
+    note = f"Leg sms-{message_id} may already exist in Sure."
+    write = _write(db_session, message_id)
+    assert write.status == "dead"
+    assert write.last_error.endswith(note)
+    assert [body for _, body, _, _ in pushed] == [f"Sure write failed 4 of 4 times: HTTP 5xx. {note}"]
+    _no_private_data(pushed)

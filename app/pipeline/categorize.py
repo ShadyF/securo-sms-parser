@@ -120,13 +120,13 @@ def remembered_category(
     """
     # A transfer takes the ledger's transfer category, as at parse time.
     target = ledger.get(ledger_name)
-    categories, available = target.categories()
     if txn.to_account_id:
-        return target.transfer_category_id(categories)
+        return target.transfer_category_id(target.categories()[0])
 
     # The switch off sets no categories at all.
     if not categorization_enabled(session):
         return None
+    categories, available = target.categories()
 
     # The payee memory answers, checked against the live list when it reads.
     category_id = remembered(session, txn, target.name)

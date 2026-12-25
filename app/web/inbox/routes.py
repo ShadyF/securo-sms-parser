@@ -151,6 +151,7 @@ def _settle(request, session, outcome: dict, removed_key: Optional[str]):
 def _queue_context(session) -> dict:
     """The left pane's data: the waiting items, the pinned auth episode
     rows (one per ledger whose episode stands), and the count of both."""
+    # Every route that redraws the left pane passes these three together.
     queue = items(session)
     episodes = auth_conditions(session)
     return {"queue": queue, "episodes": episodes, "queue_count": len(queue) + len(episodes)}
@@ -328,8 +329,11 @@ def token_detail(request: Request):
 
 @router.get("/auth/{ledger_name}")
 def auth_detail(request: Request, ledger_name: str):
-    # One ledger's auth episode pane; an unknown ledger is a bad link.
-    if ledger_name not in ledger.LEDGERS:
+    # One ledger's auth episode pane; an unknown ledger is a bad link, and
+    # Securo's pane lives at /token only.
+    if ledger_name not in ledger.LEDGERS or (
+        request.url.path != "/token" and ledger_name == ledger.SECURO
+    ):
         raise HTTPException(status_code=404)
     key = keys.auth_key(ledger_name)
     if (redirect := _fragment_redirect(request, key)) is not None:
@@ -514,8 +518,10 @@ def retry_write_route(request: Request, write_id: int):
         write = session.get(Write, keys.item_id(key))
         txn = jobs.stored_transaction(write) if write else None
         rule = matched_rule(session, message) if message and txn is None else None
-        account_id = txn.account_id if txn else (rule.securo_account_id if rule else "")
-        accounts, _ = ledger.get(ledger.SECURO).accounts()
+        # The account name comes from the list of the ledger the write goes to.
+        target = ledger.get(write.ledger if write else ledger.SECURO)
+        account_id = txn.account_id if txn else (rule.accounts_for(target.name)[0] if rule else "")
+        accounts, _ = target.accounts()
         account_name = next(
             (a["name"] for a in accounts if a["id"] == account_id),
             account_id or "—",
@@ -525,14 +531,16 @@ def retry_write_route(request: Request, write_id: int):
             session,
             tone="ok",
             icon="#i-retry",
-            headline=f"Retry queued · write job for {message.sender if message else ''}",
+            headline=(
+                f"Retry queued · {target.label} write job for {message.sender if message else ''}"
+            ),
             story=(
                 "The worker runs the job again. This row has left the list; "
                 "if the job fails again, it comes back as a new dead letter."
             ),
             rows=[
                 ("Message", display, TONES.get(display, "mut")),
-                ("Securo delivery", "pending", "amb"),
+                (f"{target.label} delivery", "pending", "amb"),
                 ("Account", account_name, ""),
             ],
             message_id=message_id,
@@ -673,8 +681,11 @@ def retry_all_route(request: Request):
 
 @router.post("/auth/{ledger_name}/retry-all")
 def auth_retry_all_route(request: Request, ledger_name: str):
-    # Only a known ledger has an episode to retry.
-    if ledger_name not in ledger.LEDGERS:
+    # Only a known ledger has an episode to retry; Securo's Retry all lives
+    # at /token/retry-all only.
+    if ledger_name not in ledger.LEDGERS or (
+        request.url.path != "/token/retry-all" and ledger_name == ledger.SECURO
+    ):
         raise HTTPException(status_code=404)
 
     enqueued: list = []
