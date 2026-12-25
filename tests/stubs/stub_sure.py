@@ -48,6 +48,10 @@ class SureStubState:
         self.fail_post_numbers: set[int] = set()
         # Every request to an endpoint the stub does not serve, as (method, path).
         self.unserved: list[tuple[str, str]] = []
+        # Extra headers on a scripted create failure (Retry-After on a 429).
+        self.fail_posts_headers: dict = {}
+        # Seconds every create sleeps before answering (timeouts).
+        self.post_delay = 0.0
 
     def calls_to(self, path: str) -> list[dict]:
         return [params for called, params in self.calls if called == path]
@@ -135,6 +139,8 @@ def make_sure_app(state: SureStubState) -> FastAPI:
         # the stored copy with 200, and the amount's sign follows nature.
         body = await request.json()
         state.posts.append(body)
+        if state.post_delay:
+            await asyncio.sleep(state.post_delay)
         if (denied := refused(request)) is not None:
             return denied
         if "read_write" not in state.scopes:
@@ -143,7 +149,11 @@ def make_sure_app(state: SureStubState) -> FastAPI:
                 status_code=403,
             )
         if state.fail_posts_status:
-            return JSONResponse({"error": "scripted"}, status_code=state.fail_posts_status)
+            return JSONResponse(
+                {"error": "scripted"},
+                status_code=state.fail_posts_status,
+                headers=state.fail_posts_headers,
+            )
         if len(state.posts) in state.fail_post_numbers:
             return JSONResponse({"error": "internal_server_error"}, status_code=500)
 
