@@ -24,8 +24,17 @@ REASONS_BY_KIND = {
     "timeout": "timed out",
     "no_provider": "not configured",
     "no_transaction": "no transaction",
+    "rejected": "rejected",
+    "no_account": "no account",
     "other": "other error",
 }
+
+# Sure's auth refusals (#39), matched on the words app.sure.client writes:
+# each names the fix the owner needs, where Securo's 401 is always the token.
+SURE_AUTH_REASONS = (
+    ("Sure refused the API key (401)", "401 key refused"),
+    ("Sure API key is read-only (403)", "403 read-only key"),
+)
 
 
 def reason_class(error, kind: str | None = None) -> str:
@@ -33,6 +42,11 @@ def reason_class(error, kind: str | None = None) -> str:
     notification may carry. The error_kind column answers first; "other"
     never masks a more specific text class, and the text scan is the
     fallback for rows stored before #7."""
+    # An auth failure is Securo's 401 unless the text is one of Sure's.
+    if kind == "auth" and error:
+        for text, reason in SURE_AUTH_REASONS:
+            if text in error:
+                return reason
     if kind and kind != "other" and kind in REASONS_BY_KIND:
         return REASONS_BY_KIND[kind]
     if error is None:
@@ -47,6 +61,8 @@ def reason_class(error, kind: str | None = None) -> str:
         return "transport error"
     if "HTTP 5" in error:
         return "HTTP 5xx"
+    if "HTTP 429" in error:
+        return "HTTP 429"
     return "other error"
 
 
@@ -163,16 +179,40 @@ def event_unparsed(sender: str, message_id: int) -> None:
     )
 
 
-def event_dead_letter(sender: str, item_key: str, kind: str, reason: str, exhausted: bool) -> None:
-    """A job is dead-lettered (design: high priority). kind is "Securo write"
-    or "LLM parse"; reason is a fixed class; exhausted=False is the terminal
-    case that never retried (no provider configured)."""
-    body = (
-        f"{kind} failed {config.MAX_ATTEMPTS} of {config.MAX_ATTEMPTS} times: {reason}."
-        if exhausted
-        else f"{kind} did not run: {reason}."
-    )
+def event_dead_letter(
+    sender: str, item_key: str, kind: str, reason: str, exhausted: bool, stopped: bool = False
+) -> None:
+    """A job is dead-lettered (design: high priority). kind names the job
+    and its ledger, e.g. "Sure write" or "LLM parse"; reason is a fixed
+    class. exhausted=False is the terminal case that never retried: with
+    stopped=True the ledger refused the call (a rejected write), otherwise
+    the job did not run (no provider configured)."""
+    if exhausted:
+        body = f"{kind} failed {config.MAX_ATTEMPTS} of {config.MAX_ATTEMPTS} times: {reason}."
+    elif stopped:
+        body = f"{kind} stopped at once: {reason}."
+    else:
+        body = f"{kind} did not run: {reason}."
     _send(f"Dead letter · {sender}", body, HIGH, _link(item_key))
+
+
+# Sure's auth episode text per refused status (#39): what Sure said, and
+# what the owner must fix. A status Sure did not send reads as a refusal.
+SURE_AUTH_EVENTS = {
+    401: ("Sure key refused", "Sure refused the API key. Sure writes stop until you replace it."),
+    403: (
+        "Sure key is read-only",
+        "The Sure API key is read-only. Sure writes stop until you set a read_write key.",
+    ),
+}
+
+
+def event_auth_episode(ledger_name: str, status) -> None:
+    """A Sure auth episode started (design: high priority). One per
+    episode: the caller fires it only when the episode starts. The text
+    names the ledger and the refusal, never an SMS or a transaction."""
+    title, body = SURE_AUTH_EVENTS.get(status, SURE_AUTH_EVENTS[401])
+    _send(title, body, HIGH, _link(keys.auth_key(ledger_name)))
 
 
 def event_token_expired() -> None:

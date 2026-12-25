@@ -6,11 +6,14 @@ Sure's API (we-promise/sure, app/controllers/api/v1); the real Sure
 instance is never contacted from this repo.
 """
 
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Optional
 
 import httpx
 
-from app.ledger import LedgerAuthError, LedgerError
+from app.ledger import SURE, LedgerAuthError, LedgerError, LedgerRejectedError
+from app.pipeline import auth_episode
 
 # Short enough that a hung Sure call fails the attempt instead of stalling
 # the page or the worker; tests lower it further.
@@ -38,11 +41,59 @@ class SureError(LedgerError):
 
 class SureAuthError(SureError, LedgerAuthError):
     """HTTP 401 (key refused) or 403 (key lacks the scope). Retries cannot
-    fix it."""
+    fix it; the refusal joins Sure's auth episode."""
+
+
+class SureRejectedError(SureError, LedgerRejectedError):
+    """HTTP 404 or 422: Sure refused the write as invalid (Rejected write).
+    Resending the same data cannot fix it."""
+
+
+class SureRateLimitError(SureError):
+    """HTTP 429: Sure asks the caller to wait ``retry_after`` seconds."""
+
+    def __init__(self, message: str, retry_after: Optional[int], payload: Optional[dict] = None):
+        super().__init__(message, status=429, payload=payload)
+        # None when Sure sent no usable Retry-After: the normal backoff applies.
+        self.retry_after = retry_after
 
 
 class SureTimeoutError(SureError):
     """The call timed out: the outcome is unknown."""
+
+
+# The owner-facing text of each auth status; the Inbox and the notification
+# reason classes read these words back (notify.reason_class).
+AUTH_MESSAGES = {
+    401: "Sure refused the API key (401)",
+    403: "Sure API key is read-only (403)",
+}
+
+# The longest Retry-After the worker honours. A longer ask still waits this
+# long, so a broken header never parks a write for days.
+MAX_RETRY_AFTER = 3600
+
+
+def retry_after_seconds(value: Optional[str]) -> Optional[int]:
+    """Seconds to wait from a Retry-After header: delta seconds or an HTTP
+    date. None when the header is missing or unreadable."""
+    if not value:
+        return None
+
+    # The usual form: a whole number of seconds.
+    text = value.strip()
+    if text.isdigit():
+        return min(int(text), MAX_RETRY_AFTER)
+
+    # The other form: an HTTP date; a date in the past means "now".
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = int((when - datetime.now(timezone.utc)).total_seconds())
+    return min(max(seconds, 0), MAX_RETRY_AFTER)
 
 
 class SureClient:
@@ -80,30 +131,53 @@ class SureClient:
         # Sure answers errors as {error, message}; keep it for the caller.
         payload = _json_or_empty(response)
         detail = payload if isinstance(payload, dict) else {}
-        if response.status_code in (401, 403):
-            raise SureAuthError(
-                f"{method} {path}: Sure refused the key ({response.status_code})",
-                status=response.status_code,
-                payload=detail,
+        status = response.status_code
+
+        # A refused or read-only key joins Sure's auth episode. The stamp
+        # tells the caller whether this refusal started it, so only the
+        # first one notifies.
+        if status in AUTH_MESSAGES:
+            exc = SureAuthError(
+                f"{method} {path}: {AUTH_MESSAGES[status]}", status=status, payload=detail
             )
+            exc.episode = auth_episode.mark(SURE)
+            raise exc
         # Redirects are not followed, so the key never goes to another host;
         # the owner points SURE_API_URL at the final URL instead.
-        if 300 <= response.status_code < 400:
+        if 300 <= status < 400:
             raise SureError(
                 f"{method} {path}: Sure redirected to {response.headers.get('location', '?')};"
                 " set SURE_API_URL to the final URL",
-                status=response.status_code,
+                status=status,
             )
-        if response.status_code >= 400:
-            raise SureError(
-                f"{method} {path}: HTTP {response.status_code}",
-                status=response.status_code,
+
+        # A missing record or a failed validation is a rejected write: the
+        # same data would fail again, so the caller stops at once (#39).
+        if status in (404, 422):
+            raise SureRejectedError(
+                f"{method} {path}: Sure rejected the request (HTTP {status})",
+                status=status,
                 payload=detail,
             )
 
+        # Rate limited: the caller waits as long as Sure asks, then retries.
+        if status == 429:
+            raise SureRateLimitError(
+                f"{method} {path}: HTTP 429 rate limited",
+                retry_after_seconds(response.headers.get("retry-after")),
+                payload=detail,
+            )
+
+        # Every other error (5xx above all) takes the normal retry path.
+        if status >= 400:
+            raise SureError(f"{method} {path}: HTTP {status}", status=status, payload=detail)
+
         # A success must carry a JSON object; anything else is malformed.
         if not isinstance(payload, dict) or not payload:
-            raise SureError(f"{method} {path}: invalid JSON response", status=response.status_code)
+            raise SureError(f"{method} {path}: invalid JSON response", status=status)
+
+        # Sure answered with the key accepted: its auth episode is over.
+        auth_episode.clear(SURE)
         return payload
 
     def list_all(self, path: str, key: str) -> list[dict]:

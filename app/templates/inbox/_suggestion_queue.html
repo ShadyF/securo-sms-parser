@@ -1,23 +1,23 @@
 {# Left pane (#19): every waiting kind in one list, newest first, with the
-   token condition pinned on top while it stands. A decision or row action
+   auth episode rows (one per ledger) pinned on top while they stand. A decision or row action
    re-swaps it out of band, so the acted row leaves and the counts update in
    the same hit. #}
 {% from "inbox/_macros.html" import amount_span %}
 <section class="pane-list" id="queue-pane" aria-label="Inbox"{% if queue_oob %} hx-swap-oob="true"{% endif %}>
   <header class="lh"><h1>Inbox</h1><span class="count">{{ queue_count }}</span></header>
   <ul class="rows">
-    {% if token %}
-    <li class="sys{{ ' sel' if selected == 'token' else '' }}">
-      <a class="q" href="/?item=token"
-         hx-get="/token" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="/?item=token"
-         {% if selected == 'token' %}aria-current="true"{% endif %}>
+    {% for episode in episodes %}
+    <li class="sys{{ ' sel' if selected == episode.key else '' }}">
+      <a class="q" href="/?item={{ episode.key }}"
+         hx-get="{{ episode.route }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="/?item={{ episode.key }}"
+         {% if selected == episode.key %}aria-current="true"{% endif %}>
         <span class="s bad"></span>
-        <span class="nm"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Securo token</span>
-        <span class="when"><span class="kind bad">TOKEN EXPIRED</span> · {{ token.age }}</span>
-        <span class="sum">MCP 401 · {{ token.summary }}</span>
+        <span class="nm"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>{{ episode.title }}</span>
+        <span class="when"><span class="kind bad">{{ episode.kind }}</span> · {{ episode.age }}</span>
+        <span class="sum">{{ episode.reason }} · {{ episode.summary }}</span>
       </a>
     </li>
-    {% endif %}
+    {% endfor %}
     {# Rows grouped by what the owner must do (approved design); each group
        keeps the newest-first order and shows its count. #}
     {% for title, kinds in [("To approve", ["suggestion"]), ("Failed", ["dead", "retrying"]), ("Unparsed", ["unparsed"])] %}
@@ -53,7 +53,7 @@
     {% endfor %}
     {% endif %}
     {% endfor %}
-    {% if not queue and not token %}
+    {% if not queue and not episodes %}
     <li class="empty">Inbox empty.</li>
     {% endif %}
   </ul>

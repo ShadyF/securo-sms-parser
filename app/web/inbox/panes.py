@@ -14,7 +14,7 @@ from markupsafe import escape
 
 from app.pipeline import jobs
 from app import ledger
-from app.pipeline import token_episode
+from app.pipeline import auth_episode, notify
 from app.web.sms_browser import (
     date_label,
     display_status,
@@ -299,14 +299,22 @@ def dead_letter_write_context(session, write_id: int) -> dict:
         categories, _ = target.categories()
         category_name = next((c["name"] for c in categories if c["id"] == category_id), category_id)
 
-    # The 401 line belongs to the template: it links the token row.
+    # The auth line belongs to the template: it links the episode row.
     if auth:
         why = ""
     elif write.error_kind == "no_transaction":
         # Nothing could be built from this SMS; attempts never started (#1).
         why = "No transaction could be built from this SMS with the current rules."
+    elif write.error_kind == "rejected":
+        # The ledger refused the data itself; the retry takes the fields again.
+        why = (
+            f"{target.label} rejected the write as invalid. Not retried. Retry takes the "
+            "account from the rule and the category from payee memory again."
+        )
+    elif write.error_kind == "no_account":
+        why = f"The rule has no {target.label} account. Not retried."
     elif dead:
-        why = f"Securo did not answer. {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts failed."
+        why = f"{target.label} did not answer. {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts failed."
     else:
         why = f"The worker is retrying. {write.attempts} of {jobs.MAX_ATTEMPTS} attempts failed."
 
@@ -338,14 +346,16 @@ def dead_letter_write_context(session, write_id: int) -> dict:
             write_preview["category"] = f"Transfer → {to_name}"
 
     return {
-        "job_label": "Write job",
+        # The job names its ledger (#39), e.g. "Sure write job".
+        "job_label": f"{target.label} write job",
         "retry_label": "Retry write",
         "bar_kind": "write",
+        "ledger_label": target.label,
         "sender": message.sender,
         "received": message.received_at.strftime("%d %b %Y %H:%M"),
         "dead": dead,
         "auth": auth,
-        "token_active": token_episode.is_expired() is not None,
+        **(_auth_line(write.ledger, write.last_error) if auth else {}),
         "why": why,
         "error_sub": "Only the last attempt's error is kept",
         "last_error": write.last_error or "—",
@@ -368,7 +378,7 @@ def dead_letter_parse_context(session, parse_id: int) -> dict:
     dead = jobs.parse_dead_letter(parse)
     auth = parse.error_kind == "auth"
 
-    # The 401 line belongs to the template: it links the token row.
+    # The auth line belongs to the template: it links the episode row.
     if auth:
         why = ""
     elif parse.error_kind == "no_provider":
@@ -389,7 +399,8 @@ def dead_letter_parse_context(session, parse_id: int) -> dict:
         "received": message.received_at.strftime("%d %b %Y %H:%M"),
         "dead": dead,
         "auth": auth,
-        "token_active": token_episode.is_expired() is not None,
+        # A parse row without a ledger read Securo's lists (before #43).
+        **(_auth_line(parse.ledger or ledger.SECURO, parse.last_error) if auth else {}),
         "why": why,
         "error_sub": parse.provider or "provider unknown",
         "last_error": parse.last_error or "—",
@@ -442,12 +453,36 @@ def unparsed_context(session, message_id: int) -> dict:
     }
 
 
-def token_detail_context(session) -> Optional[dict]:
-    """The token condition pane: the jobs it stopped and the rotation steps."""
-    first = token_episode.is_expired()
+def _auth_line(ledger_name: str, last_error: Optional[str]) -> dict:
+    """The auth badge and line of a job a ledger's credentials stopped: the
+    ledger, the refusal's reason class, and the episode row's link while
+    the episode stands."""
+    return {
+        "auth_ledger": ledger.get(ledger_name).label,
+        "auth_reason": notify.reason_class(last_error, "auth"),
+        "auth_title": AUTH_TITLES[ledger_name],
+        "auth_key": keys.auth_key(ledger_name),
+        "episode_active": auth_episode.started(ledger_name) is not None,
+    }
+
+
+# The episode pane's title per ledger (#39); the rest of its words live in
+# inbox/_detail_auth.html. Securo keeps the token pane's title from #19.
+AUTH_TITLES = {
+    ledger.SECURO: "Securo token expired",
+    ledger.SURE: "Sure API key refused",
+}
+
+
+def auth_detail_context(session, ledger_name: str) -> Optional[dict]:
+    """One ledger's auth episode pane: the jobs it stopped and the fix
+    steps; None while that ledger has no episode."""
+    first = auth_episode.started(ledger_name)
     if first is None:
         return None
-    writes, parses = token_episode.waiters(session)
+
+    # Every job that waits on this ledger's episode, newest first.
+    writes, parses = auth_episode.waiters(session, ledger_name)
     jobs_list = []
     for write in writes:
         message = session.get(Message, write.message_id)
@@ -456,7 +491,9 @@ def token_detail_context(session) -> Optional[dict]:
         rule = matched_rule(session, message, stored_rule_id(write))
         txn = jobs.stored_transaction(write)
         if txn is None and rule is not None:
-            txn = find_transaction([rule], message.body, received_at=message.received_at)
+            txn = find_transaction(
+                [rule], message.body, received_at=message.received_at, ledger=write.ledger
+            )
         label = (
             f"{message.sender} · {money(txn, (txn.type if txn else (rule.type if rule else '')) == 'inflow')}"
             if txn
@@ -489,7 +526,13 @@ def token_detail_context(session) -> Optional[dict]:
     jobs_list.sort(key=lambda job: job["sort"], reverse=True)
     for job in jobs_list:
         del job["sort"]
+    # The pane's title and its Retry all route belong to the ledger.
     return {
+        "ledger": ledger_name,
+        "title": AUTH_TITLES[ledger_name],
         "first_rejected": first.strftime("%d %b %Y %H:%M"),
         "jobs": jobs_list,
+        "retry_all_url": (
+            "/token/retry-all" if ledger_name == ledger.SECURO else f"/auth/{ledger_name}/retry-all"
+        ),
     }

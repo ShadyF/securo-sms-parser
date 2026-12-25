@@ -2,7 +2,7 @@
    form carries both actions; formaction splits them, which HTMX and the
    browser both honour. The retrying state shows no actions: the worker
    retries on its own. #}
-{% from "inbox/_macros.html" import dead_letter_bar, failed_write, token_refused %}
+{% from "inbox/_macros.html" import dead_letter_bar, failed_write, auth_refused %}
 <section class="pane-det" id="pane-det" aria-label="{{ d.job_label }} for {{ d.sender }}">
   {% if d.dead %}
   <form action="{{ d.retry_url }}" method="post"
@@ -13,8 +13,8 @@
       <div class="meta">
         {% if d.dead %}<span class="badge bad">Dead letter</span>{% endif %}
         <span class="badge mut">{{ d.job_label }}</span>
-        {% if d.auth %}<span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>MCP 401</span>{% endif %}
-        <span class="why">{% if d.auth %}{{ token_refused(d.token_active) }}{% else %}{{ d.why }}{% endif %}</span>
+        {% if d.auth %}<span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>{{ d.auth_reason }}</span>{% endif %}
+        <span class="why">{% if d.auth %}{{ auth_refused(d) }}{% else %}{{ d.why }}{% endif %}</span>
       </div>
     </header>
     <div class="db">
@@ -30,12 +30,16 @@
       {% if d.write_preview %}
       <div class="sec"><h3>The write that failed</h3></div>
       <dl class="tpl write">{{ failed_write(d.write_preview) }}</dl>
+      {% if d.ledger_label == "Sure" %}
+      <p class="note"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>A timed-out attempt may have reached Sure. Retry sends the same external id, and Sure answers with the copy it already stored, so it cannot write twice.</p>
+      {% else %}
       <p class="note"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>A timed-out attempt may have reached Securo. Retry first looks for this message's own tag in the transaction notes and adopts the row it finds, so it cannot write twice.</p>
+      {% endif %}
       {% endif %}
     </div>
     {% if d.dead %}
     <footer class="bar">
-      <p>{{ dead_letter_bar(d.bar_kind) }}</p>
+      <p>{{ dead_letter_bar(d.bar_kind, d.ledger_label or "Securo") }}</p>
       <button class="btn rej" type="submit" formaction="{{ d.discard_url }}" formnovalidate><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Discard</button>
       <button class="btn pri" type="submit"><svg class="i" aria-hidden="true"><use href="#i-retry"/></svg>{{ d.retry_label }}</button>
     </footer>

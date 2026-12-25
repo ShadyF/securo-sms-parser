@@ -53,17 +53,18 @@ def redis_url() -> str:
     return url
 
 
-# The token-expired flag (#19) is process-shared state: start every test with
-# no episode, so a flag from one test never leaks into the next.
+# The auth episode flags (#19, one per ledger since #39) are process-shared
+# state: start every test with no episode, so a flag from one test never
+# leaks into the next.
 @pytest.fixture(autouse=True)
 def _clean_token_flag():
-    from app.pipeline import token_episode
+    from app.pipeline import auth_episode
 
     def clear():
         try:
             redis_lib.Redis.from_url(
                 os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
-            ).delete(token_episode.KEY)
+            ).delete(*auth_episode.KEYS.values())
         except redis_lib.RedisError:
             pass
 

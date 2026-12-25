@@ -94,11 +94,20 @@ def rules_without_account(session, name: str) -> list[Rule]:
 class LedgerError(Exception):
     """A ledger call failed; the calling job's retry policy decides."""
 
+    # Seconds the ledger asked the caller to wait before the next attempt
+    # (Sure's 429 Retry-After); None means the normal backoff.
+    retry_after: Optional[int] = None
+
     def __init__(self, message: str, payload: Optional[dict] = None):
         super().__init__(message)
         # Ledger answers can carry their own error detail; callers that need
         # it read .payload.
         self.payload = payload or {}
+
+
+class LedgerRejectedError(LedgerError):
+    """The ledger refused the write as invalid (Rejected write): resending
+    the same data cannot fix it, so the write dead-letters at once."""
 
 
 class LedgerAuthError(LedgerError):

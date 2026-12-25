@@ -13,16 +13,16 @@ happens after commit so the worker never sees an uncommitted row.
 from typing import Optional
 
 import redis
-from rq import Queue, Retry
+from rq import Queue, Retry, get_current_job
 
 import app.config as config
 from app import ledger
-from app.pipeline import categorize, llm, notify, token_episode
+from app.pipeline import auth_episode, categorize, llm, notify, token_episode
 from app.db import db_session
 from app.web.inbox import keys
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
 from app.rules.engine import Transaction, evaluate, find_transaction, trial
-from app.ledger import LedgerAuthError
+from app.ledger import LedgerAuthError, LedgerRejectedError
 # The adopt check moved to the Securo ledger; existing tests still reach the
 # tag match through this name.
 from app.securo.ledger import tag_in_notes as _tag_in_notes  # noqa: F401
@@ -39,6 +39,9 @@ JOB_RETRY_BACKOFF = 10
 # No LLM provider configured: one attempt, terminal; the fixed reason class
 # the notification carries (#19).
 NO_PROVIDER_ERROR = "no LLM provider configured"
+# The failure kinds whose retry takes the ledger fields again instead of
+# resending the snapshot (#39): the same data would fail the same way.
+RETAKE_FIELDS_KINDS = ("no_account", "rejected")
 
 
 def redis_connection():
@@ -50,9 +53,12 @@ def queue():
 
 
 def _error_kind(exc: Exception) -> str:
-    """The failure class of an exception (#7): auth, timeout, or other."""
+    """The failure class of an exception (#7, #39): auth, rejected, timeout,
+    or other."""
     if isinstance(exc, LedgerAuthError):
         return "auth"
+    if isinstance(exc, LedgerRejectedError):
+        return "rejected"
     if "timed out" in str(exc):
         return "timeout"
     return "other"
@@ -165,10 +171,11 @@ def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SE
     if write is None or write.status != "dead":
         return False
 
-    # A no-account refusal resent as-is would refuse again: the retry takes
-    # the accounts from the rule as it is now (GLOSSARY: Ledger write).
-    if write.error_kind == "no_account":
-        _reread_rule_accounts(session, write)
+    # A no-account refusal or a rejected write resent as-is would fail
+    # again: the retry takes the ledger fields again (GLOSSARY: Ledger
+    # write). Every other failure resends the fixed snapshot.
+    if write.error_kind in RETAKE_FIELDS_KINDS:
+        _retake_ledger_fields(session, write)
 
     write.status = "pending"
     write.attempts = 0
@@ -178,16 +185,28 @@ def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SE
     return True
 
 
-def _reread_rule_accounts(session, write: Write) -> None:
-    """Refill a write's account and destination from its rule as it is now.
+def _retake_ledger_fields(session, write: Write) -> None:
+    """Refill a write's ledger fields as they are now (#39).
 
-    A deleted rule or a rule still without an account leaves them empty, so
-    the next attempt refuses again with the same reason.
+    The account and destination come from the rule as it is now; a deleted
+    rule or a rule still without an account leaves them empty, so the next
+    attempt refuses again with the same reason. The category comes from
+    that ledger's payee memory, never from a new LLM call: the retry runs
+    from an owner click, and an edit in the ledger is what fixes it.
     """
+    # The accounts first: the category step reads the destination.
     rule_id = write.parsed.rule_id if write.parsed else None
     rule = session.get(Rule, rule_id) if rule_id is not None else None
     write.account_id, write.to_account_id = (
         rule.accounts_for(write.ledger) if rule else (None, None)
+    )
+
+    # Then the category, for a write that has an account to go to.
+    transaction = stored_transaction(write)
+    write.category_id = (
+        categorize.remembered_category(session, transaction, write.ledger)
+        if transaction is not None and transaction.account_id is not None
+        else None
     )
 
 
@@ -216,15 +235,17 @@ def reset_parse_for_retry(session, message_id: int) -> bool:
     return True
 
 
-def retry_all(session) -> list:
-    """Reset every stopped job for one more attempt with the current token.
+def retry_all(session, ledger_name: str = ledger.SECURO) -> list:
+    """Reset every job one ledger's auth episode stopped, for one more
+    attempt with the current credentials.
 
     Returns (kind, message_id) pairs for the caller to enqueue after the
-    resets committed. A parse that is still retrying is not a dead letter,
-    so its reset reports False and it drops out of the pairs. The waiters
-    themselves live in the token episode module; the retry policy is here.
+    resets committed; every write in them goes to ``ledger_name``. A parse
+    that is still retrying is not a dead letter, so its reset reports False
+    and it drops out of the pairs. The waiters themselves live in the auth
+    episode module; the retry policy is here.
     """
-    writes, parses = token_episode.waiters(session)
+    writes, parses = auth_episode.waiters(session, ledger_name)
     enqueued = []
     for write in writes:
         if reset_write_for_retry(session, write.message_id, write.ledger):
@@ -572,10 +593,25 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         # adopts a copy an earlier attempt made instead of duplicating it.
         result = target.write(transaction, message_id, check_existing, claimed)
     except LedgerAuthError as exc:
-        # An expired JWT cannot be fixed by retrying: dead-letter at once.
-        # The token-expired event decision lives in the token episode module.
+        # Refused credentials cannot be fixed by retrying: dead-letter at
+        # once and wait on this ledger's auth episode. The episode module
+        # decides whether this refusal sends the one notification.
         _record_failure(message_id, ledger_name, str(exc), dead=True, kind="auth")
-        token_episode.notify_start(exc)
+        auth_episode.notify_start(exc, ledger_name)
+        return
+    except LedgerRejectedError as exc:
+        # The ledger refused the data itself (Rejected write): the same data
+        # would fail again, so it dead-letters at once. The Inbox retry
+        # takes the ledger fields again.
+        _record_failure(message_id, ledger_name, str(exc), dead=True, kind="rejected")
+        notify.event_dead_letter(
+            sender,
+            keys.write_key(write_id),
+            f"{target.label} write",
+            notify.reason_class(str(exc), "rejected"),
+            exhausted=False,
+            stopped=True,
+        )
         return
     except Exception as exc:
         # Any failure retries; once the attempts are exhausted the row goes
@@ -584,6 +620,11 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         _record_failure(
             message_id, ledger_name, str(exc), dead=dead, kind=_error_kind(exc)
         )
+
+        # A ledger that asked for a wait (429 Retry-After) gets it before
+        # the next attempt instead of the normal backoff.
+        if not dead and getattr(exc, "retry_after", None) is not None:
+            _delay_next_retry(exc.retry_after)
         if dead:
             notify.event_dead_letter(
                 sender,
@@ -597,6 +638,24 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         raise
 
     _record_success(message_id, ledger_name, result.transaction_id, result.transfer_leg_id)
+
+
+def _delay_next_retry(seconds: int) -> None:
+    """Make the running job's next retry wait ``seconds`` (Retry-After).
+
+    RQ picks the interval of the next retry from the job's interval list
+    when the job fails, so the list is rewritten just before the raise:
+    this retry waits as asked, any later one keeps the normal backoff.
+    Outside a worker (tests calling the job directly) nothing happens.
+    """
+    job = get_current_job()
+    if job is None or not job.retries_left:
+        return
+
+    # RQ reads index len(intervals) - retries_left, so with one entry per
+    # retry left the first entry is this retry's wait. Zero would mean
+    # "retry now", so the wait is at least one second.
+    job.retry_intervals = [max(seconds, 1)] + [JOB_RETRY_BACKOFF] * (job.retries_left - 1)
 
 
 def _record_failure(

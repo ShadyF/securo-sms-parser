@@ -11,9 +11,10 @@ from typing import Optional
 
 from sqlalchemy import or_
 
+from app import ledger
+from app.pipeline import auth_episode
 from app.pipeline import jobs
 from app.pipeline import notify
-from app.pipeline import token_episode
 from app.web.inbox import keys
 from app.pipeline.llm import rule_type_for
 from app.models import LlmParse, Message, Suggestion, Write
@@ -28,6 +29,16 @@ KINDS = {
     "unparsed": ("UNPARSED SMS", "mut"),
     "suggestion": ("SUGGESTION", "amb"),
 }
+
+# The failure kinds that dead-letter on the first attempt: their row says
+# "stopped at once" instead of an attempt count (#39).
+STOPPED_AT_ONCE = ("auth", "rejected", "no_account", "no_transaction")
+
+
+def ledger_label(name: str) -> str:
+    """The owner-facing name of a ledger key, e.g. "Sure"."""
+    return ledger.get(name).label
+
 
 # The verdict badges and their one-line explanations (design: amber / blue).
 VERDICTS = {
@@ -99,17 +110,19 @@ def items(session) -> list[dict]:
         message = messages.get(write.message_id)
         if message is None:
             continue
+        # Every write row names its ledger (#39), e.g. "Sure write · …".
+        job = f"{ledger_label(write.ledger)} write"
         if write.status == "dead":
-            if write.error_kind == "auth":
-                summary = "Write · MCP 401 · stopped at once"
+            reason = notify.reason_class(write.last_error, write.error_kind)
+            if write.error_kind in STOPPED_AT_ONCE:
+                summary = f"{job} · {reason} · stopped at once"
             else:
-                reason = notify.reason_class(write.last_error, write.error_kind)
                 summary = (
-                    f"Write · {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts · {reason}"
+                    f"{job} · {jobs.MAX_ATTEMPTS} of {jobs.MAX_ATTEMPTS} attempts · {reason}"
                 )
             kind_key = "dead"
         else:
-            summary = f"Write · attempt {write.attempts} of {jobs.MAX_ATTEMPTS}"
+            summary = f"{job} · attempt {write.attempts} of {jobs.MAX_ATTEMPTS}"
             kind_key = "retrying"
         items.append(
             {
@@ -130,7 +143,12 @@ def items(session) -> list[dict]:
             continue
         if jobs.parse_dead_letter(parse):
             if parse.error_kind == "auth":
-                summary = "LLM parse · MCP 401 · stopped at once"
+                # The refusal came from the ledger whose lists the parse read.
+                reason = notify.reason_class(parse.last_error, parse.error_kind)
+                summary = (
+                    f"LLM parse · {ledger_label(parse.ledger or ledger.SECURO)} {reason}"
+                    " · stopped at once"
+                )
             elif parse.error_kind == "no_provider":
                 summary = "LLM parse · not configured"
             else:
@@ -216,16 +234,47 @@ def items(session) -> list[dict]:
     return items
 
 
+# The pinned row's name, kind label and reason per ledger (#39): Securo's
+# keeps the token row's words from #19.
+CONDITION_TEXT = {
+    ledger.SECURO: ("Securo token", "TOKEN EXPIRED", "MCP 401"),
+    ledger.SURE: ("Sure API key", "KEY REFUSED", "Sure key refused"),
+}
+
+
+def auth_conditions(session) -> list[dict]:
+    """One pinned row per ledger whose auth episode stands, in ledger order,
+    each with its key and waiter count."""
+    rows = []
+    for name in ledger.LEDGERS:
+        # A ledger without an episode pins nothing.
+        first = auth_episode.started(name)
+        if first is None:
+            continue
+
+        # The row counts the jobs that wait on this ledger's episode.
+        writes, parses = auth_episode.waiters(session, name)
+        waiters = len(writes) + len(parses)
+        plural = waiters != 1
+        title, kind, reason = CONDITION_TEXT[name]
+        rows.append(
+            {
+                "key": keys.auth_key(name),
+                "ledger": name,
+                "route": f"/auth/{name}",
+                "title": title,
+                "kind": kind,
+                "reason": reason,
+                "age": _age(first),
+                "summary": (
+                    f"{waiters} dead letter{'s' if plural else ''} wait{'' if plural else 's'} on it"
+                ),
+                "waiters": waiters,
+            }
+        )
+    return rows
+
+
 def token_condition(session) -> Optional[dict]:
-    """The pinned token row while the episode stands, with its waiter count."""
-    first = token_episode.is_expired()
-    if first is None:
-        return None
-    writes, parses = token_episode.waiters(session)
-    waiters = len(writes) + len(parses)
-    plural = waiters != 1
-    return {
-        "age": _age(first),
-        "summary": f"{waiters} dead letter{'s' if plural else ''} wait{'' if plural else 's'} on it",
-        "waiters": waiters,
-    }
+    """Securo's pinned token row while its episode stands (#19 name)."""
+    return next((c for c in auth_conditions(session) if c["ledger"] == ledger.SECURO), None)

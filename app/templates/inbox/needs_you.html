@@ -11,8 +11,8 @@
 {% include "inbox/_detail_dead_letter.html" %}
 {% elif detail_kind == "unparsed" %}
 {% include "inbox/_detail_unparsed.html" %}
-{% elif detail_kind == "token" %}
-{% include "inbox/_detail_token.html" %}
+{% elif detail_kind == "auth" %}
+{% include "inbox/_detail_auth.html" %}
 {% else %}
 {% include "inbox/_outcome.html" %}
 {% endif %}

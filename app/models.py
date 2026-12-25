@@ -218,6 +218,9 @@ class LlmParse(Base):
     status: Mapped[Optional[str]] = mapped_column(Text)
     # The failure class (#7): auth | timeout | no_provider | other.
     error_kind: Mapped[Optional[str]] = mapped_column(Text)
+    # The ledger whose lists the parse read when it failed (#39): an auth
+    # failure waits on that ledger's episode. Null means Securo.
+    ledger: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -40,15 +40,16 @@ Approving makes the rule live and writes <b>this SMS</b> to Securo.
 {%- endmacro %}
 
 {# The dead-letter action bar: what Retry and Discard do (#19). #}
-{% macro dead_letter_bar(kind) -%}
+{% macro dead_letter_bar(kind, ledger_label="Securo") -%}
 {%- if kind == "write" -%}
-<b>Retry</b> runs the write job again. <b>Discard</b> takes it off this list; nothing goes to Securo.
+<b>Retry</b> runs the write job again. <b>Discard</b> takes it off this list; nothing goes to {{ ledger_label }}.
 {%- else -%}
 <b>Retry</b> runs the parse job again: the SMS rules first, then the LLM. <b>Discard</b> takes it off this list; nothing goes to Securo.
 {%- endif -%}
 {%- endmacro %}
 
-{# The 401 line, with the link to the token row while the episode stands. #}
-{% macro token_refused(active) -%}
-Securo refused the token. Not retried.{% if active %} <a href="/?item=token">Securo token expired</a>.{% endif %}
+{# The auth line (#39): which ledger refused its credentials, with the link
+   to that ledger's episode row while the episode stands. #}
+{% macro auth_refused(d) -%}
+{{ "Securo refused the token." if d.auth_key == "token" else "Sure refused the API key." }} Not retried.{% if d.episode_active %} <a href="/?item={{ d.auth_key }}">{{ d.auth_title }}</a>.{% endif %}
 {%- endmacro %}

@@ -108,6 +108,33 @@ def _ask_llm(message, txn: Transaction, categories: list, ledger_label: str) -> 
     return next((c["id"] for c in categories if c.get("name") == name), None)
 
 
+def remembered_category(
+    session: Session, txn: Transaction, ledger_name: str
+) -> Optional[str]:
+    """The category a write takes again on an Inbox retry (#39), or None.
+
+    The same order as assign_category, without the LLM pick: the retry runs
+    from an owner click, not the worker. A remembered category that left
+    the ledger's live list is dropped, since a deleted category is a common
+    reason the ledger rejected the write.
+    """
+    # A transfer takes the ledger's transfer category, as at parse time.
+    target = ledger.get(ledger_name)
+    categories, available = target.categories()
+    if txn.to_account_id:
+        return target.transfer_category_id(categories)
+
+    # The switch off sets no categories at all.
+    if not categorization_enabled(session):
+        return None
+
+    # The payee memory answers, checked against the live list when it reads.
+    category_id = remembered(session, txn, target.name)
+    if available and category_id not in {c["id"] for c in categories}:
+        return None
+    return category_id
+
+
 def assign_category(
     session: Session, message, txn: Transaction, ledger_name: str = ledger.SECURO
 ) -> None:

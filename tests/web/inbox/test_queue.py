@@ -180,7 +180,7 @@ def test_write_dead_letter_detail(client, db_session):
 
     body = client.get(f"/?item=w{w_id}").text
     assert "Dead letter" in body
-    assert "Write job" in body
+    assert "Securo write job" in body  # the job names its ledger (#39)
     assert "4 of 4 attempts failed" in body
     assert TIMEOUT_ERROR in body  # the last error shows in a red frame
     assert "Retry write" in body

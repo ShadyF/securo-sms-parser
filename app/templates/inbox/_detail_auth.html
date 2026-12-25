@@ -1,0 +1,65 @@
+{# Detail pane (#19, per ledger since #39): one ledger's auth episode — the
+   jobs its refused credentials stopped, the fix steps, and Retry all (owner
+   decision: after a fix the owner wants every stopped job back at once).
+   Securo keeps the token pane's words; Sure names its key. #}
+{% set securo = d.ledger == "securo" %}
+<section class="pane-det" id="pane-det" aria-label="{{ d.title }}">
+  <header class="dh">
+    <h2>{{ d.title }} <small class="rcv">first refused {{ d.first_rejected }}</small></h2>
+    <div class="meta">
+      {% if securo %}
+      <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>MCP 401</span>
+      <span class="why">Securo's MCP server refused <code>SECURO_MCP_TOKEN</code>. Writes and LLM parses stop until you rotate it.</span>
+      {% else %}
+      <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Sure key refused</span>
+      <span class="why">Sure refused <code>SURE_API_KEY</code>: 401 means the key is wrong or revoked, 403 means it is read-only. Sure writes stop until you fix it; Securo writes go on.</span>
+      {% endif %}
+    </div>
+  </header>
+  <div class="db">
+    {% if securo %}
+    <div class="sec"><h3>Stopped by the expired token</h3><span>Dead-lettered at once; retries cannot fix a token</span></div>
+    {% else %}
+    <div class="sec"><h3>Stopped by the refused key</h3><span>Dead-lettered at once; retries cannot fix a key</span></div>
+    {% endif %}
+    {% if d.jobs %}
+    <ol class="ht jobs">
+      {% for job in d.jobs %}
+      <li><span class="when">{{ job.time }}</span><span>{{ job.kind }}</span><span class="nm"><a href="/?item={{ job.key }}">{{ job.label }}</a></span><span class="now">{{ job.now }}</span></li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="why">No dead letter is waiting on the {{ "token" if securo else "Sure key" }} right now.</p>
+    {% endif %}
+
+    {% if securo %}
+    <div class="sec"><h3>Rotate the token</h3></div>
+    <ol class="steps">
+      <li><span>Create a new MCP token in Securo.</span></li>
+      <li><span>Put it in <code>SECURO_MCP_TOKEN</code> in the homelab secret for this app.</span></li>
+      <li><span>Restart the web and worker processes so they read the new value.</span></li>
+      <li><span>Use <b>Retry all</b> below to bring every stopped job back, or retry one from its own row.</span></li>
+    </ol>
+    <p class="why">Securo tokens expire after about 90 days.</p>
+    {% else %}
+    <div class="sec"><h3>Fix the key</h3></div>
+    <ol class="steps">
+      <li><span>In Sure, create an API key with the <code>read_write</code> scope.</span></li>
+      <li><span>Put it in <code>SURE_API_KEY</code> in the homelab secret for this app.</span></li>
+      <li><span>Restart the web and worker processes so they read the new value.</span></li>
+      <li><span>Use <b>Retry all</b> below to bring every stopped job back, or retry one from its own row.</span></li>
+    </ol>
+    <p class="why">Any successful call to Sure ends the episode by itself.</p>
+    {% endif %}
+  </div>
+  {% if d.jobs %}
+  <footer class="bar">
+    <p>Retry all requeues every job the {{ "token" if securo else "Sure key" }} stopped. With the old {{ "token" if securo else "key" }} still set, they fail again at once.</p>
+    <form action="{{ d.retry_all_url }}" method="post"
+          hx-post="{{ d.retry_all_url }}" hx-target=".pane-det" hx-swap="outerHTML">
+      <button class="btn pri" type="submit"><svg class="i" aria-hidden="true"><use href="#i-retry"/></svg>Retry all {{ d.jobs | length }}</button>
+    </form>
+  </footer>
+  {% endif %}
+</section>
+{% if queue_oob %}{% include "inbox/_suggestion_queue.html" %}{% endif %}

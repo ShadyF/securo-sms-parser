@@ -2,7 +2,8 @@
 detail panes, and the row actions.
 
 Server-rendered HTMX over the approval service (app.pipeline.approval) and the job
-helpers (app.pipeline.jobs). Deep links: ?item=s|w|p|u{id} or ?item=token.
+helpers (app.pipeline.jobs). Deep links: ?item=s|w|p|u{id}, or an auth
+episode key: ?item=token (Securo) or ?item=auth-sure (#39).
 """
 
 from pathlib import Path
@@ -13,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.pipeline import jobs
-from app.pipeline import token_episode
+from app.pipeline import auth_episode
 from app.pipeline.approval import approve_suggestion, reject_suggestion
 from app.web.sms_browser import TONES, display_status, matched_rule
 from app.db import db_session
@@ -23,10 +24,10 @@ from app.web.inbox.panes import (
     dead_letter_write_context,
     done_context,
     review_context,
-    token_detail_context,
+    auth_detail_context,
     unparsed_context,
 )
-from app.web.inbox.queue import items, token_condition
+from app.web.inbox.queue import auth_conditions, items
 import app.config as config
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.pipeline import llm
@@ -58,7 +59,7 @@ def _fragment_redirect(request: Request, key: str) -> Optional[RedirectResponse]
 
 
 def _item_key(item: str) -> str:
-    """A deep-link key: s|w|p|u plus an id, or the token condition. Bad keys 404."""
+    """A deep-link key: s|w|p|u plus an id, or an auth episode. Bad keys 404."""
     if not keys.valid(item):
         raise HTTPException(status_code=404)
     return item
@@ -66,12 +67,13 @@ def _item_key(item: str) -> str:
 
 def _detail_for(session, key: str):
     """The detail pane for one queue key: (kind, context)."""
-    if key == keys.TOKEN:
-        ctx = token_detail_context(session)
+    auth_ledger = keys.auth_ledger(key)
+    if auth_ledger is not None:
+        ctx = auth_detail_context(session, auth_ledger)
         if ctx is None:
             # The episode lifted while the pane was open.
             return "gone", {"outcome": _gone_outcome(session)}
-        return "token", ctx
+        return "auth", ctx
     prefix, item_id = key[0], int(key[1:])
     if prefix == "s":
         return "suggestion", review_context(session, item_id)
@@ -136,23 +138,22 @@ def _gone_outcome(session, removed_key: Optional[str] = None, message_id: Option
 def _settle(request, session, outcome: dict, removed_key: Optional[str]):
     """One action's response: the outcome pane plus the re-swapped queue for
     HTMX, or the no-JS redirect to the next waiting item."""
-    queue = items(session)
-    token = token_condition(session)
     redirect = None if _is_htmx(request) else _redirect_home(session, removed_key)
     if redirect is not None:
         return redirect
     return templates.TemplateResponse(
         request,
         "inbox/_outcome.html",
-        {
-            "request": request,
-            "d": {"outcome": outcome},
-            "queue": queue,
-            "token": token,
-            "queue_count": len(queue) + (1 if token else 0),
-            "queue_oob": True,
-        },
+        {"request": request, "d": {"outcome": outcome}, **_queue_context(session), "queue_oob": True},
     )
+
+
+def _queue_context(session) -> dict:
+    """The left pane's data: the waiting items, the pinned auth episode
+    rows (one per ledger whose episode stands), and the count of both."""
+    queue = items(session)
+    episodes = auth_conditions(session)
+    return {"queue": queue, "episodes": episodes, "queue_count": len(queue) + len(episodes)}
 
 
 def _row_for(session, key: str):
@@ -218,17 +219,16 @@ def _act(request: Request, key: str, action, outcome_fn, enqueue=None):
 
 @router.get("/")
 def home(request: Request, item: str | None = None):
-    # Selection: ?item=<key> wins; otherwise the newest waiting item, then the
-    # pinned token row. A key that left the list opens the gone panel.
+    # Selection: ?item=<key> wins; otherwise the newest waiting item, then
+    # the first pinned auth episode row. A key that left the list opens the
+    # gone panel.
     selected = _item_key(item) if item is not None else None
     with db_session() as session:
-        queue = items(session)
-        token = token_condition(session)
+        listed = _queue_context(session)
+        queue, episodes = listed["queue"], listed["episodes"]
         if selected is None:
-            selected = queue[0]["key"] if queue else (keys.TOKEN if token else None)
-        waiting = (selected == keys.TOKEN and token) or any(
-            q["key"] == selected for q in queue
-        )
+            selected = queue[0]["key"] if queue else (episodes[0]["key"] if episodes else None)
+        waiting = any(row["key"] == selected for row in queue + episodes)
         if selected is not None and not waiting:
             detail_kind = "gone"
             d = {
@@ -245,9 +245,7 @@ def home(request: Request, item: str | None = None):
         ctx = {
             "request": request,
             "nav_active": "home",
-            "queue": queue,
-            "queue_count": len(queue) + (1 if token else 0),
-            "token": token,
+            **listed,
             "selected": selected,
             "detail_kind": detail_kind,
             "d": d,
@@ -258,15 +256,11 @@ def home(request: Request, item: str | None = None):
 def _partial_context(request, session, key: str):
     """The detail-pane partial data for one row route: pane, queue, selection."""
     detail_kind, d = _detail_for(session, key)
-    queue = items(session)
-    token = token_condition(session)
     return {
         "request": request,
         "d": d,
         "detail_kind": detail_kind,
-        "queue": queue,
-        "token": token,
-        "queue_count": len(queue) + (1 if token else 0),
+        **_queue_context(session),
         "selected": key if detail_kind != "gone" else None,
         "queue_oob": True,
     }
@@ -278,7 +272,7 @@ _PARTIALS = {
     "write": "inbox/_detail_dead_letter.html",
     "parse": "inbox/_detail_dead_letter.html",
     "unparsed": "inbox/_detail_unparsed.html",
-    "token": "inbox/_detail_token.html",
+    "auth": "inbox/_detail_auth.html",
     "gone": "inbox/_outcome.html",
 }
 
@@ -328,10 +322,20 @@ def unparsed_detail(request: Request, message_id: int):
 
 @router.get("/token")
 def token_detail(request: Request):
-    if (redirect := _fragment_redirect(request, keys.TOKEN)) is not None:
+    # Securo's episode pane under its #19 route.
+    return auth_detail(request, ledger.SECURO)
+
+
+@router.get("/auth/{ledger_name}")
+def auth_detail(request: Request, ledger_name: str):
+    # One ledger's auth episode pane; an unknown ledger is a bad link.
+    if ledger_name not in ledger.LEDGERS:
+        raise HTTPException(status_code=404)
+    key = keys.auth_key(ledger_name)
+    if (redirect := _fragment_redirect(request, key)) is not None:
         return redirect
     with db_session() as session:
-        return _render_partial(request, session, keys.TOKEN)
+        return _render_partial(request, session, key)
 
 
 @router.post("/suggestions/{suggestion_id}/approve")
@@ -619,16 +623,12 @@ def dismiss_unparsed_route(
             if session.get(Message, message_id) is None:
                 raise HTTPException(status_code=404)
             jobs.dismiss_parse(session, message_id)
-            queue = items(session)
-            token = token_condition(session)
             return templates.TemplateResponse(
                 request,
                 "inbox/_suggestion_queue.html",
                 {
                     "request": request,
-                    "queue": queue,
-                    "token": token,
-                    "queue_count": len(queue) + (1 if token else 0),
+                    **_queue_context(session),
                     "selected": selected if keys.valid(selected) else None,
                 },
             )
@@ -650,33 +650,57 @@ def dismiss_unparsed_route(
     return _act(request, keys.unparsed_key(message_id), jobs.dismiss_parse, outcome)
 
 
+# The outcome words of Retry all per ledger: Securo keeps its #19 text.
+_RETRY_ALL_TEXT = {
+    ledger.SECURO: (
+        "jobs stopped by the token",
+        "Each job runs again with the current token. A job that still "
+        "sees 401 dead-letters again at once.",
+    ),
+    ledger.SURE: (
+        "jobs stopped by the Sure key",
+        "Each job runs again with the current Sure key. A job that Sure "
+        "still refuses dead-letters again at once.",
+    ),
+}
+
+
 @router.post("/token/retry-all")
 def retry_all_route(request: Request):
+    # Securo's Retry all under its #19 route.
+    return auth_retry_all_route(request, ledger.SECURO)
+
+
+@router.post("/auth/{ledger_name}/retry-all")
+def auth_retry_all_route(request: Request, ledger_name: str):
+    # Only a known ledger has an episode to retry.
+    if ledger_name not in ledger.LEDGERS:
+        raise HTTPException(status_code=404)
+
     enqueued: list = []
     with db_session() as session:
-        if token_episode.is_expired() is None:
+        if auth_episode.started(ledger_name) is None:
             # The episode lifted while the pane was open.
             outcome = _gone_outcome(session)
         else:
-            # Jobs owns the retry policy: every stopped job resets and the
-            # (kind, message_id) pairs worth enqueueing come back.
-            enqueued = jobs.retry_all(session)
+            # Jobs owns the retry policy: every job this ledger's episode
+            # stopped resets and the (kind, message_id) pairs come back.
+            enqueued = jobs.retry_all(session, ledger_name)
+            what, story = _RETRY_ALL_TEXT[ledger_name]
             outcome = _outcome(
                 session,
                 tone="ok",
                 icon="#i-retry",
-                headline=f"Retry queued · {len(enqueued)} jobs stopped by the token",
-                story=(
-                    "Each job runs again with the current token. A job that still "
-                    "sees 401 dead-letters again at once."
-                ),
+                headline=f"Retry queued · {len(enqueued)} {what}",
+                story=story,
             )
         response = _settle(request, session, outcome, None)
-    if enqueued:
-        # The jobs go on the queue only after the resets committed.
-        for kind, message_id in enqueued:
-            if kind == "write":
-                jobs.enqueue_write(message_id)
-            else:
-                jobs.enqueue_parse(message_id)
+
+    # The jobs go on the queue only after the resets committed; each write
+    # goes back to the ledger that refused it.
+    for kind, message_id in enqueued:
+        if kind == "write":
+            jobs.enqueue_write(message_id, ledger_name)
+        else:
+            jobs.enqueue_parse(message_id)
     return response
