@@ -8,7 +8,9 @@ the app_settings table and flipped here. The raw secret never reaches the templa
 keep scheme, host, path, and user name and mask only the password or token
 part (approved design). The provider status mirrors config.llm_providers():
 the first configured provider runs, there is no fallback on error, and no
-provider is ever called from this page.
+provider is ever called from this page. The Ledgers table is the one
+place the page reads a ledger: the cached picker lists for their sizes and,
+for Sure, the key's scope; an unconfigured ledger is never called.
 """
 
 import base64
@@ -24,9 +26,10 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.responses import RedirectResponse
 
-from app import config
+from app import config, ledger
 from app.db import db_session
 from app.pipeline import categorize, notify
+from app.sure import lists as sure_lists
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
@@ -236,6 +239,56 @@ def _kv_row(name: str, value: str, why: str, why_tone: str = "", secret: bool = 
     return {"name": name, "none": True}
 
 
+# Each ledger's two env vars, in the order the Settings rows list them.
+LEDGER_VARS = {
+    ledger.SECURO: ("SECURO_MCP_URL", "SECURO_MCP_TOKEN"),
+    ledger.SURE: ("SURE_API_URL", "SURE_API_KEY"),
+}
+
+
+def _ledger_table() -> list:
+    """One row per ledger for the Ledgers table (Settings variant C).
+
+    Keys come from the environment. List sizes come through the ledger
+    seam, so they are the cached picker lists; an unconfigured ledger is
+    never called. For Sure, the key's scope is read too: a read-only key is
+    flagged, because every Sure write would be refused with 403.
+    """
+    rows = []
+    for name in ledger.LEDGERS:
+        target = ledger.get(name)
+        url_var, key_var = LEDGER_VARS[name]
+        missing = [var for var in (url_var, key_var) if not os.environ.get(var, "")]
+        row = {
+            "name": name,
+            "label": target.label,
+            "has": not missing,
+            # Both set, one set (a broken half-config), or none (unset on purpose).
+            "missing": missing if len(missing) == 1 else [],
+            "key_label": "URL + token" if name == ledger.SECURO else "URL + key",
+            "accounts": None,
+            "categories": None,
+            "lists_ok": False,
+            "can_write": None,
+        }
+
+        # The list sizes, only for a ledger with both keys set.
+        if row["has"]:
+            accounts, acc_ok = target.accounts()
+            categories, cat_ok = target.categories()
+            row.update(
+                accounts=len(accounts),
+                categories=len(categories),
+                lists_ok=acc_ok and cat_ok,
+            )
+
+        # Sure's key scope: True read_write, False read-only, None unknown.
+        if name == ledger.SURE and row["has"]:
+            row["can_write"] = sure_lists.key_can_write()
+        rows.append(row)
+    return rows
+
+
 def build_view(
     test: Optional[str] = None,
     reason: Optional[str] = None,
@@ -288,22 +341,35 @@ def build_view(
         if test == "sent":
             summary += " · test sent"
         index.append(("notify", "Notifications", "ok", summary))
-    securo_missing = [
-        name
-        for name, value in (("SECURO_MCP_URL", mcp_url), ("SECURO_MCP_TOKEN", mcp_token))
-        if not value
-    ]
-    if securo_missing:
-        index.append(
-            ("securo", "Securo MCP", "bad", " · ".join(f"{n} not set" for n in securo_missing))
-        )
-    elif expiry and expiry["days"] < 0:
-        index.append(("securo", "Securo MCP", "bad", "token expired"))
-    elif expiry and expiry["days"] < TOKEN_WARN_DAYS:
+    # The Ledgers row replaces the Securo MCP row (Settings variant C). The
+    # worst finding wins: a broken config, then a read-only Sure key or an
+    # expired token, then amber warnings, then the plain key summary.
+    ledgers = _ledger_table()
+    by_name = {row["name"]: row for row in ledgers}
+    securo_row, sure_row = by_name[ledger.SECURO], by_name[ledger.SURE]
+    half_set = [var for row in ledgers for var in row["missing"]]
+    if not any(row["has"] for row in ledgers) and not half_set:
+        index.append(("ledgers", "Ledgers", "bad", "No ledger key set"))
+    elif half_set:
+        index.append(("ledgers", "Ledgers", "bad", " · ".join(f"{n} not set" for n in half_set)))
+    elif sure_row["can_write"] is False:
+        index.append(("ledgers", "Ledgers", "bad", "Sure key is read-only"))
+    elif securo_row["has"] and expiry and expiry["days"] < 0:
+        index.append(("ledgers", "Ledgers", "bad", "Securo token expired"))
+    elif securo_row["has"] and expiry and expiry["days"] < TOKEN_WARN_DAYS:
         when = "today" if expiry["days"] == 0 else f"in {expiry['days']} days"
-        index.append(("securo", "Securo MCP", "amb", f"token expires {when}"))
+        index.append(("ledgers", "Ledgers", "amb", f"Securo token expires {when}"))
+    elif any(row["has"] and not row["lists_ok"] for row in ledgers):
+        down = [row["label"] for row in ledgers if row["has"] and not row["lists_ok"]]
+        index.append(("ledgers", "Ledgers", "amb", f"{' and '.join(down)} lists unavailable"))
     else:
-        index.append(("securo", "Securo MCP", "ok", "URL and token set"))
+        keyed = [row["label"] for row in ledgers if row["has"]]
+        summary = (
+            "Securo and Sure keys set"
+            if len(keyed) == 2
+            else f"{keyed[0]} key set · {'Sure' if keyed[0] == 'Securo' else 'Securo'} not configured"
+        )
+        index.append(("ledgers", "Ledgers", "ok", summary))
     if not ingest_token:
         index.append(("ingest", "Ingest API", "bad", "INGEST_API_TOKEN not set"))
     else:
@@ -323,6 +389,8 @@ def build_view(
                 f"Postgres, Redis, queue {queue_value}" if queue_set else "Postgres, Redis, queue default",
             )
         )
+    # Ledgers lead the index, as they lead the page (variant C).
+    index.sort(key=lambda row: row[0] != "ledgers")
     index = [{"anchor": a, "name": n, "tone": t, "summary": s} for a, n, t, s in index]
 
     # The header badge: problems are red, a partly configured chain amber,
@@ -332,10 +400,13 @@ def build_view(
         problems.append("No LLM provider")
     if not targets:
         problems.append("notifications off")
-    if not mcp_url:
-        problems.append("Securo MCP URL missing")
-    if not mcp_token:
-        problems.append("Securo MCP token missing")
+    # Either ledger may be unset; a problem is no ledger at all, a ledger
+    # with only one of its two variables, or a Sure key that cannot write.
+    if not any(row["has"] for row in ledgers) and not half_set:
+        problems.append("no ledger key set")
+    problems.extend(f"{var} missing" for var in half_set)
+    if sure_row["can_write"] is False:
+        problems.append("Sure key is read-only")
     if not ingest_token:
         problems.append("ingest token missing")
     if not db_url:
@@ -382,8 +453,27 @@ def build_view(
     else:
         token_row = _kv_row("SECURO_MCP_TOKEN", mcp_token, "set", secret=True)
 
+    # The Sure rows: the URL masked like every URL, the key masked with its
+    # scope as the reason; a key that cannot write reads red.
+    sure_url = os.environ.get("SURE_API_URL", "")
+    sure_key = os.environ.get("SURE_API_KEY", "")
+    if not sure_key:
+        sure_key_row = _kv_row("SURE_API_KEY", "", "")
+    elif sure_row["can_write"] is True:
+        sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · read_write", secret=True)
+    elif sure_row["can_write"] is False:
+        sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · read-only", "bad", secret=True)
+    else:
+        sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · scope unknown", secret=True)
+    sure_rows = [
+        _kv_row("SURE_API_URL", "", "set", value_html=mask_url(sure_url) if sure_url else None),
+        sure_key_row,
+    ]
+
     return {
         "index": index,
+        "ledgers": ledgers,
+        "sure_read_only": sure_row["can_write"] is False,
         "header": header,
         "providers": cards,
         "llm_note": active is None,
@@ -405,6 +495,7 @@ def build_view(
             _kv_row("SECURO_MCP_URL", mcp_url, "set") if mcp_url else _kv_row("SECURO_MCP_URL", "", ""),
             token_row,
         ],
+        "sure_rows": sure_rows,
         "ingest_rows": [
             _kv_row("INGEST_API_TOKEN", ingest_token, "set", secret=True)
             if ingest_token

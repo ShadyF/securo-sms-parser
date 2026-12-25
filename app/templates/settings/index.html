@@ -27,6 +27,55 @@
     </div>
   </header>
   <div class="db">
+    <section id="ledgers">
+      <div class="sec"><h3>Ledgers</h3><span>Where parsed SMS are written · keys come from env vars</span></div>
+      {# Variant C: one row per ledger with its keys and list sizes. #}
+      <table class="ledgers">
+        <thead><tr><th>Ledger</th><th>Keys</th><th>Lists</th></tr></thead>
+        <tbody>
+          {% for row in ledgers %}
+          <tr class="{{ 'off' if not row.has }}" data-ledger="{{ row.name }}">
+            <td><b>{{ row.label }}</b></td>
+            <td>
+              {% if row.has and row.can_write is sameas false %}
+              <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>{{ row.key_label }} · read-only key</span>
+              {% elif row.has %}
+              <span class="badge ok">{{ row.key_label }}</span>
+              {% elif row.missing %}
+              <span class="badge bad">{{ row.missing[0] }} not set</span>
+              {% else %}
+              <span class="badge mut">not set</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if not row.has %}—
+              {% elif not row.lists_ok %}<span class="amb">lists unavailable</span>
+              {% else %}{{ row.accounts }} account{{ 's' if row.accounts != 1 }} · {{ row.categories }} categor{{ 'ies' if row.categories != 1 else 'y' }}
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if sure_read_only %}
+      <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>The Sure key is read-only.</strong>
+      <p>Sure refuses every write from a <code>read</code> key. Create a <code>read_write</code> key in Sure, set it as <code>SURE_API_KEY</code>, then restart.</p></div>
+      {% endif %}
+      <details class="ledger-vars"><summary>Environment variables</summary>
+        <ul class="kv">
+          {% for row in securo_rows + sure_rows %}
+          <li>
+            <span class="var">{{ row.name }}</span>
+            {% if row.none %}
+            <span class="val none">not set</span><span class="why">—</span>
+            {% else %}
+            <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+    </section>
     <section id="llm">
       <div class="sec"><h3>LLM providers</h3><span>First configured provider wins. Order is fixed by the spec.</span></div>
       {% if llm_note %}
@@ -109,21 +158,6 @@
       <ul class="ev" aria-label="Events and ntfy priority">
         <li><b>Suggestion waiting</b><em class="hi">HIGH</em></li><li><b>Dead letter</b><em class="hi">HIGH</em></li><li><b>Token expired</b><em class="hi">HIGH</em></li>
         <li><b>Unparsed SMS</b><em>normal</em></li><li><b>Format variation</b><em>normal</em></li></ul>
-    </section>
-    <section id="securo">
-      <div class="sec"><h3>Securo MCP</h3><span>Writes and the account and category lists</span></div>
-      <ul class="kv">
-        {% for row in securo_rows %}
-        <li>
-          <span class="var">{{ row.name }}</span>
-          {% if row.none %}
-          <span class="val none">not set</span><span class="why bad">missing</span>
-          {% else %}
-          <span class="val">{{ row.value }}</span><span class="why {{ row.why_tone }}">{{ row.why }}</span>
-          {% endif %}
-        </li>
-        {% endfor %}
-      </ul>
     </section>
     <section id="ingest">
       <div class="sec"><h3>Ingest API</h3><span>What Tasker posts to</span></div>

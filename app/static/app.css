@@ -443,6 +443,15 @@ input, textarea { font: inherit; color: inherit; }
 .kv .val .msk { color: var(--mut); letter-spacing: .08em; }
 .kv .val .i { color: var(--mut); margin-right: .35rem; }
 .kv .why { color: var(--mut); font-size: .75rem; text-align: right; white-space: nowrap; }
+/* Settings Ledgers table (variant C): one row per ledger; an unset ledger is muted. */
+.ledgers { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: .5rem; background: var(--pan); font-size: .8125rem; overflow: hidden; margin-bottom: .6rem; }
+.ledgers th { text-align: left; color: var(--mut); font-weight: 500; font-size: .75rem; padding: .45rem .8rem; border-bottom: 1px solid var(--line); }
+.ledgers td { padding: .55rem .8rem; }
+.ledgers tr + tr td { border-top: 1px solid var(--line); }
+.ledgers tr.off td { color: var(--mut); }
+.ledgers .amb { color: var(--amb); }
+.ledger-vars { margin-top: .6rem; font-size: .8125rem; color: var(--mut); }
+.ledger-vars summary { cursor: pointer; margin-bottom: .4rem; }
 .kv .why.bad { color: var(--bad); } .kv .why.amb { color: var(--amb); }
 
 /* Provider chain: ordered, because the order decides which provider runs. */

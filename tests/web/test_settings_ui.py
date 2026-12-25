@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 
 import app.config as app_config
 import app.db as app_db
+import app.ledger as app_ledger
+import app.sure.lists as sure_lists_module
 import app.pipeline.notify as notify_module
 import app.web.settings as settings_ui_module
 from app.main import app
@@ -30,6 +32,8 @@ ENV = {
     "REDIS_URL": "redis://redis.example.internal:6379/0",
     "INGEST_API_TOKEN": "ingest-synthetic-token",
     "SECURO_MCP_URL": "https://securo.example.internal/mcp",
+    "SURE_API_URL": "https://sure.example.internal",
+    "SURE_API_KEY": "sure-key-synthetic",
     "LLM_OPENROUTER_API_KEY": "or-key-synthetic",
     "LLM_OPENROUTER_MODEL": "example/model-large",
     "LLM_OPENROUTER_THINKING": "high",
@@ -46,6 +50,7 @@ SECRET_VALUES = [
     "or-key-synthetic",
     "oa-key-synthetic",
     "ntfy-token-synthetic",
+    "sure-key-synthetic",
 ]
 
 
@@ -66,7 +71,7 @@ def _env(monkeypatch):
     # A clean, fully synthetic configuration; each test overrides what it needs.
     for name in [
         "DATABASE_URL", "REDIS_URL", "QUEUE", "INGEST_API_TOKEN",
-        "SECURO_MCP_URL", "SECURO_MCP_TOKEN",
+        "SECURO_MCP_URL", "SECURO_MCP_TOKEN", "SURE_API_URL", "SURE_API_KEY",
         "LLM_OPENROUTER_API_KEY", "LLM_OPENROUTER_MODEL", "LLM_OPENROUTER_THINKING",
         "LLM_OPENAI_BASE_URL", "LLM_OPENAI_API_KEY", "LLM_OPENAI_MODEL",
         "LLM_OPENAI_THINKING",
@@ -79,6 +84,56 @@ def _env(monkeypatch):
     # The synthetic DATABASE_URL points nowhere: the switch reads as on
     # unless a test opts into the real database.
     monkeypatch.setattr(settings_ui_module, "read_switch", lambda: True)
+
+
+class FakeLedger:
+    """A ledger answering canned picker lists; no network at all."""
+
+    def __init__(self, name, label, state):
+        self.label = label
+        self._name = name
+        self._state = state
+
+    def accounts(self):
+        self._state["listed"].append(self._name)
+        return self._state[self._name]["accounts"]
+
+    def categories(self):
+        self._state["listed"].append(self._name)
+        return self._state[self._name]["categories"]
+
+
+@pytest.fixture(autouse=True)
+def ledgers(monkeypatch):
+    """Both ledgers answer synthetic lists, and Sure's key is read_write.
+
+    Tests edit the returned dict: lists[ledger][kind] = (items, available),
+    and "can_write" for the Sure key's scope. A ledger with its keys unset
+    is never asked: the page checks the env first.
+    """
+    state = {
+        "securo": {
+            "accounts": ([{"id": "a1", "name": "Test Card"}, {"id": "a2", "name": "Test Wallet"}], True),
+            "categories": ([{"id": "c1", "name": "Groceries"}], True),
+        },
+        "sure": {
+            "accounts": ([{"id": "s1", "name": "Test Checking"}], True),
+            "categories": ([{"id": "k1", "name": "Groceries"}, {"id": "k2", "name": "Rent"}], True),
+        },
+        "can_write": True,
+        "listed": [],
+    }
+
+    def factory(name, label):
+        def build():
+            return FakeLedger(name, label, state)
+
+        return build
+
+    monkeypatch.setitem(app_ledger._registry, "securo", factory("securo", "Securo"))
+    monkeypatch.setitem(app_ledger._registry, "sure", factory("sure", "Sure"))
+    monkeypatch.setattr(sure_lists_module, "key_can_write", lambda: state["can_write"])
+    return state
 
 
 # --- the apprise stub: records the send, answers with per-service results ---
@@ -269,34 +324,122 @@ def test_token_expiry_shown_when_fresh(client_text, monkeypatch):
     text = client_text("/settings")
     assert "expires" in text and "in 30 days" in text
     # Far from expiry: no amber warning.
-    assert "class=\"why amb\"" not in text.split('id="securo"')[1].split("</section>")[0]
+    assert "class=\"why amb\"" not in text.split('id="ledgers"')[1].split("</section>")[0]
 
 
 def test_token_expiry_amber_under_14_days(client_text, monkeypatch):
     monkeypatch.setenv("SECURO_MCP_TOKEN", fake_jwt(6))
     text = client_text("/settings")
-    section = text.split('id="securo"')[1].split("</section>")[0]
+    section = text.split('id="ledgers"')[1].split("</section>")[0]
     assert "in 5 days" in section
     assert "why amb" in section
     # The index row reflects the amber warning too.
-    assert "token expires in 5 days" in text
+    assert "Securo token expires in 5 days" in text
 
 
 def test_token_expiry_handles_non_jwt_and_missing_exp(client_text, monkeypatch):
     monkeypatch.setenv("SECURO_MCP_TOKEN", "not-a-jwt")
     text = client_text("/settings")
-    assert "expires" not in text.split('id="securo"')[1].split("</section>")[0]
+    assert "expires" not in text.split('id="ledgers"')[1].split("</section>")[0]
     monkeypatch.setenv("SECURO_MCP_TOKEN", fake_jwt(extra_claims={"sub": "x"}))
     text = client_text("/settings")
     assert "set · JWT" in text
-    assert "expires" not in text.split('id="securo"')[1].split("</section>")[0]
+    assert "expires" not in text.split('id="ledgers"')[1].split("</section>")[0]
 
 
 def test_expired_token_reads_expired(client_text, monkeypatch):
     monkeypatch.setenv("SECURO_MCP_TOKEN", fake_jwt(-2))
     text = client_text("/settings")
-    section = text.split('id="securo"')[1].split("</section>")[0]
+    section = text.split('id="ledgers"')[1].split("</section>")[0]
     assert "expired 2 days ago" in section
+
+
+# --- the Ledgers table (variant C) ---
+
+
+def ledger_row(text, name):
+    # One table row of the Ledgers section, by its data-ledger key.
+    section = text.split('id="ledgers"')[1].split("</section>")[0]
+    return section.split(f'data-ledger="{name}"')[1].split("</tr>")[0]
+
+
+def test_ledgers_table_shows_keys_and_list_sizes(client_text):
+    text = client_text("/settings")
+    securo, sure = ledger_row(text, "securo"), ledger_row(text, "sure")
+
+    assert "URL + token" in securo and "2 accounts · 1 category" in securo
+    assert "URL + key" in sure and "1 account · 2 categories" in sure
+    assert "read-only" not in sure
+    # The Ledgers row replaces the Securo MCP row in the index.
+    assert "Securo and Sure keys set" in text
+    assert "Securo MCP" not in text
+    assert "set · read_write" in text
+
+
+def test_read_only_sure_key_is_flagged(client_text, ledgers):
+    ledgers["can_write"] = False
+    text = client_text("/settings")
+
+    assert "read-only key" in ledger_row(text, "sure")
+    assert "The Sure key is read-only." in text
+    assert "set · read-only" in text
+    assert "Sure key is read-only" in text.split("</ul>")[0]  # the index row
+    assert "1 problem" in text
+
+
+def test_unknown_sure_scope_is_not_flagged(client_text, ledgers):
+    ledgers["can_write"] = None
+    text = client_text("/settings")
+
+    section = text.split('id="ledgers"')[1].split("</section>")[0]
+    assert "read-only" not in section
+    assert "set · scope unknown" in section
+
+
+def test_unavailable_lists_are_amber_not_zero(client_text, ledgers):
+    ledgers["sure"]["accounts"] = ([], False)
+    text = client_text("/settings")
+
+    assert "lists unavailable" in ledger_row(text, "sure")
+    assert "Sure lists unavailable" in text
+
+
+@pytest.mark.parametrize(
+    "unset, keyed",
+    [
+        (("SURE_API_URL", "SURE_API_KEY"), "securo"),
+        (("SECURO_MCP_URL", "SECURO_MCP_TOKEN"), "sure"),
+    ],
+)
+def test_one_ledger_unset_is_not_a_problem(client_text, ledgers, monkeypatch, unset, keyed):
+    for name in unset:
+        monkeypatch.delenv(name)
+    text = client_text("/settings")
+    other = "sure" if keyed == "securo" else "securo"
+
+    # The unset ledger reads "not set" and is never asked for its lists.
+    assert "not set" in ledger_row(text, other)
+    assert "—" in ledger_row(text, other)
+    assert "problem" not in text.split('class="meta"')[1].split("</div>")[0]
+    assert other not in ledgers["listed"] and keyed in ledgers["listed"]
+    assert "key set · " in text and "not configured" in text
+
+
+def test_no_ledger_at_all_is_a_problem(client_text, monkeypatch):
+    for name in ("SECURO_MCP_URL", "SECURO_MCP_TOKEN", "SURE_API_URL", "SURE_API_KEY"):
+        monkeypatch.delenv(name)
+    text = client_text("/settings")
+
+    assert "No ledger key set" in text
+    assert "no ledger key set" in text
+
+
+def test_a_half_set_ledger_names_its_missing_variable(client_text, monkeypatch):
+    monkeypatch.delenv("SURE_API_KEY")
+    text = client_text("/settings")
+
+    assert "SURE_API_KEY not set" in ledger_row(text, "sure")
+    assert "SURE_API_KEY missing" in text
 
 
 # --- the notification test ---
