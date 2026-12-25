@@ -84,7 +84,9 @@ def refuse(session, message_id: int, ledger_name: str, label: str) -> Optional[i
     its row. A row stands while another refusal of the rule waits (dead),
     or while one is back on the queue from Retry all or the save offer
     (pending, still carrying the refusal text): a new SMS in that window
-    joins it too. A write whose rule was deleted opens no row.
+    joins it too. A write whose rule was deleted opens no row. A reset
+    write that never runs (its enqueue failed) keeps the row standing for
+    the notification; the owner retries it from the SMS list.
     """
     # The write and the rule its parse names, the rule under lock.
     write = (

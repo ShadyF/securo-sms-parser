@@ -169,7 +169,9 @@ def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SE
     """Give a dead-lettered write a fresh attempt budget (owner decision).
 
     The prior error stays as the marker that keeps the adopt check on: the
-    failed attempts may have reached the ledger. False when there is no dead
+    failed attempts may have reached the ledger. A no-account refusal also
+    reads it: a pending write that still carries the refusal text keeps its
+    rule's Inbox row standing (no_account.refuse). False when there is no dead
     write to reset (stale tab, or already retried).
     """
     write = _ledger_write(session, message_id, ledger_name)

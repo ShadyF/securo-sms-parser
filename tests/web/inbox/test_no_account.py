@@ -310,6 +310,7 @@ def test_two_refusals_that_race_for_a_new_row_open_it_once(db_session, ledgers, 
     # The first refusal holds the rule's lock while the second one starts.
     first_session = Session(bind=get_engine())
     opened = {}
+    worker = None
     try:
         opened["first"] = no_account.refuse(first_session, message_ids[0], SURE, "Sure")
 
@@ -326,7 +327,10 @@ def test_two_refusals_that_race_for_a_new_row_open_it_once(db_session, ledgers, 
         first_session.commit()
         worker.join(timeout=10)
     finally:
+        # Never leave the second thread running past the test.
         first_session.close()
+        if worker is not None:
+            worker.join(timeout=10)
     assert opened == {"first": rule.id, "second": None}
 
 
