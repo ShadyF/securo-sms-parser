@@ -9,7 +9,7 @@
   {%- else %}
   <p>{% if sender %}New rule for <b>{{ sender }}</b>{% else %}New rule{% endif %} · joins at position {{ join_position }}
     {%- if error %} · fix the regex to save
-    {%- elif not save_ok and matched and not account %} · <span class="w">pick a Securo account to save</span>
+    {%- elif not save_ok and matched and not account %} · <span class="w">pick an account to save</span>
     {%- elif not save_ok %} · <span class="w">the regex does not match the pasted SMS</span>{% endif %}</p>
   {%- endif %}
   {%- if body_present or regex_present %}

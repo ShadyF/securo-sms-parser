@@ -28,9 +28,9 @@ Reply with one JSON object and nothing else. Fields:
 - date: "YYYY-MM-DD"; use the receive date when the message carries no date.
 - payee: the counterparty name, or null.
 - notes: extra detail, or null.
-- category: the name from the provided Securo categories that best fits, or null when none fits.
+- category: the name from the provided categories that best fits, or null when none fits.
 - proposed_category: a name for a new category when category is null, otherwise null.
-- account: the name from the provided Securo accounts when one clearly fits, otherwise null.
+- account: the name from the provided accounts when one clearly fits, otherwise null.
 - proposed_regex: a Python regex matching this message's shape, using the named groups description, amount, currency, day, month, year, payee (a two-digit year YY means 2000+YY), in the same style as the existing rules shown above."""
 
 
@@ -39,10 +39,17 @@ class LlmError(Exception):
 
 
 def build_messages(
-    message, rules, categories: list, accounts: list, feedback: Optional[str] = None
+    message,
+    rules,
+    categories: list,
+    accounts: list,
+    feedback: Optional[str] = None,
+    ledger_label: str = "Securo",
 ) -> list:
-    """The prompt payload: the SMS, the sender's rules, and Securo's lists.
+    """The prompt payload: the SMS, the sender's rules, and one ledger's lists.
 
+    The lists are the active ledger's only (spec §7, #29): the LLM picks an
+    account from that ledger, and ``ledger_label`` names it in the prompt.
     ``feedback`` tells a repeated ask why the last proposal failed.
     """
     rule_lines = [f"{rule.regex} | {rule.type}" for rule in rules] or ["(none)"]
@@ -56,8 +63,8 @@ def build_messages(
         f"SMS sender: {message.sender}\n"
         f"SMS body: {message.body}\n"
         f"Existing rules for this sender (regex | type):\n" + "\n".join(rule_lines) + "\n"
-        f"Securo categories: {', '.join(category_names) or '(none)'}\n"
-        f"Securo accounts: {', '.join(account_names) or '(none)'}"
+        f"{ledger_label} categories: {', '.join(category_names) or '(none)'}\n"
+        f"{ledger_label} accounts: {', '.join(account_names) or '(none)'}"
     )
     # A repeated ask carries the failed proposal so the LLM corrects it.
     if feedback:
@@ -176,7 +183,8 @@ def normalize_answer(answer: dict, accounts: list, categories: list) -> dict:
     Pure: no provider, no database. The kind/verdict whitelists blank what is
     not a known value; a refund amount is flipped so a positive answer cannot
     produce a positive write (#15); account and category names map to the
-    live Securo ids (None / "" when the name is not in the list).
+    live ids of the ledger whose lists were passed (None / "" when the name
+    is not in the list).
     """
     kind = answer.get("kind")
     if kind not in KINDS:
@@ -211,7 +219,7 @@ def normalize_answer(answer: dict, accounts: list, categories: list) -> dict:
         "account_id": next(
             (a["id"] for a in accounts if a.get("name") == account), None
         ),
-        # The category name stays only when it names a live Securo category.
+        # The category name stays only when it names a live category of the list.
         "category": category if category in category_names else "",
         # One empty value for both ids: None means no id (#11 decision).
         "category_id": next(

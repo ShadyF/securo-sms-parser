@@ -367,15 +367,18 @@ def approve_route(
             raise HTTPException(status_code=404)
         d = review_context(session, suggestion_id, form=form)
         try:
-            # Stale picks must not save, like the rules page checks.
+            # Stale picks must not save, like the rules page checks. The
+            # picks are checked against the active ledger's list the pane
+            # showed, and the rule takes them for that same ledger.
+            label = d["ledger_label"]
             if account_id and ledger.stale_pick(
                 d["accounts"], d["acc_ok"], account_id
             ):
-                raise RuleError("Securo account is required.")
+                raise RuleError(f"{label} account is required.")
             if to_account_id and ledger.stale_pick(
                 d["accounts"], d["acc_ok"], to_account_id
             ):
-                raise RuleError("Destination account no longer exists in Securo's list.")
+                raise RuleError(f"Destination account no longer exists in {label}'s list.")
             result = approve_suggestion(
                 session,
                 suggestion_id,
@@ -383,6 +386,7 @@ def approve_route(
                 regex=regex,
                 rule_type=rule_type,
                 to_account_id=to_account_id,
+                ledger_name=d["ledger"],
             )
         except RuleError as exc:
             d.update(error=str(exc), hint=exc.hint)
@@ -481,7 +485,8 @@ def ask_again_route(
             reason = "the owner asked for a different regex"
         feedback = llm.regex_feedback(regex, reason)
 
-        # Ask the first provider with the same inputs the pipeline used.
+        # Ask the first provider with the same inputs the pipeline used:
+        # the active ledger's lists, as the pane shows them.
         parse = session.get(LlmParse, suggestion.parse_id)
         message = session.get(Message, parse.message_id)
         rules = session.query(Rule).filter(Rule.sender == message.sender).all()
@@ -489,7 +494,12 @@ def ask_again_route(
             content = llm.chat(
                 providers[0],
                 llm.build_messages(
-                    message, rules, ledger.get(ledger.SECURO).categories()[0], d["accounts"], feedback
+                    message,
+                    rules,
+                    ledger.get(d["ledger"]).categories()[0],
+                    d["accounts"],
+                    feedback,
+                    ledger_label=d["ledger_label"],
                 ),
             )
             proposed = llm.parse_answer(content).get("proposed_regex")

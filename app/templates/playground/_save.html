@@ -13,7 +13,7 @@
   {% endif %}
   <input type="hidden" name="llm_kind" value="{{ llm_kind_value }}">
   <div class="pg-save-f">
-    <label class="fld"><span>Securo account</span>
+    <label class="fld"><span>{{ ledger_label }} account</span>
       {% if acc_ok %}
       <select class="inp" id="pg-account" name="account_id">
         {# No silent default: a wrong account would send real transactions
@@ -28,7 +28,7 @@
       <select class="inp" disabled></select>
       <div class="verr" role="alert">
         <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
-        <strong>Securo accounts could not be loaded.</strong>
+        <strong>{{ ledger_label }} accounts could not be loaded.</strong>
         <p>Retry.</p>
       </div>
       {% endif %}

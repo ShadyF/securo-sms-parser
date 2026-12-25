@@ -9,15 +9,15 @@
       <svg class="i" aria-hidden="true"><use href="{{ '#i-check' if done.status == 'approved' else '#i-x' }}"/></svg>{{ done.headline }}</h3>
     <p>{{ done.story }}</p>
     {% if done.rerun_extra %}
-    <p>{{ done.rerun_extra }} other {{ 'message' if done.rerun_extra == 1 else 'messages' }} from this sender matched the new rule and re-ran to Securo too.</p>
+    <p>{{ done.rerun_extra }} other {{ 'message' if done.rerun_extra == 1 else 'messages' }} from this sender matched the new rule and re-ran to {{ done.ledger_label }} too.</p>
     {% endif %}
     <dl class="tpl">
       <div><dt>Message</dt><dd><span class="st {{ 'ok' if done.message_status == 'written' else 'amb' }}">{{ done.message_status }}</span></dd></div>
-      <div><dt>Securo delivery</dt><dd><span class="st {{ done.delivery_tone }}">{{ done.delivery }}</span></dd></div>
+      <div><dt>{{ done.ledger_label }} delivery</dt><dd><span class="st {{ done.delivery_tone }}">{{ done.delivery }}</span></dd></div>
       <div><dt>Account</dt><dd>{{ done.account_name }}</dd></div>
     </dl>
     {% if done.status == 'approved' %}
-    <p>The message turns written when Securo confirms. A failed write retries, then dead-letters like any other write.</p>
+    <p>The message turns written when {{ done.ledger_label }} confirms. A failed write retries, then dead-letters like any other write.</p>
     {% elif done.status == 'rejected' %}
     <p>To parse messages like this one, add a rule by hand on the SMS rules page.</p>
     {% endif %}
@@ -48,9 +48,9 @@
     <div class="db">
       {# Receipt first (approved design): what approval writes, with the
          account, type and transfer picks inside the same card. #}
-      <section class="rcpt" aria-label="Approval writes this to Securo">
+      <section class="rcpt" aria-label="Approval writes this to {{ d.ledger_label }}">
         <div>
-          <p class="rcpt-lbl">Approving writes this to Securo</p>
+          <p class="rcpt-lbl">Approving writes this to {{ d.ledger_label }}</p>
           {% if d.write_preview %}
           {% set wp = d.write_preview %}
           <p class="rcpt-amt amt">{{ '−' if d.type_value == 'outflow' else '+' }} {{ wp.amount }}</p>
@@ -61,7 +61,7 @@
           {% endif %}
         </div>
         <div class="rcpt-picks">
-          <label class="fld"><span>Securo account <span class="req">*</span></span>
+          <label class="fld"><span>{{ d.ledger_label }} account <span class="req">*</span></span>
             {% if d.acc_ok %}
             <select class="inp" name="account_id" required>
               <option value="" {% if not d.account_value %}selected{% endif %}>Choose an account…</option>
@@ -86,6 +86,8 @@
             </div>
           </div>
           {{ transfer_field(d.accounts, d.acc_ok, d.to_value) }}
+          {# The rule gets the active ledger's account only (spec §7). #}
+          <p class="hint">Other ledgers stay "no account"; set them in the rule editor.</p>
         </div>
       </section>
 
@@ -134,7 +136,7 @@
           </div>
           {% endif %}
           {% if d.groups %}
-          <ul class="groups" aria-label="Named groups and the Securo fields they fill">
+          <ul class="groups" aria-label="Named groups and the {{ d.ledger_label }} fields they fill">
             {% for names, target in d.groups %}
             <li>{% for n in names %}<b>{{ n }}</b> {% endfor %} → {{ target }}</li>
             {% endfor %}
@@ -148,7 +150,7 @@
       </div>
     </div>
     <footer class="bar">
-      <p>{{ approval_bar(d.valid, d.acc_ok, d.account_value) }}</p>
+      <p>{{ approval_bar(d.valid, d.acc_ok, d.account_value, d.ledger_label) }}</p>
       {# Reject must work without a pick (decision #5): formnovalidate lets it
          past the account select's required rule. #}
       <button class="btn rej" type="submit" formaction="/suggestions/{{ d.id }}/reject" formnovalidate><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Reject</button>

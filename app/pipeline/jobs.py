@@ -319,7 +319,7 @@ def parse_message(message_id: int) -> None:
         if transaction is None:
             # No rule matched: the LLM fallback parses it (#15). The fallback
             # never writes to a ledger; it stores a suggestion for approval.
-            _llm_fallback(session, message, rules)
+            _llm_fallback(session, message, rules, target)
             return
 
         # The SMS gets its own category (#21): that ledger's payee memory,
@@ -337,11 +337,13 @@ def parse_message(message_id: int) -> None:
     enqueue_write(message_id, target)
 
 
-def _llm_fallback(session, message, rules) -> None:
+def _llm_fallback(session, message, rules, target: str = ledger.SECURO) -> None:
     """Rule miss: parse through the LLM chain and store a pending suggestion.
 
-    Inputs per spec #11: the SMS body, the sender's existing rules, and
-    Securo's category list (fetched via MCP). The first configured provider
+    Inputs per spec #11: the SMS body, the sender's existing rules, and the
+    active ledger's (``target``) category and account lists, read live. Only
+    that ledger's lists reach the prompt, so a suggested account is always
+    one of its accounts (spec §7, #29). The first configured provider
     wins; unconfigured ones are skipped by config.llm_providers(). Failures
     retry three times, then dead-letter like a write job (#13 pattern); the
     dead-letter and token-expired notifications fire here (#19).
@@ -384,9 +386,13 @@ def _llm_fallback(session, message, rules) -> None:
 
     try:
         provider = providers[0]
-        # Securo's category and account lists feed the LLM prompt (#11 spec).
-        categories, accounts = ledger.get(ledger.SECURO).reference_lists()
-        messages = llm.build_messages(message, rules, categories, accounts)
+        # The active ledger's category and account lists feed the LLM prompt
+        # (spec §7); the other ledger's lists are never fetched.
+        source = ledger.get(target)
+        categories, accounts = source.reference_lists()
+        messages = llm.build_messages(
+            message, rules, categories, accounts, ledger_label=source.label
+        )
         result = llm.parse_answer(llm.chat(provider, messages))
         # The answer becomes suggestion fields through the shared normalizer.
         # It runs inside the try so a failure is a recorded failure below,
@@ -451,7 +457,7 @@ def _llm_fallback(session, message, rules) -> None:
         # A regex that misses its own SMS gets one corrected ask before the
         # owner sees it, so the suggestion pane rarely opens on a dead end.
         proposed_regex = _self_checked_regex(
-            provider, message, rules, categories, accounts, fields
+            provider, message, rules, categories, accounts, fields, source.label
         )
 
         # The pending suggestion waits for approval; nothing is written yet.
@@ -487,7 +493,9 @@ def _regex_failure(regex: str, kind: Optional[str], message) -> Optional[str]:
     return evaluation.reason
 
 
-def _self_checked_regex(provider, message, rules, categories, accounts, fields) -> str:
+def _self_checked_regex(
+    provider, message, rules, categories, accounts, fields, ledger_label: str = "Securo"
+) -> str:
     """The proposed regex, re-asked once with feedback when it misses its SMS.
 
     The retry is best effort: a failed call or a retry that still misses keeps
@@ -502,7 +510,12 @@ def _self_checked_regex(provider, message, rules, categories, accounts, fields) 
     try:
         feedback = llm.regex_feedback(regex, reason)
         answer = llm.parse_answer(
-            llm.chat(provider, llm.build_messages(message, rules, categories, accounts, feedback))
+            llm.chat(
+                provider,
+                llm.build_messages(
+                    message, rules, categories, accounts, feedback, ledger_label
+                ),
+            )
         )
     except llm.LlmError:
         return regex

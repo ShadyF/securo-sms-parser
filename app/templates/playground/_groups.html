@@ -1,7 +1,7 @@
 {# The named-group line under the regex field. The live-test response swaps
    it out of band so it tracks every edit. #}
 {% macro groups(items, oob="") -%}
-<ul class="groups" id="pg-groups"{{ oob | safe }} aria-label="Named groups and the Securo fields they fill">
+<ul class="groups" id="pg-groups"{{ oob | safe }} aria-label="Named groups and the transaction fields they fill">
   {%- for names, target in items %}
   <li>{% for n in names %}<b>{{ n }}</b> {% endfor %} → {{ target }}</li>
   {%- endfor %}

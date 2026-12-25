@@ -1,0 +1,345 @@
+"""LLM suggestions from the active ledger (#43, spec §7, decision #29).
+
+The LLM sees only the active ledger's account and category lists, and
+approving a suggestion (or saving a playground rule) fills that ledger's
+account while the other ledger stays "no account". Both ledgers are
+in-process stubs swapped into app.ledger's registry; a stub records every
+list read, so a read of the wrong ledger shows up. Synthetic accounts,
+categories and SMS only; the repo is public.
+"""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.config
+import app.ledger
+import app.main as main_module
+import app.pipeline.jobs as jobs
+import app.pipeline.notify
+import app.web.inbox.routes as routes
+from app.models import LlmParse, Message, Rule, Suggestion
+from app.pipeline import approval
+from app.rules.admin import RuleError
+
+PROVIDER = {"name": "stub", "base_url": "http://stub", "model": "m", "api_key": "k"}
+SENDER = "SYNTH-BANK"
+BODY = "Card 1234 charged 500.00 USD at CAFE on 15-06-26"
+REGEX = (
+    r"charged (?P<amount>[\d.]+) (?P<currency>\w{3}) at (?P<payee>.+) "
+    r"on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
+)
+
+
+class StubLedger:
+    """One ledger's fixed lists; records which lists were read."""
+
+    def __init__(self, name, label, prefix):
+        self.name = name
+        self.label = label
+        self.account_list = [
+            {"id": f"{prefix}-acct-1", "name": f"{label} Everyday"},
+            {"id": f"{prefix}-acct-2", "name": f"{label} Savings"},
+        ]
+        self.category_list = [{"id": f"{prefix}-cat-1", "name": f"{label} Dining"}]
+        self.reads = []
+        self.lists_error = None
+
+    def accounts(self):
+        self.reads.append("accounts")
+        return self.account_list, True
+
+    def categories(self):
+        self.reads.append("categories")
+        return self.category_list, True
+
+    def reference_lists(self):
+        self.reads.append("reference_lists")
+        if self.lists_error is not None:
+            raise self.lists_error
+        return self.category_list, self.account_list
+
+    def transfer_category_id(self, categories):
+        return None
+
+    def write(self, transaction, message_id, check_existing, claimed):
+        raise AssertionError("suggestions never write")
+
+
+@pytest.fixture
+def ledgers(monkeypatch):
+    """Both ledgers stubbed; no real endpoint is configured."""
+    for name in ("SECURO_MCP_URL", "SECURO_MCP_TOKEN", "SURE_API_URL", "SURE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    # One stub per ledger key, the same instance for every lookup.
+    stubs = {
+        app.ledger.SECURO: StubLedger(app.ledger.SECURO, "Securo", "securo"),
+        app.ledger.SURE: StubLedger(app.ledger.SURE, "Sure", "sure"),
+    }
+    for key, stub in stubs.items():
+        monkeypatch.setitem(app.ledger._registry, key, lambda stub=stub: stub)
+
+    # The suggestion notifications stay in-process.
+    monkeypatch.setattr(app.pipeline.notify, "push", lambda *args, **kwargs: None)
+    return stubs
+
+
+def keys(monkeypatch, *, securo: bool, sure: bool):
+    """Pretend these ledgers have their keys set."""
+    monkeypatch.setattr(app.config, "securo_configured", lambda: securo)
+    monkeypatch.setattr(app.config, "sure_configured", lambda: sure)
+
+
+def answer(account: str) -> str:
+    """A provider answer naming ``account`` from the prompt's list."""
+    return json.dumps(
+        {
+            "verdict": "format_variation",
+            "kind": "outflow",
+            "amount": 500.0,
+            "currency": "USD",
+            "date": "2026-06-15",
+            "payee": "CAFE",
+            "category": None,
+            "proposed_category": None,
+            "account": account,
+            "proposed_regex": REGEX,
+        }
+    )
+
+
+@pytest.fixture
+def prompts(monkeypatch):
+    """Capture each prompt the parse job sends; answer from ``replies``."""
+    sent = []
+    replies = []
+    monkeypatch.setattr(jobs.config, "llm_providers", lambda: [PROVIDER])
+
+    def chat(provider, messages):
+        sent.append(messages[-1]["content"])
+        return replies.pop(0) if replies else answer("")
+
+    monkeypatch.setattr(jobs.llm, "chat", chat)
+    return sent, replies
+
+
+def unmatched(session) -> int:
+    """An accepted SMS no rule matches, bound for the LLM fallback."""
+    message = Message(sender=SENDER, body=BODY, status="accepted")
+    session.add(message)
+    session.commit()
+    return message.id
+
+
+# The LLM sees only the active ledger's account list.
+
+
+def test_sure_active_prompt_carries_only_sure_lists(db_session, ledgers, prompts, monkeypatch):
+    keys(monkeypatch, securo=True, sure=True)
+    db_session.add(app.models.AppSetting(key=app.ledger.ACTIVE_LEDGER_KEY, value="sure"))
+    db_session.commit()
+    sent, replies = prompts
+    replies.append(answer("Sure Savings"))
+
+    jobs.parse_message(unmatched(db_session))
+
+    # The prompt names Sure's lists and nothing from Securo's.
+    [prompt] = sent
+    assert "Sure accounts: Sure Everyday, Sure Savings" in prompt
+    assert "Sure categories: Sure Dining" in prompt
+    assert "Securo" not in prompt
+    assert ledgers[app.ledger.SECURO].reads == []
+
+    # The suggestion proposes the Sure account the LLM named.
+    suggestion = db_session.query(Suggestion).one()
+    assert suggestion.suggested_account_id == "sure-acct-2"
+
+
+def test_securo_active_prompt_never_reads_sure(db_session, ledgers, prompts, monkeypatch):
+    keys(monkeypatch, securo=True, sure=True)
+    sent, replies = prompts
+    replies.append(answer("Securo Everyday"))
+
+    jobs.parse_message(unmatched(db_session))
+
+    [prompt] = sent
+    assert "Securo accounts: Securo Everyday, Securo Savings" in prompt
+    assert "Sure" not in prompt
+    assert ledgers[app.ledger.SURE].reads == []
+    assert db_session.query(Suggestion).one().suggested_account_id == "securo-acct-1"
+
+
+def test_other_ledger_account_name_is_not_suggested(db_session, ledgers, prompts, monkeypatch):
+    # An answer naming the inactive ledger's account maps to no id.
+    keys(monkeypatch, securo=False, sure=True)
+    _sent, replies = prompts
+    replies.append(answer("Securo Everyday"))
+
+    jobs.parse_message(unmatched(db_session))
+
+    assert db_session.query(Suggestion).one().suggested_account_id is None
+
+
+# Approving fills the active ledger's account; the other stays "no account".
+
+
+def seed_suggestion(session, account=None) -> int:
+    """One pending suggestion with its message and parse row."""
+    message = Message(sender=SENDER, body=BODY, status="suggestion")
+    session.add(message)
+    session.flush()
+    parse = LlmParse(message_id=message.id, provider="stub", parsed={"proposed_regex": REGEX})
+    session.add(parse)
+    session.flush()
+    suggestion = Suggestion(
+        parse_id=parse.id,
+        proposed_regex=REGEX,
+        suggested_account_id=account,
+        suggested_type="outflow",
+        suggested_category="",
+        verdict="format_variation",
+        status="pending",
+    )
+    session.add(suggestion)
+    session.commit()
+    return suggestion.id
+
+
+def test_approval_on_sure_only_install_fills_sure(db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session, "sure-acct-1")
+
+    result = approval.approve_suggestion(
+        db_session, suggestion_id, account_id="sure-acct-1", regex=REGEX, rule_type="outflow"
+    )
+
+    rule = db_session.query(Rule).one()
+    assert (rule.sure_account_id, rule.sure_to_account_id) == ("sure-acct-1", None)
+    assert (rule.securo_account_id, rule.securo_to_account_id) == (None, None)
+    assert rule.is_transfer is False
+    assert result["ledger"] == "sure"
+
+
+def test_approval_fills_securo_and_leaves_sure_blank(db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=True, sure=True)
+    suggestion_id = seed_suggestion(db_session)
+
+    approval.approve_suggestion(
+        db_session,
+        suggestion_id,
+        account_id="securo-acct-1",
+        to_account_id="securo-acct-2",
+        regex=REGEX,
+        rule_type="outflow",
+    )
+
+    rule = db_session.query(Rule).one()
+    assert (rule.securo_account_id, rule.securo_to_account_id) == ("securo-acct-1", "securo-acct-2")
+    assert (rule.sure_account_id, rule.sure_to_account_id) == (None, None)
+    assert rule.is_transfer is True
+
+
+def test_approval_without_account_names_the_active_ledger(db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session)
+
+    with pytest.raises(RuleError, match="Pick a Sure account"):
+        approval.approve_suggestion(
+            db_session, suggestion_id, account_id="", regex=REGEX, rule_type="outflow"
+        )
+
+
+@pytest.fixture
+def client(db_session, monkeypatch):
+    # The re-run parse jobs are recorded instead of queued in Redis.
+    monkeypatch.setattr(routes.jobs, "enqueue_parse", lambda message_id: None)
+    return TestClient(main_module.app)
+
+
+def test_review_pane_offers_the_active_ledger(client, db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session, "sure-acct-2")
+
+    body = client.get(f"/suggestions/{suggestion_id}").text
+
+    # The picker lists Sure's accounts with the suggestion preselected.
+    assert "Sure account" in body
+    assert "Approving writes this to Sure" in body
+    assert 'value="sure-acct-2" selected' in body
+    assert "securo-acct-1" not in body
+    assert 'Other ledgers stay "no account"' in body or "Other ledgers stay &#34;no account&#34;" in body
+
+
+def test_review_pane_blanks_a_pick_from_the_other_ledger(client, db_session, ledgers, monkeypatch):
+    # Suggested while Securo was active; Sure is active now.
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session, "securo-acct-1")
+
+    body = client.get(f"/suggestions/{suggestion_id}").text
+
+    assert "Pick a Sure account" in body
+    assert "selected>Sure" not in body
+
+
+def test_approve_route_saves_the_active_ledger_account(client, db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session, "sure-acct-1")
+
+    response = client.post(
+        f"/suggestions/{suggestion_id}/approve",
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "sure-acct-1"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert "Sure delivery" in response.text
+    db_session.expire_all()
+    rule = db_session.query(Rule).one()
+    assert (rule.sure_account_id, rule.securo_account_id) == ("sure-acct-1", None)
+
+
+def test_approve_route_refuses_the_other_ledgers_account(client, db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session)
+
+    response = client.post(
+        f"/suggestions/{suggestion_id}/approve",
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "securo-acct-1"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 422
+    assert "Sure account is required." in response.text
+    assert db_session.query(Rule).count() == 0
+
+
+def test_playground_save_fills_the_active_ledger(client, db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+
+    response = client.post(
+        "/rules/playground/save",
+        data={
+            "sender": SENDER,
+            "body": BODY,
+            "regex": REGEX,
+            "account_id": "sure-acct-1",
+            "rule_type": "outflow",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code in (200, 303)
+    rule = db_session.query(Rule).one()
+    assert (rule.sure_account_id, rule.securo_account_id) == ("sure-acct-1", None)
+
+
+def test_playground_save_section_lists_the_active_ledger(client, db_session, ledgers, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+
+    body = client.get("/rules/playground").text
+
+    assert "Sure account" in body
+    assert "sure-acct-1" in body
+    assert "securo-acct-1" not in body

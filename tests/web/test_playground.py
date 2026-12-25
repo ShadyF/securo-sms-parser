@@ -289,7 +289,7 @@ def test_matching_regex_without_account_asks_for_the_account(client):
         "/rules/playground/test",
         data={"sender": "OTHER-BANK", "body": BODY, "regex": REGEX},
     ).text
-    assert "pick a Securo account to save" in body
+    assert "pick an account to save" in body
     assert "does not match" not in body
     page = client.get("/rules/playground").text
     assert "change from:#pg-account" in page

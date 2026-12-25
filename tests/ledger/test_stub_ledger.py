@@ -207,6 +207,8 @@ def _unmatched_message(session) -> int:
 
 
 def test_llm_fallback_auth_refusal_dead_letters_the_parse(db_session, stub, monkeypatch):
+    # The fallback reads the active ledger's lists: Securo, the stubbed one.
+    monkeypatch.setattr(app.ledger.config, "securo_configured", lambda: True)
     # A provider is set, so the fallback reaches the ledger's lists.
     monkeypatch.setattr(jobs.config, "llm_providers", lambda: [PROVIDER])
     stub.lists_error = LedgerAuthError("stub: credentials refused")
@@ -221,6 +223,8 @@ def test_llm_fallback_auth_refusal_dead_letters_the_parse(db_session, stub, monk
 
 
 def test_llm_fallback_list_failure_raises_for_a_retry(db_session, stub, monkeypatch):
+    # The fallback reads the active ledger's lists: Securo, the stubbed one.
+    monkeypatch.setattr(app.ledger.config, "securo_configured", lambda: True)
     # The lists are read live, so a ledger failure reaches the retry policy.
     monkeypatch.setattr(jobs.config, "llm_providers", lambda: [PROVIDER])
     stub.lists_error = LedgerError("stub: unavailable")

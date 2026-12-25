@@ -64,7 +64,12 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
     # The Transfer pick: empty means a normal rule (#21).
     to_value = form.get("to_account_id") or ""
 
-    accounts, acc_ok = ledger.get(ledger.SECURO).accounts()
+    # Approval fills the active ledger's account only (spec §7), so the
+    # pickers list that ledger. A suggestion made before a ledger switch
+    # names the other ledger's account; the stale check below blanks it.
+    target = ledger.active_ledger(session)
+    source = ledger.get(target)
+    accounts, acc_ok = source.accounts()
     if acc_ok and account_value and account_value not in {a["id"] for a in accounts}:
         account_value = ""
 
@@ -191,6 +196,8 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         "written_matched": written_matched,
         "total": len(rows),
         "test_window": TEST_WINDOW_DAYS,
+        "ledger": target,
+        "ledger_label": source.label,
         "accounts": accounts,
         "acc_ok": acc_ok,
         "account_value": account_value,
@@ -210,7 +217,11 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
     suggestion = session.get(Suggestion, suggestion_id)
     parse = session.get(LlmParse, suggestion.parse_id)
     message = session.get(Message, parse.message_id) if parse else None
-    accounts, _ = ledger.get(ledger.SECURO).accounts()
+    # The approved rule's ledger names the account and the delivery; a
+    # decision without a result (reject, lost race) shows the active one.
+    target = (result or {}).get("ledger") or ledger.active_ledger(session)
+    source = ledger.get(target)
+    accounts, _ = source.accounts()
     account_id = (result or {}).get("account_id", "")
     account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id)
 
@@ -218,10 +229,10 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
     rest = [
         q for q in items(session) if q["key"] != keys.suggestion_key(suggestion_id)
     ]
-    # The approved SMS is written to Securo, so its Securo write is the delivery.
+    # The approved SMS is written to that ledger, so its write is the delivery.
     write = (
         session.query(Write)
-        .filter(Write.message_id == message.id, Write.ledger == ledger.SECURO)
+        .filter(Write.message_id == message.id, Write.ledger == target)
         .one_or_none()
         if message
         else None
@@ -241,7 +252,7 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
         story = "This suggestion was decided while your tab was open. The recorded decision stands."
     elif suggestion.status == "rejected":
         headline = "Rejected · no rule created"
-        story = "The decision is recorded. The SMS stays stored; nothing went to Securo."
+        story = f"The decision is recorded. The SMS stays stored; nothing went to {source.label}."
     else:
         headline = f"Decided elsewhere · {suggestion.status}"
         story = "This suggestion was decided while your tab was open. The recorded decision stands."
@@ -258,6 +269,7 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
         "date": message.received_at.strftime("%d %b") if message else "",
         "decided": suggestion.decided_at.strftime("%d %b %H:%M") if suggestion.decided_at else "",
         "account_name": account_name,
+        "ledger_label": source.label,
         "rerun_extra": len(result["rerun"]) - 1 if result else 0,
         "message_status": display_status(message.status, [write.status] if write else ())
         if message

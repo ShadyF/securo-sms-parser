@@ -18,6 +18,16 @@ BODY = "Card 1234 charged 500.00 USD at CAFE on 15-06-26"
 NESTED = r"charged (?P<amount>(\d+,?)+)"
 
 
+@pytest.fixture(autouse=True)
+def _securo_active(monkeypatch):
+    # Approval fills the active ledger's account: with only Securo's keys
+    # set, Securo is the active ledger these tests approve for.
+    monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
+    monkeypatch.delenv("SURE_API_URL", raising=False)
+    monkeypatch.delenv("SURE_API_KEY", raising=False)
+
+
 def seed(
     session,
     *,

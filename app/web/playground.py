@@ -173,9 +173,11 @@ def _context(request: Request, session, **overrides) -> dict:
         "max_len": MAX_PATTERN_LENGTH,
         "max_groups": MAX_CAPTURE_GROUPS,
     }
-    # The account list feeds the save section.
-    accounts, acc_ok = ledger.get(ledger.SECURO).accounts()
-    ctx.update(accounts=accounts, acc_ok=acc_ok)
+    # The active ledger's account list feeds the save section: a saved rule
+    # gets that ledger's account only, like an approved suggestion (spec §7).
+    source = ledger.get(ledger.active_ledger(session))
+    accounts, acc_ok = source.accounts()
+    ctx.update(accounts=accounts, acc_ok=acc_ok, ledger_label=source.label)
     ctx.update(
         sender_value="",
         body_value="",
@@ -256,9 +258,9 @@ def propose(
     with db_session() as session:
         sender = sender.strip()
         rules = _sender_rules(session, sender)
-        # The prompt classifies against Securo's live lists; unavailable
-        # lists simply read "(none)" in the prompt.
-        target = ledger.get(ledger.SECURO)
+        # The prompt classifies against the active ledger's lists only
+        # (spec §7); unavailable lists simply read "(none)" in the prompt.
+        target = ledger.get(ledger.active_ledger(session))
         account_list, _acc_ok = target.accounts()
         category_list, _cat_ok = target.categories()
         # A transient message: the playground stores nothing (user decision).
@@ -267,7 +269,11 @@ def propose(
         )
         try:
             content = llm.chat(
-                providers[0], llm.build_messages(transient, rules, category_list, account_list)
+                providers[0],
+                llm.build_messages(
+                    transient, rules, category_list, account_list,
+                    ledger_label=target.label,
+                ),
             )
             result = llm.parse_answer(content)
         except llm.LlmError as exc:
@@ -368,7 +374,10 @@ def save(
     """Save through the rule manager: the same validation, account mapping,
     and append-at-end placement as #14 (user decisions on #17)."""
     with db_session() as session:
-        accounts, acc_ok = ledger.get(ledger.SECURO).accounts()
+        # The picks are the active ledger's, as the save section showed.
+        target_name = ledger.active_ledger(session)
+        label = ledger.get(target_name).label
+        accounts, acc_ok = ledger.get(target_name).accounts()
         try:
             # A declined answer can never become a rule (user decision).
             if llm_kind == "declined":
@@ -395,20 +404,22 @@ def save(
             # The picker lists are live; stale ids must not save (as #14).
             # No account is preselected, so an empty pick is a user error.
             if not account_id.strip():
-                raise RuleError("Securo account is required.")
+                raise RuleError(f"{label} account is required.")
             if ledger.stale_pick(accounts, acc_ok, account_id):
-                raise RuleError("Securo account is required.")
+                raise RuleError(f"{label} account is required.")
             if to_account_id and ledger.stale_pick(
                 accounts, acc_ok, to_account_id
             ):
-                raise RuleError("Destination account no longer exists in Securo's list.")
+                raise RuleError(f"Destination account no longer exists in {label}'s list.")
+
+            # Only the active ledger gets picks; the other stays "no account".
             create_rule(
                 session,
                 sender=sender,
                 regex=regex,
-                account_id=account_id,
                 rule_type=rule_type,
-                to_account_id=to_account_id,
+                accounts={target_name: (account_id, to_account_id)},
+                is_transfer=bool(to_account_id),
             )
         except RuleError as exc:
             ctx = _context(
