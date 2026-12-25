@@ -197,9 +197,16 @@ def _retake_ledger_fields(session, write: Write) -> None:
     # The accounts first: the category step reads the destination.
     rule_id = write.parsed.rule_id if write.parsed else None
     rule = session.get(Rule, rule_id) if rule_id is not None else None
+    stored_account = write.account_id
     write.account_id, write.to_account_id = (
         rule.accounts_for(write.ledger) if rule else (None, None)
     )
+
+    # A transfer whose account leg is already stored keeps that account:
+    # Sure dedupes the leg per account, so a new source account would store
+    # a second copy beside the first. Only the destination is taken again.
+    if write.last_error and LEG_NOTE_MARK in write.last_error and stored_account:
+        write.account_id = stored_account
 
     # Then the category, for a write that has an account to go to.
     transaction = stored_transaction(write)
@@ -647,12 +654,16 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
     _record_success(message_id, ledger_name, result.transaction_id, result.transfer_leg_id)
 
 
+# The fixed words of the leg warning; a rejected retry looks for them.
+LEG_NOTE_MARK = "may already exist in"
+
+
 def _leg_note(exc: Exception, label: str) -> str:
     """The warning a failed transfer write carries when its first leg was
     already stored (#38, #39): a discard would leave that leg behind, and a
     retry adopts it through the ledger's dedupe. Empty for any other failure."""
     leg = getattr(exc, "written_leg", None)
-    return f"Leg {leg} may already exist in {label}." if leg else ""
+    return f"Leg {leg} {LEG_NOTE_MARK} {label}." if leg else ""
 
 
 def _failure_text(exc: Exception, label: str) -> str:

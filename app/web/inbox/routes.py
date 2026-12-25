@@ -324,17 +324,20 @@ def unparsed_detail(request: Request, message_id: int):
 @router.get("/token")
 def token_detail(request: Request):
     # Securo's episode pane under its #19 route.
-    return auth_detail(request, ledger.SECURO)
+    return _auth_pane(request, ledger.SECURO)
 
 
 @router.get("/auth/{ledger_name}")
 def auth_detail(request: Request, ledger_name: str):
-    # One ledger's auth episode pane; an unknown ledger is a bad link, and
-    # Securo's pane lives at /token only.
-    if ledger_name not in ledger.LEDGERS or (
-        request.url.path != "/token" and ledger_name == ledger.SECURO
-    ):
+    # Another ledger's episode pane; Securo's lives at /token only, and an
+    # unknown ledger is a bad link.
+    if ledger_name not in ledger.LEDGERS or ledger_name == ledger.SECURO:
         raise HTTPException(status_code=404)
+    return _auth_pane(request, ledger_name)
+
+
+def _auth_pane(request: Request, ledger_name: str):
+    """One ledger's auth episode pane, or the full page on a direct load."""
     key = keys.auth_key(ledger_name)
     if (redirect := _fragment_redirect(request, key)) is not None:
         return redirect
@@ -676,18 +679,19 @@ _RETRY_ALL_TEXT = {
 @router.post("/token/retry-all")
 def retry_all_route(request: Request):
     # Securo's Retry all under its #19 route.
-    return auth_retry_all_route(request, ledger.SECURO)
+    return _retry_all(request, ledger.SECURO)
 
 
 @router.post("/auth/{ledger_name}/retry-all")
 def auth_retry_all_route(request: Request, ledger_name: str):
-    # Only a known ledger has an episode to retry; Securo's Retry all lives
-    # at /token/retry-all only.
-    if ledger_name not in ledger.LEDGERS or (
-        request.url.path != "/token/retry-all" and ledger_name == ledger.SECURO
-    ):
+    # Another ledger's Retry all; Securo's lives at /token/retry-all only.
+    if ledger_name not in ledger.LEDGERS or ledger_name == ledger.SECURO:
         raise HTTPException(status_code=404)
+    return _retry_all(request, ledger_name)
 
+
+def _retry_all(request: Request, ledger_name: str):
+    """Requeue every job one ledger's auth episode stopped."""
     enqueued: list = []
     with db_session() as session:
         if auth_episode.started(ledger_name) is None:

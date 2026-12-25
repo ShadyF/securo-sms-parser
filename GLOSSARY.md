@@ -77,5 +77,5 @@ The level of reasoning an LLM provider is asked to use for a parse. Set per prov
 _Avoid_: reasoning depth, effort
 
 **Auth episode**:
-A run of credential refusals from one **Ledger**: Securo's expired MCP token (401), or Sure's refused key (401) or read-only key (403). Each ledger has its own. The first refusal starts it and fires the one notification for it; every job it stopped waits on it in the Inbox; any successful call to that ledger ends it, except that an episode started by a read-only key (403) ends only on a successful write, since that key still reads. An episode on one ledger never stops writes to the other.
+A run of credential refusals from one **Ledger**: Securo's expired MCP token (401), or Sure's refused key (401) or read-only key (403). Each ledger has its own. The first refusal starts it, and the first refusal of a job fires the one notification for it; every job it stopped waits on it in the Inbox; any successful call to that ledger ends it, except that an episode started by a read-only key (403) ends only on a successful write, since that key still reads. An episode on one ledger never stops writes to the other.
 _Avoid_: token episode, token flag, token state

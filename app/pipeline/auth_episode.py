@@ -48,16 +48,14 @@ def mark(ledger_name: str, read_only: bool = False) -> bool:
     ``read_only`` records a refusal of a read-only key (Sure's 403): that key
     still reads, so only a successful write may end the episode (clear).
     """
+    # The flag and the read-only marker go in one transaction, so a clear in
+    # between can never leave a marker without its episode.
     try:
-        conn = _conn()
-        started_now = bool(
-            conn.set(KEYS[ledger_name], datetime.now(timezone.utc).isoformat(), nx=True)
-        )
-
-        # The marker stands for as long as the episode does.
+        pipe = _conn().pipeline(transaction=True)
+        pipe.set(KEYS[ledger_name], datetime.now(timezone.utc).isoformat(), nx=True)
         if read_only:
-            conn.set(KEYS[ledger_name] + READ_ONLY, "1")
-        return started_now
+            pipe.set(KEYS[ledger_name] + READ_ONLY, "1")
+        return bool(pipe.execute()[0])
     except redis.RedisError:
         return False
 

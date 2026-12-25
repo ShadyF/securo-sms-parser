@@ -564,3 +564,30 @@ def test_a_failing_destination_leg_warns_that_the_account_leg_exists(sure, db_se
     assert write.last_error.endswith(note)
     assert [body for _, body, _, _ in pushed] == [f"Sure write failed 4 of 4 times: HTTP 5xx. {note}"]
     _no_private_data(pushed)
+
+
+def test_rejected_transfer_retry_keeps_the_account_of_a_stored_leg(sure, db_session):
+    other_destination = "00000000-0000-4000-8000-000000000003"
+    message_id = _sure_write(
+        db_session, to_account_id=SURE_ACCOUNT_NEW, category_id=None, status="dead",
+        error_kind="rejected",
+    )
+    write = _write(db_session, message_id)
+    write.last_error = (
+        "POST /api/v1/transactions: Sure rejected the request (HTTP 422) · "
+        f"Leg sms-{message_id} may already exist in Sure."
+    )
+
+    # The owner edits both accounts of the transfer rule before Retry.
+    db_session.query(Rule).update(
+        {Rule.sure_account_id: "00000000-0000-4000-8000-000000000004",
+         Rule.sure_to_account_id: other_destination, Rule.is_transfer: True}
+    )
+    db_session.commit()
+
+    # The stored leg's account stays, so Sure's per-account dedupe adopts
+    # that leg; only the destination is taken again.
+    assert jobs.reset_write_for_retry(db_session, message_id, SURE)
+    db_session.commit()
+    write = _write(db_session, message_id)
+    assert (write.account_id, write.to_account_id) == (SURE_ACCOUNT, other_destination)
