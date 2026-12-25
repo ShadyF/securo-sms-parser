@@ -346,7 +346,8 @@ def _llm_fallback(session, message, rules, target: str = ledger.SECURO) -> None:
     one of its accounts (spec §7, #29). The first configured provider
     wins; unconfigured ones are skipped by config.llm_providers(). Failures
     retry three times, then dead-letter like a write job (#13 pattern); the
-    dead-letter and token-expired notifications fire here (#19).
+    dead-letter notification and the active ledger's auth episode event
+    fire here (#19, #43).
     """
     providers = config.llm_providers()
 

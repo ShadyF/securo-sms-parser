@@ -49,10 +49,11 @@ class StubLedger:
         self.category_list = [{"id": f"{prefix}-cat-1", "name": f"{label} Dining"}]
         self.reads = []
         self.lists_error = None
+        self.available = True
 
     def accounts(self):
         self.reads.append("accounts")
-        return self.account_list, True
+        return (self.account_list, True) if self.available else ([], False)
 
     def categories(self):
         self.reads.append("categories")
@@ -141,6 +142,7 @@ def unmatched(session) -> int:
 
 
 def test_sure_active_prompt_carries_only_sure_lists(db_session, ledgers, prompts, monkeypatch):
+    # Both keys set and Sure stored as the active ledger.
     keys(monkeypatch, securo=True, sure=True)
     db_session.add(app.models.AppSetting(key=app.ledger.ACTIVE_LEDGER_KEY, value="sure"))
     db_session.commit()
@@ -162,12 +164,14 @@ def test_sure_active_prompt_carries_only_sure_lists(db_session, ledgers, prompts
 
 
 def test_securo_active_prompt_never_reads_sure(db_session, ledgers, prompts, monkeypatch):
+    # Both keys set and nothing stored: Securo is the active ledger.
     keys(monkeypatch, securo=True, sure=True)
     sent, replies = prompts
     replies.append(answer("Securo Everyday"))
 
     jobs.parse_message(unmatched(db_session))
 
+    # Securo's lists only; Sure is never read.
     [prompt] = sent
     assert "Securo accounts: Securo Everyday, Securo Savings" in prompt
     assert "Sure" not in prompt
@@ -215,10 +219,12 @@ def test_approval_on_sure_only_install_fills_sure(db_session, ledgers, monkeypat
     keys(monkeypatch, securo=False, sure=True)
     suggestion_id = seed_suggestion(db_session, "sure-acct-1")
 
+    # Approve with no ledger pinned: the active one (Sure) takes the pick.
     result = approval.approve_suggestion(
         db_session, suggestion_id, account_id="sure-acct-1", regex=REGEX, rule_type="outflow"
     )
 
+    # Only Sure's account is filled; Securo stays "no account".
     rule = db_session.query(Rule).one()
     assert (rule.sure_account_id, rule.sure_to_account_id) == ("sure-acct-1", None)
     assert (rule.securo_account_id, rule.securo_to_account_id) == (None, None)
@@ -227,9 +233,11 @@ def test_approval_on_sure_only_install_fills_sure(db_session, ledgers, monkeypat
 
 
 def test_approval_fills_securo_and_leaves_sure_blank(db_session, ledgers, monkeypatch):
+    # Both keys set and nothing stored: Securo is the active ledger.
     keys(monkeypatch, securo=True, sure=True)
     suggestion_id = seed_suggestion(db_session)
 
+    # A transfer pick fills both Securo columns.
     approval.approve_suggestion(
         db_session,
         suggestion_id,
@@ -239,6 +247,7 @@ def test_approval_fills_securo_and_leaves_sure_blank(db_session, ledgers, monkey
         rule_type="outflow",
     )
 
+    # Sure stays "no account" on both columns.
     rule = db_session.query(Rule).one()
     assert (rule.securo_account_id, rule.securo_to_account_id) == ("securo-acct-1", "securo-acct-2")
     assert (rule.sure_account_id, rule.sure_to_account_id) == (None, None)
@@ -249,6 +258,7 @@ def test_approval_without_account_names_the_active_ledger(db_session, ledgers, m
     keys(monkeypatch, securo=False, sure=True)
     suggestion_id = seed_suggestion(db_session)
 
+    # The refusal names the ledger whose account is missing.
     with pytest.raises(RuleError, match="Pick a Sure account"):
         approval.approve_suggestion(
             db_session, suggestion_id, account_id="", regex=REGEX, rule_type="outflow"
@@ -268,12 +278,14 @@ def test_review_pane_offers_the_active_ledger(client, db_session, ledgers, monke
 
     body = client.get(f"/suggestions/{suggestion_id}").text
 
-    # The picker lists Sure's accounts with the suggestion preselected.
+    # The picker lists Sure's accounts with the suggestion preselected, and
+    # the form carries the ledger it lists.
     assert "Sure account" in body
     assert "Approving writes this to Sure" in body
     assert 'value="sure-acct-2" selected' in body
     assert "securo-acct-1" not in body
-    assert 'Other ledgers stay "no account"' in body or "Other ledgers stay &#34;no account&#34;" in body
+    assert '<input type="hidden" name="ledger" value="sure">' in body
+    assert 'Other ledgers stay "no account"' in body
 
 
 def test_review_pane_blanks_a_pick_from_the_other_ledger(client, db_session, ledgers, monkeypatch):
@@ -283,6 +295,7 @@ def test_review_pane_blanks_a_pick_from_the_other_ledger(client, db_session, led
 
     body = client.get(f"/suggestions/{suggestion_id}").text
 
+    # The foreign id is not in Sure's list, so nothing is preselected.
     assert "Pick a Sure account" in body
     assert "selected>Sure" not in body
 
@@ -293,10 +306,11 @@ def test_approve_route_saves_the_active_ledger_account(client, db_session, ledge
 
     response = client.post(
         f"/suggestions/{suggestion_id}/approve",
-        data={"regex": REGEX, "rule_type": "outflow", "account_id": "sure-acct-1"},
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "sure-acct-1", "ledger": "sure"},
         headers={"HX-Request": "true"},
     )
 
+    # The outcome names Sure's delivery, and the rule has Sure's account only.
     assert response.status_code == 200
     assert "Sure delivery" in response.text
     db_session.expire_all()
@@ -308,6 +322,7 @@ def test_approve_route_refuses_the_other_ledgers_account(client, db_session, led
     keys(monkeypatch, securo=False, sure=True)
     suggestion_id = seed_suggestion(db_session)
 
+    # A Securo id posted while Sure's list is live is a stale pick.
     response = client.post(
         f"/suggestions/{suggestion_id}/approve",
         data={"regex": REGEX, "rule_type": "outflow", "account_id": "securo-acct-1"},
@@ -322,6 +337,7 @@ def test_approve_route_refuses_the_other_ledgers_account(client, db_session, led
 def test_playground_save_fills_the_active_ledger(client, db_session, ledgers, monkeypatch):
     keys(monkeypatch, securo=False, sure=True)
 
+    # The save answers with an HTMX redirect to the sender's rules.
     response = client.post(
         "/rules/playground/save",
         data={
@@ -334,7 +350,9 @@ def test_playground_save_fills_the_active_ledger(client, db_session, ledgers, mo
         follow_redirects=False,
     )
 
-    assert response.status_code in (200, 303)
+    assert response.status_code == 200
+    assert response.headers["HX-Redirect"] == f"/rules?sender={SENDER}"
+    # Only Sure's account is filled.
     rule = db_session.query(Rule).one()
     assert (rule.sure_account_id, rule.securo_account_id) == ("sure-acct-1", None)
 
@@ -344,9 +362,125 @@ def test_playground_save_section_lists_the_active_ledger(client, db_session, led
 
     body = client.get("/rules/playground").text
 
+    # The save section lists Sure's accounts only.
     assert "Sure account" in body
     assert "sure-acct-1" in body
     assert "securo-acct-1" not in body
+
+
+
+def test_ask_again_sends_only_the_active_ledger_lists(client, db_session, ledgers, prompts, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session)
+    sent, _replies = prompts
+
+    response = client.post(
+        f"/suggestions/{suggestion_id}/ask-again",
+        data={"regex": REGEX, "rule_type": "outflow"},
+        headers={"HX-Request": "true"},
+    )
+
+    # The re-ask carries Sure's lists and nothing from Securo.
+    assert response.status_code == 200
+    [prompt] = sent
+    assert "Sure accounts: Sure Everyday, Sure Savings" in prompt
+    assert "Securo" not in prompt
+    assert ledgers[app.ledger.SECURO].reads == []
+
+
+def test_playground_propose_sends_only_the_active_ledger_lists(client, ledgers, prompts, monkeypatch):
+    keys(monkeypatch, securo=False, sure=True)
+    sent, replies = prompts
+    replies.append(answer("Sure Savings"))
+
+    response = client.post("/rules/playground/propose", data={"sender": SENDER, "body": BODY})
+
+    # Sure's lists only, and the named Sure account is preselected.
+    assert response.status_code == 200
+    [prompt] = sent
+    assert "Sure accounts: Sure Everyday, Sure Savings" in prompt
+    assert "Securo" not in prompt
+    assert 'value="sure-acct-2" selected' in response.text
+
+
+def test_approval_pinned_ledger_wins_over_the_active_one(db_session, ledgers, monkeypatch):
+    # Sure is active, but the caller pins the ledger its form showed.
+    keys(monkeypatch, securo=True, sure=True)
+    db_session.add(app.models.AppSetting(key=app.ledger.ACTIVE_LEDGER_KEY, value="sure"))
+    db_session.commit()
+    suggestion_id = seed_suggestion(db_session)
+
+    approval.approve_suggestion(
+        db_session,
+        suggestion_id,
+        account_id="securo-acct-1",
+        regex=REGEX,
+        rule_type="outflow",
+        ledger_name=app.ledger.SECURO,
+    )
+
+    rule = db_session.query(Rule).one()
+    assert (rule.securo_account_id, rule.sure_account_id) == ("securo-acct-1", None)
+
+
+def test_approve_route_refuses_after_a_ledger_switch(client, db_session, ledgers, monkeypatch):
+    # The pane listed Securo; Sure became active before the owner approved.
+    keys(monkeypatch, securo=False, sure=True)
+    suggestion_id = seed_suggestion(db_session)
+
+    response = client.post(
+        f"/suggestions/{suggestion_id}/approve",
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "sure-acct-1", "ledger": "securo"},
+        headers={"HX-Request": "true"},
+    )
+
+    # The pane re-renders with Sure's list and the reason; nothing saves.
+    assert response.status_code == 422
+    assert "The active ledger changed to Sure. Pick a Sure account." in response.text
+    assert '<input type="hidden" name="ledger" value="sure">' in response.text
+    assert db_session.query(Rule).count() == 0
+
+
+def test_approve_route_refuses_when_the_list_cannot_load(client, db_session, ledgers, monkeypatch):
+    # Sure's list cannot be read, so no pick can be checked against it.
+    keys(monkeypatch, securo=False, sure=True)
+    ledgers[app.ledger.SURE].available = False
+    suggestion_id = seed_suggestion(db_session, "securo-acct-1")
+
+    # The pane says why Approve is locked.
+    body = client.get(f"/suggestions/{suggestion_id}").text
+    assert "Sure accounts could not be loaded." in body
+
+    # A forged post with a foreign id is still refused.
+    response = client.post(
+        f"/suggestions/{suggestion_id}/approve",
+        data={"regex": REGEX, "rule_type": "outflow", "account_id": "securo-acct-1", "ledger": "sure"},
+        headers={"HX-Request": "true"},
+    )
+    assert response.status_code == 422
+    assert db_session.query(Rule).count() == 0
+
+
+def test_playground_save_refuses_after_a_ledger_switch(client, db_session, ledgers, monkeypatch):
+    # The page listed Securo; Sure is active at save time.
+    keys(monkeypatch, securo=False, sure=True)
+
+    response = client.post(
+        "/rules/playground/save",
+        data={
+            "sender": SENDER,
+            "body": BODY,
+            "regex": REGEX,
+            "account_id": "sure-acct-1",
+            "rule_type": "outflow",
+            "ledger": "securo",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 422
+    assert "The active ledger changed to Sure." in response.text
+    assert db_session.query(Rule).count() == 0
 
 
 # A 401/403 while fetching the active ledger's lists joins its auth episode.

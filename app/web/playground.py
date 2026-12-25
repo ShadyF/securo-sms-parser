@@ -177,7 +177,7 @@ def _context(request: Request, session, **overrides) -> dict:
     # gets that ledger's account only, like an approved suggestion (spec §7).
     source = ledger.get(ledger.active_ledger(session))
     accounts, acc_ok = source.accounts()
-    ctx.update(accounts=accounts, acc_ok=acc_ok, ledger_label=source.label)
+    ctx.update(accounts=accounts, acc_ok=acc_ok, ledger=source.name, ledger_label=source.label)
     ctx.update(
         sender_value="",
         body_value="",
@@ -370,14 +370,16 @@ def save(
     llm_kind: str = Form(default=""),
     proposal: str = Form(default=""),
     received: str = Form(default=""),
+    shown_ledger: str = Form(default="", alias="ledger"),
 ):
     """Save through the rule manager: the same validation, account mapping,
     and append-at-end placement as #14 (user decisions on #17)."""
     with db_session() as session:
         # The picks are the active ledger's, as the save section showed.
         target_name = ledger.active_ledger(session)
-        label = ledger.get(target_name).label
-        accounts, acc_ok = ledger.get(target_name).accounts()
+        target = ledger.get(target_name)
+        label = target.label
+        accounts, acc_ok = target.accounts()
         try:
             # A declined answer can never become a rule (user decision).
             if llm_kind == "declined":
@@ -403,6 +405,10 @@ def save(
                 )
             # The picker lists are live; stale ids must not save (as #14).
             # No account is preselected, so an empty pick is a user error.
+            # A switch since the page loaded would save an account id under
+            # the wrong ledger: refuse it and show the new ledger's list.
+            if shown_ledger and shown_ledger != target_name:
+                raise RuleError(f"The active ledger changed to {label}. Pick a {label} account.")
             if not account_id.strip():
                 raise RuleError(f"{label} account is required.")
             if ledger.stale_pick(accounts, acc_ok, account_id):

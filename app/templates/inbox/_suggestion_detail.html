@@ -36,6 +36,8 @@
      post with formaction, which HTMX and the browser both honour. #}
   <form action="/suggestions/{{ d.id }}/approve" method="post"
         hx-post="/suggestions/{{ d.id }}/approve" hx-target=".pane-det" hx-swap="outerHTML">
+    {# The ledger the pickers list; approval refuses if it changed since. #}
+    <input type="hidden" name="ledger" value="{{ d.ledger }}">
     <header class="dh split">
       <div>
         <h2>{{ d.sender }} <small class="rcv">received {{ d.received }}</small></h2>

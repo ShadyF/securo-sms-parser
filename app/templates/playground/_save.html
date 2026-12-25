@@ -12,6 +12,8 @@
   </div>
   {% endif %}
   <input type="hidden" name="llm_kind" value="{{ llm_kind_value }}">
+  {# The ledger the account list belongs to; save refuses if it changed since. #}
+  <input type="hidden" name="ledger" value="{{ ledger }}">
   <div class="pg-save-f">
     <label class="fld"><span>{{ ledger_label }} account</span>
       {% if acc_ok %}

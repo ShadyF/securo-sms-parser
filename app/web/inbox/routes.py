@@ -353,6 +353,7 @@ def approve_route(
     rule_type: str = Form(...),
     account_id: str = Form(default=""),
     to_account_id: str = Form(default=""),
+    shown_ledger: str = Form(default="", alias="ledger"),
 ):
     form = {
         "regex": regex,
@@ -371,6 +372,15 @@ def approve_route(
             # picks are checked against the active ledger's list the pane
             # showed, and the rule takes them for that same ledger.
             label = d["ledger_label"]
+
+            # The picks came from the ledger the pane showed. A switch since
+            # then, or a list that cannot be read, would save an account id
+            # under the wrong ledger, so both refuse and re-render the pane.
+            if shown_ledger and shown_ledger != d["ledger"]:
+                raise RuleError(f"The active ledger changed to {label}. Pick a {label} account.")
+            if not d["acc_ok"]:
+                raise RuleError(f"{label} accounts could not be loaded. Retry, then approve.")
+
             if account_id and ledger.stale_pick(
                 d["accounts"], d["acc_ok"], account_id
             ):
