@@ -236,10 +236,36 @@ def _base_context(request: Request, session, sender: str | None) -> dict:
     }
 
 
+def _open_rule(ctx: dict, rule: Rule) -> None:
+    """Fill the editor context with one stored rule, so its row opens."""
+    # Fill the grid with every ledger's stored picks, keyed like the form.
+    ctx.update(
+        open_id=rule.id,
+        rule_pos=rule.position,
+        regex_value=rule.regex,
+        sender_value=rule.sender,
+        picks={
+            name: (
+                getattr(rule, f"{name}_account_id") or "",
+                getattr(rule, f"{name}_to_account_id") or "",
+            )
+            for name in ledger.LEDGERS
+        },
+        transfer_value=rule.is_transfer,
+        type_value=rule.type,
+        groups=group_lines(rule.regex),
+    )
+
+
 @router.get("/rules")
-def rules_page(request: Request, sender: str | None = None):
+def rules_page(request: Request, sender: str | None = None, rule: int | None = None):
     with db_session() as session:
-        ctx = _base_context(request, session, sender)
+        # A per-rule URL (?rule=ID, spec §6) opens that rule's sender list
+        # with its editor open. A rule that is gone leaves the plain list.
+        found = session.get(Rule, rule) if rule is not None else None
+        ctx = _base_context(request, session, found.sender if found else sender)
+        if found is not None:
+            _open_rule(ctx, found)
     # HTMX (sender select, cancel) swaps the detail pane and refreshes the sender
     # list out of band so the highlight follows; a direct load is the whole page.
     if request.headers.get("hx-request"):
@@ -262,24 +288,7 @@ def edit_rule_form(request: Request, rule_id: int):
         if rule is None:
             raise HTTPException(status_code=404)
         ctx = _base_context(request, session, rule.sender)
-
-        # Fill the grid with every ledger's stored picks, keyed like the form.
-        ctx.update(
-            open_id=rule.id,
-            rule_pos=rule.position,
-            regex_value=rule.regex,
-            sender_value=rule.sender,
-            picks={
-                name: (
-                    getattr(rule, f"{name}_account_id") or "",
-                    getattr(rule, f"{name}_to_account_id") or "",
-                )
-                for name in ledger.LEDGERS
-            },
-            transfer_value=rule.is_transfer,
-            type_value=rule.type,
-            groups=group_lines(rule.regex),
-        )
+        _open_rule(ctx, rule)
     return templates.TemplateResponse(request, "rules/_form_response.html", ctx)
 
 

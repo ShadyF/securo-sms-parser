@@ -468,3 +468,33 @@ def test_transfer_refused_when_an_unset_ledger_would_lose_its_account(client, db
     assert resp.status_code == 422
     assert "Sure has an account but no destination" in resp.text
     assert _last_rule().is_transfer is False
+
+
+def test_rule_url_opens_that_rules_editor(client):
+    # The per-rule URL (spec §6) opens the sender list with that editor open.
+    with db_session() as session:
+        second = session.query(Rule).filter(Rule.sender == "38388", Rule.position == 2).one().id
+
+    body = client.get(f"/rules?sender=38388&rule={second}").text
+
+    assert 'id="rule-form"' in body
+    assert f'hx-post="/rules/{second}"' in body
+    assert "Editing <b>rule 2 of 2</b> for 38388" in body
+    assert body.count('<li class="open">') == 1
+
+
+def test_rule_url_follows_the_rules_own_sender(client):
+    # A stale or missing sender in the link still opens the rule's own list.
+    first = _first_rule_id()
+
+    body = client.get(f"/rules?sender=OTHER&rule={first}").text
+
+    assert f'hx-post="/rules/{first}"' in body
+    assert "Editing <b>rule 1 of 2</b> for 38388" in body
+
+
+def test_rule_url_for_a_gone_rule_shows_the_list(client):
+    body = client.get("/rules?sender=38388&rule=999999").text
+
+    assert 'id="rule-form"' not in body
+    assert "Everyday Card" in body

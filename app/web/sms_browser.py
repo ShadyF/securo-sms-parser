@@ -1,25 +1,30 @@
-"""SMS browser: every stored message with its parse result and Securo status.
+"""SMS list: every stored SMS with its state in each ledger (#41, spec §6).
 
-Read-only views over the pipeline tables (issue #16). The matched rule is
-recomputed at read time through the rule engine; nothing here owns pipeline
-state.
+One full-width table with a status column per ledger whose header filters
+by state; clicking a row's date or text opens its detail inline: who parsed
+it, the SMS with its extracted groups, the parsed transaction and one card
+per ledger. Read-only views over the pipeline tables; nothing here owns
+pipeline state. The matched rule comes from the stored parse, or is
+recomputed through the rule engine for legacy rows.
 """
 
 from datetime import datetime
 from pathlib import Path
 import re
 from typing import Iterable, Optional
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
-from sqlalchemy import exists
 from sqlalchemy.orm import Session
 
 from app.db import db_session
-from app.models import LlmParse, Message, ParsedTransaction, Rule, Write
+from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
+from app.pipeline.categorize import payee_key
 from app.rules.engine import evaluate
 from app import ledger
+from app.web.inbox.keys import suggestion_key
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
@@ -27,12 +32,6 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templa
 # Display cap for the list pane; the header reports the true total.
 LIST_LIMIT = 200
 
-# Status vocabulary for the filter select: the pipeline stages, plus
-# "written", which is read from the writes rows (ADR 0001).
-STATUSES = [
-    "accepted", "parsed", "written", "duplicate",
-    "unparsed", "suggestion", "rejected", "skipped_declined"
-]
 # Status -> CSS tone class for dots, badges and status words. "dead" is a
 # delivery outcome shown at message level: a written message whose Securo
 # write died reads dead, never success.
@@ -87,26 +86,6 @@ def stored_rule_id(write: Optional[Write]) -> Optional[int]:
     return write.parsed.rule_id
 
 
-def filter_status(query, status: Optional[str]):
-    """Narrow a Message query to one filter status.
-
-    "written" and "parsed" split the parsed stage by the writes rows: a
-    parsed SMS with a succeeded ledger write is written, the rest parsed.
-    """
-    if not status:
-        return query
-
-    # The two derived statuses split the parsed stage on a succeeded write.
-    succeeded = exists().where(Write.message_id == Message.id, Write.status == "succeeded")
-    if status == "written":
-        return query.filter(Message.status == "parsed", succeeded)
-    if status == "parsed":
-        return query.filter(Message.status == "parsed", ~succeeded)
-
-    # Every other status is the pipeline stage itself.
-    return query.filter(Message.status == status)
-
-
 def highlight_regex(regex: str) -> Markup:
     """The rule regex with each named group wrapped in its palette colour."""
     out = []
@@ -152,36 +131,6 @@ def regex_legend(regex: str, body: str) -> list:
 
 
 templates.env.filters["highlight"] = highlight_regex
-
-
-def list_messages(session: Session, sender: str | None, status: str | None) -> list:
-    """List rows as plain dicts: the session closes before the template renders."""
-    query = session.query(Message)
-    if sender:
-        query = query.filter(Message.sender == sender)
-    query = filter_status(query, status)
-    rows = (
-        query.order_by(Message.received_at.desc(), Message.id.desc())
-        .limit(LIST_LIMIT)
-        .all()
-    )
-    # One lookup for every listed row, so a dead write can flip the row tone.
-    writes = write_statuses(session, [r.id for r in rows])
-    result = []
-    for row in rows:
-        display = display_status(row.status, writes.get(row.id, ()))
-        result.append(
-            {
-                "id": row.id,
-                "sender": row.sender,
-                "received_at": row.received_at,
-                "status": row.status,
-                "display": display,
-                # Unknown future statuses fall back to muted, never a 500.
-                "tone": TONES.get(display, "mut"),
-            }
-        )
-    return result
 
 
 def matched_rule(
@@ -231,139 +180,508 @@ def date_label(value: Optional[str]) -> str:
         return value or ""
 
 
-def message_detail(session: Session, message_id: int) -> Optional[dict]:
-    """Everything the detail pane shows for one message, as plain dicts."""
+
+
+# Owner-facing ledger names for column headers, cards and reasons.
+LEDGER_LABELS = {ledger.SECURO: "Securo", ledger.SURE: "Sure"}
+
+# The pipeline stages the Parse filter offers (ADR 0001: messages.status is
+# the stage only; written lives per ledger in the status columns).
+STAGES = [
+    "accepted", "parsed", "duplicate", "unparsed",
+    "suggestion", "rejected", "skipped_declined",
+]
+
+# One SMS's state in one ledger column: (label, tone, icon). The order is
+# the order of the header filter options.
+LEDGER_STATES = {
+    "written": ("Written", "ok", "i-check"),
+    "pending": ("Pending", "amb", "i-clock"),
+    "failed": ("Failed", "bad", "i-alert"),
+    "none": ("Not written", "mut", "i-dash"),
+    "no_account": ("No account", "bad", "i-ban"),
+    "cant": ("Can't write", "mut", None),
+}
+
+# Why an SMS in a stage other than parsed can't go to any ledger.
+CANT_REASONS = {
+    "accepted": "Not parsed yet",
+    "duplicate": "Duplicate: stored, never written",
+    "unparsed": "Unparsed: nothing to write",
+    "suggestion": "Waits on the LLM suggestion",
+    "rejected": "The LLM suggestion was rejected",
+    "skipped_declined": "Declined payment: never written",
+}
+
+
+def ledger_state(
+    message_status: str, write: Optional[Write], rule: Optional[Rule], name: str
+) -> str:
+    """The LEDGER_STATES key for one SMS in one ledger.
+
+    The write row answers when there is one (ADR 0001). Without one, only a
+    parsed SMS whose rule has an account for the ledger can still be written.
+    """
+    # A write row carries the answer; a no-account refusal keeps its own word.
+    if write is not None:
+        if write.status == "succeeded":
+            return "written"
+        if write.status == "pending":
+            return "pending"
+        if write.status == "discarded":
+            return "none"
+        return "no_account" if write.error_kind == "no_account" else "failed"
+
+    # No write yet: the stage, then the rule's account, decide.
+    if message_status != "parsed":
+        return "cant"
+    if rule is None or rule.accounts_for(name)[0] is None:
+        return "no_account"
+    return "none"
+
+
+def shown_ledgers(session: Session) -> list[str]:
+    """The ledger columns: every ledger with a key or a write row, in the
+    fixed LEDGERS order so columns never swap. With none, every ledger."""
+    written = {name for (name,) in session.query(Write.ledger).distinct()}
+    shown = [name for name in ledger.LEDGERS if ledger.configured(name) or name in written]
+    return shown or list(ledger.LEDGERS)
+
+
+def _signed_amount(parsed: Optional[ParsedTransaction]) -> str:
+    """The parsed amount with its direction sign; empty without a parse."""
+    if parsed is None:
+        return ""
+    sign = {"outflow": "−", "inflow": "+"}.get(parsed.type, "")
+    return "%s%s" % (sign, "{:,.2f}".format(parsed.amount))
+
+
+def ledger_rows(
+    session: Session, names: list[str], sender: Optional[str], stage: Optional[str]
+) -> list[dict]:
+    """Every SMS the sender and stage filters keep, newest first, with its
+    state in each ledger column, as plain dicts.
+
+    The ledger states mix write rows with the rule's current accounts, so
+    they are worked out here rather than in SQL.
+    shortcut: loads every matching SMS to count and filter the ledger
+    columns; move the states into SQL if the table grows past a few
+    thousand rows.
+    """
+    # The messages the plain column filters keep.
+    query = session.query(Message)
+    if sender:
+        query = query.filter(Message.sender == sender)
+    if stage:
+        query = query.filter(Message.status == stage)
+    messages = query.order_by(Message.received_at.desc(), Message.id.desc()).all()
+    ids = [m.id for m in messages]
+
+    # One lookup each for the parses, the write rows and the rules they name.
+    parsed = {p.message_id: p for p in _in_chunks(session, ParsedTransaction, ParsedTransaction.message_id, ids)}
+    writes = {(w.message_id, w.ledger): w for w in _in_chunks(session, Write, Write.message_id, ids)}
+    rules = {r.id: r for r in session.query(Rule).all()}
+
+    rows = []
+    for message in messages:
+        txn = parsed.get(message.id)
+        # Legacy parsed rows without a stored parse fall back to the engine.
+        if txn is not None:
+            rule = rules.get(txn.rule_id) if txn.rule_id else None
+        elif message.status == "parsed":
+            rule = matched_rule(session, message)
+        else:
+            rule = None
+        rows.append(
+            {
+                "id": message.id,
+                "sender": message.sender,
+                "body": message.body,
+                "received_at": message.received_at,
+                "status": message.status,
+                "amount": _signed_amount(txn),
+                "currency": txn.currency if txn else None,
+                "states": {
+                    name: ledger_state(message.status, writes.get((message.id, name)), rule, name)
+                    for name in names
+                },
+            }
+        )
+    return rows
+
+
+def _in_chunks(session: Session, model, column, ids: list[int], size: int = 500):
+    """Rows of ``model`` whose ``column`` is in ``ids``, a chunk per query so
+    a long list stays under the database's parameter limit."""
+    for start in range(0, len(ids), size):
+        yield from session.query(model).filter(column.in_(ids[start:start + size]))
+
+
+def state_counts(rows: list[dict], names: list[str], filters: dict) -> dict:
+    """Per ledger column, how many rows each state option would show.
+
+    A column's counts honour the other columns' filters but not its own,
+    so every option says what picking it would list.
+    """
+    counts = {}
+    for name in names:
+        others = {k: v for k, v in filters.items() if k != name}
+        pool = [row for row in rows if _keeps(row, others)]
+        counts[name] = {state: sum(1 for row in pool if row["states"][name] == state) for state in LEDGER_STATES}
+    return counts
+
+
+def _keeps(row: dict, filters: dict) -> bool:
+    """True when the row's state matches every ledger column filter."""
+    return all(row["states"][name] == state for name, state in filters.items())
+
+
+def find_original(session: Session, message: Message) -> Optional[int]:
+    """The id of the SMS a Duplicate repeats: the oldest stored SMS with the
+    same text hash that is not itself a duplicate."""
+    row = (
+        session.query(Message.id)
+        .filter(
+            Message.body_hash == message.body_hash,
+            Message.id != message.id,
+            Message.status != "duplicate",
+        )
+        .order_by(Message.id)
+        .first()
+    )
+    return row[0] if row else None
+
+
+def rule_url(rule: Rule) -> str:
+    """The Rules page URL that opens this one rule's editor (spec §6)."""
+    return "/rules?%s" % urlencode({"sender": rule.sender, "rule": rule.id})
+
+
+def parsed_by(session: Session, message: Message, rule: Optional[Rule]) -> dict:
+    """Who parsed the SMS, for the detail chip: a rule, the LLM, or why
+    nothing did (duplicate, unparsed, queued)."""
+    # A matched rule links straight to its editor.
+    if rule is not None:
+        return {
+            "kind": "rule",
+            "position": rule.position,
+            "sender": rule.sender,
+            "type": "Transfer" if rule.is_transfer else rule.type.capitalize(),
+            "url": rule_url(rule),
+        }
+
+    # A duplicate links to the SMS it repeats.
+    if message.status == "duplicate":
+        return {"kind": "duplicate", "original": find_original(session, message)}
+
+    # The LLM parse names its provider and links to its suggestion, if any.
+    llm = llm_parse_info(session, message.id)
+    if llm is not None and llm["verdict"]:
+        suggestion = (
+            session.query(Suggestion.id)
+            .join(LlmParse, LlmParse.id == Suggestion.parse_id)
+            .filter(LlmParse.message_id == message.id)
+            .order_by(Suggestion.id.desc())
+            .first()
+        )
+        return {
+            "kind": "llm",
+            "llm": llm,
+            "suggestion_url": "/?item=%s" % suggestion_key(suggestion[0]) if suggestion else None,
+        }
+
+    # Otherwise it is queued, the LLM is still on it, or nothing parsed it.
+    if message.status == "accepted":
+        return {"kind": "queued"}
+    return {"kind": "unparsed", "llm": llm}
+
+
+def shared_fields(message: Message, parsed: Optional[ParsedTransaction], rule: Optional[Rule], llm: Optional[dict]) -> list:
+    """The fields every ledger gets, as (label, value, where it came from).
+
+    A rule parse names the group (or rule setting) behind each value, read
+    from the rule's current regex. An LLM parse waiting on its suggestion
+    shows the LLM's own answer.
+    """
+    # A stored parse is what every ledger write sends.
+    if parsed is not None:
+        match = re.search(rule.regex, message.body, re.IGNORECASE) if rule else None
+        groups = {k for k, v in match.groupdict().items() if v} if match else set()
+
+        # The date comes from day/month(/year) groups or the receive date.
+        if {"day", "month"} <= groups:
+            date_note = "day + month + year groups" if "year" in groups else "day + month groups; year from receive date"
+        else:
+            date_note = "Receive date"
+
+        # Each other field names its group, or what stood in for it.
+        type_note = "Transfer rule" if rule and rule.is_transfer else "Rule setting"
+        return [
+            ("Date", date_label(parsed.date), date_note if rule else ""),
+            ("Amount", _signed_amount(parsed), "amount group" if rule else ""),
+            ("Currency", parsed.currency or "—", "currency group" if "currency" in groups else "None in the SMS"),
+            ("Type", parsed.type.capitalize(), type_note if rule else ""),
+            ("Payee", parsed.payee or "—", "payee group" if "payee" in groups else "No payee group"),
+            ("Description", parsed.description, "description group" if "description" in groups else "Copied from payee"),
+        ]
+
+    # An LLM answer with no stored parse yet: every value is the LLM's.
+    answer = (llm or {}).get("parsed") or {}
+    if answer.get("amount") is None:
+        return []
+    note = "LLM · %s" % llm["provider"]
+    return [
+        ("Date", date_label(answer.get("date")), note),
+        ("Amount", str(answer.get("amount")), note),
+        ("Currency", answer.get("currency") or "—", note),
+        ("Type", (answer.get("kind") or "—").capitalize(), note),
+        ("Payee", answer.get("payee") or "—", note),
+    ]
+
+
+def category_source(
+    session: Session, write: Optional[Write], parsed: Optional[ParsedTransaction], rule: Optional[Rule]
+) -> str:
+    """Where one ledger write's category came from (GLOSSARY: Payee memory).
+
+    The source is not stored, so it is read back from the data: the LLM is
+    asked only when the payee memory has no live pick, and every LLM pick
+    is remembered. The earliest write in this ledger with the same payee
+    and category is therefore the LLM pick; later ones came from memory.
+    shortcut: wrong only when a category was deleted and re-picked in
+    between; store the source on the write row if that matters.
+    """
+    # Transfers never ask; a missing write has no category yet.
+    if rule is not None and rule.is_transfer:
+        return "Transfer"
+    if write is None:
+        return "Picked when written"
+    if write.category_id is None or parsed is None:
+        return "None"
+
+    # An earlier write row in this ledger with this payee and category means
+    # the payee memory answered; otherwise this SMS was the LLM's pick.
+    key = payee_key(parsed)
+    earlier = (
+        session.query(ParsedTransaction.payee, ParsedTransaction.description)
+        .join(Write, Write.message_id == ParsedTransaction.message_id)
+        .filter(
+            Write.ledger == write.ledger,
+            Write.category_id == write.category_id,
+            Write.id < write.id,
+        )
+    )
+    if any(payee_key(row) == key for row in earlier):
+        return "Payee memory"
+    return "LLM pick"
+
+
+def ledger_fields(
+    session: Session,
+    names: list[str],
+    writes: dict,
+    parsed: Optional[ParsedTransaction],
+    rule: Optional[Rule],
+) -> tuple[list, dict]:
+    """The per-ledger table: account, transfer destination and category in
+    each ledger, marking rows whose values differ, plus each ledger's
+    category source.
+
+    A write row shows what was fixed when the write was requested; without
+    one the rule's current accounts show what a write would use now.
+    """
+    # Each ledger's id -> name lookup; a ledger without a key keeps raw ids.
+    lookup = {}
+    for name in names:
+        if ledger.configured(name):
+            target = ledger.get(name)
+            accounts, _ = target.accounts()
+            categories, _ = target.categories()
+            lookup[name] = {item["id"]: item["name"] for item in accounts + categories}
+        else:
+            lookup[name] = {}
+
+    # The raw ids per ledger, from the write row or the rule.
+    picks = {}
+    for name in names:
+        write = writes.get(name)
+        if write is not None:
+            picks[name] = (write.account_id, write.to_account_id, write.category_id)
+        else:
+            account, destination = rule.accounts_for(name) if rule else (None, None)
+            picks[name] = (account, destination, None)
+
+    # One table row per field; the destination only for transfers.
+    labels = [("Account", 0)]
+    if (rule is not None and rule.is_transfer) or any(p[1] for p in picks.values()):
+        labels.append(("Transfer to", 1))
+    labels.append(("Category", 2))
+    rows = []
+    for label, index in labels:
+        values = {
+            name: lookup[name].get(picks[name][index], picks[name][index]) if picks[name][index] else None
+            for name in names
+        }
+        rows.append((label, values, len(set(values.values())) > 1))
+
+    sources = {name: category_source(session, writes.get(name), parsed, rule) for name in names}
+    return rows, sources
+
+
+def ledger_card(name: str, state: str, write: Optional[Write], rule: Optional[Rule], message_status: str) -> dict:
+    """One ledger card: the status, the reference or error and attempts, or
+    the reason the SMS can't go to that ledger."""
+    label = LEDGER_LABELS[name]
+    card = {"name": name, "label": label, "state": state, "write": None, "reason": None}
+
+    # A write row shows its references, attempts and last error.
+    if write is not None:
+        two_legs = bool(write.ledger_transfer_leg_id)
+        card["write"] = {
+            "refs": [ref for ref in (write.ledger_transaction_id, write.ledger_transfer_leg_id) if ref],
+            "attempts": write.attempts,
+            "error": write.last_error,
+            "status": write.status,
+            # Sure leaves its two legs unlinked until the owner confirms them (spec §3).
+            "legs_note": (
+                "2 legs written · confirm the transfer in Sure"
+                if two_legs and name == ledger.SURE and write.status == "succeeded"
+                else None
+            ),
+        }
+        if write.status == "discarded":
+            card["reason"] = "Discarded from the Inbox"
+        return card
+
+    # Without a write row, say why it is not there.
+    if state == "cant":
+        card["reason"] = CANT_REASONS.get(message_status, "Not parsed")
+    elif state == "no_account":
+        if rule is None:
+            card["reason"] = "The rule that parsed it is gone"
+        elif rule.is_transfer:
+            card["reason"] = "The rule has no %s account and destination" % label
+        else:
+            card["reason"] = "The rule has no %s account" % label
+    elif not ledger.configured(name):
+        card["reason"] = "Never sent · %s has no key set" % label
+    else:
+        card["reason"] = "Never sent"
+    return card
+
+
+def row_detail(session: Session, message_id: int, names: list[str]) -> Optional[dict]:
+    """Everything the inline row detail shows for one SMS, as plain dicts:
+    who parsed it, the SMS with its groups, the transaction and the ledgers."""
     message = session.get(Message, message_id)
     if message is None:
         return None
 
-    # The parsed transaction's rule_id wins when there is one (legacy rows
-    # recompute). The delivery card shows the Securo write and the Sure card
-    # the Sure write, until the page gets a column per ledger (#41).
+    # The stored parse names the rule; legacy rows recompute it.
     parsed = (
         session.query(ParsedTransaction)
         .filter(ParsedTransaction.message_id == message_id)
         .one_or_none()
     )
-    write = (
-        session.query(Write)
-        .filter(Write.message_id == message_id, Write.ledger == ledger.SECURO)
-        .one_or_none()
-    )
-    sure_write = (
-        session.query(Write)
-        .filter(Write.message_id == message_id, Write.ledger == ledger.SURE)
-        .one_or_none()
-    )
     rule = matched_rule(session, message, parsed.rule_id if parsed else None)
+    writes = {w.ledger: w for w in session.query(Write).filter(Write.message_id == message_id)}
+
+    # Column 1: who parsed it and what the rule extracted.
+    by = parsed_by(session, message, rule)
+    llm = by.get("llm")
+    if by["kind"] == "llm":
+        row = session.query(LlmParse.parsed).filter(LlmParse.message_id == message_id).one()
+        llm = dict(llm, parsed=row[0])
+
+    # Column 2: the shared fields and the per-ledger table (only with a parse).
+    fields, sources = ledger_fields(session, names, writes, parsed, rule) if parsed else ([], {})
+
+    # Column 3: one card per ledger column.
+    cards = [
+        ledger_card(
+            name,
+            ledger_state(message.status, writes.get(name), rule, name),
+            writes.get(name),
+            rule,
+            message.status,
+        )
+        for name in names
+    ]
 
     return {
         "id": message.id,
         "sender": message.sender,
         "body": message.body,
-        "body_html": highlight_body(message.body, rule.regex) if rule else message.body,
-        "received_at": message.received_at,
         "status": message.status,
-        "display": display_status(
-            message.status, write_statuses(session, [message_id]).get(message_id, ())
-        ),
-        "rule": (
-            {
-                "position": rule.position,
-                "regex": rule.regex,
-                "type": rule.type,
-                "account_id": rule.securo_account_id,
-            }
-            if rule
-            else None
-        ),
-        "llm": llm_parse_info(session, message_id),
+        "by": by,
+        "body_html": highlight_body(message.body, rule.regex) if rule else message.body,
         "legend": regex_legend(rule.regex, message.body) if rule else [],
-        # The receipt card shows the stored transaction snapshot, so it reads
-        # what Securo got even after the rule changes.
-        "txn": (
-            {
-                "amount": "{:,.2f}".format(parsed.amount),
-                "currency": parsed.currency,
-                "type": parsed.type,
-                "date": date_label(parsed.date),
-                "payee": parsed.payee or parsed.description,
-                "account_id": write.account_id if write else None,
-                "category_id": write.category_id if write else None,
-                "to_account_id": write.to_account_id if write else None,
-            }
-            if parsed
-            else None
-        ),
-        "write": (
-            {
-                "ledger_transaction_id": write.ledger_transaction_id,
-                "status": write.status,
-                "attempts": write.attempts,
-                "last_error": write.last_error,
-            }
-            if write
-            else None
-        ),
-        # The Sure card: a transfer rule's one write carries both legs, so
-        # the card reads both references (spec §3). #41 folds this into the
-        # per-ledger cards.
-        "sure_write": (
-            {
-                "ledger_transaction_id": sure_write.ledger_transaction_id,
-                "ledger_transfer_leg_id": sure_write.ledger_transfer_leg_id,
-                "status": sure_write.status,
-                "attempts": sure_write.attempts,
-                "last_error": sure_write.last_error,
-            }
-            if sure_write
-            else None
-        ),
+        "regex_html": highlight_regex(rule.regex) if rule else None,
+        "rule_position": rule.position if rule else None,
+        "shared": shared_fields(message, parsed, rule, llm),
+        "has_parse": parsed is not None,
+        "per_ledger": fields,
+        "sources": sources,
+        "cards": cards,
     }
 
 
-def _render_page(request: Request, sender, status, selected_id: Optional[int]):
-    with db_session() as session:
-        messages = list_messages(session, sender, status)
-        senders = sorted({s for (s,) in session.query(Message.sender).distinct()})
-        # The header count follows the filters, so it never overstates the list.
-        count_query = session.query(Message)
-        if sender:
-            count_query = count_query.filter(Message.sender == sender)
-        count_query = filter_status(count_query, status)
-        total = count_query.count()
-        detail = message_detail(session, selected_id) if selected_id else None
-        if selected_id and detail is None:
-            raise HTTPException(status_code=404)
+def page_url(params: dict, **changes) -> str:
+    """The /sms URL for the current filters with some of them changed; an
+    empty or None value drops the parameter."""
+    merged = {**params, **changes}
+    query = urlencode({k: v for k, v in merged.items() if v not in (None, "")})
+    return "/sms?%s" % query if query else "/sms"
 
-    # The receipt names the account and category; the lists are only fetched
-    # when there is a receipt, and an id stands in when Securo is down.
-    names = {}
-    if detail and detail["txn"]:
-        target = ledger.get(ledger.SECURO)
-        accounts, _ = target.accounts()
-        categories, _ = target.categories()
-        names = {item["id"]: item["name"] for item in accounts + categories}
+
+def _render_page(request: Request, params: dict, selected: Optional[int]):
+    with db_session() as session:
+        names = shown_ledgers(session)
+        active = ledger.active_ledger(session)
+        senders = sorted({s for (s,) in session.query(Message.sender).distinct()})
+
+        # Each ledger column filter keeps only the states it names.
+        filters = {name: params[name] for name in names if params.get(name) in LEDGER_STATES}
+        rows = ledger_rows(session, names, params.get("sender"), params.get("status"))
+        counts = state_counts(rows, names, filters)
+        kept = [row for row in rows if _keeps(row, filters)]
+
+        # The open row's detail; an id that is not a stored SMS is a 404.
+        detail = row_detail(session, selected, names) if selected else None
+        if selected and detail is None:
+            raise HTTPException(status_code=404)
 
     return templates.TemplateResponse(
         request,
         "sms/index.html",
         {
-            "messages": messages,
+            "messages": kept[:LIST_LIMIT],
+            "total": len(kept),
             "senders": senders,
-            "sender": sender,
-            "status": status,
-            "total": total,
+            "stages": STAGES,
+            "params": params,
+            "filters": filters,
+            "ledgers": [(name, LEDGER_LABELS[name]) for name in names],
+            "active": active,
+            "active_label": LEDGER_LABELS.get(active, active),
+            "counts": counts,
+            "states": LEDGER_STATES,
             "detail": detail,
-            "selected": selected_id,
-            "legend": detail["legend"] if detail else [],
-            "statuses": STATUSES,
-            "tones": TONES,
-            "write_tones": WRITE_TONES,
-            "names": names,
+            "selected": selected,
+            "url": lambda **changes: page_url(params, **changes),
             "nav_active": "sms",
         },
     )
+
+
+def _message_id(value: Optional[str]) -> Optional[int]:
+    """The ?sms= value as an id; anything but a number is a 404."""
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        raise HTTPException(status_code=404)
 
 
 @router.get("/sms")
@@ -371,23 +689,16 @@ def sms_page(
     request: Request,
     sender: str | None = None,
     status: str | None = None,
+    securo: str | None = None,
+    sure: str | None = None,
     sms: str | None = None,
 ):
-    # Selection: ?sms= wins; otherwise the newest listed message.
-    if sms is not None:
-        try:
-            selected = int(sms)
-        except ValueError:
-            raise HTTPException(status_code=404)
-    else:
-        selected = None
-    with db_session() as session:
-        if selected is None:
-            rows = list_messages(session, sender, status)
-            selected = rows[0]["id"] if rows else None
-    return _render_page(request, sender, status, selected)
+    # The filters ride in the query string; ?sms= opens one row's detail.
+    params = {"sender": sender, "status": status, ledger.SECURO: securo, ledger.SURE: sure, "sms": sms}
+    return _render_page(request, params, _message_id(sms))
 
 
 @router.get("/sms/{message_id}")
 def sms_detail_page(request: Request, message_id: int):
-    return _render_page(request, None, None, message_id)
+    # A deep link opens the unfiltered list with that row open.
+    return _render_page(request, {"sms": str(message_id)}, message_id)

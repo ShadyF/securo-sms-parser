@@ -1,40 +1,91 @@
+{# The SMS list (#41, spec §6, design 1 "Ledger table"): one full-width table
+   with a status column per ledger. Each ledger header is a state filter with
+   counts. Clicking a row's date or text opens its detail inline under the
+   row, one at a time; clicking again closes it. hx-boost keeps links and the
+   filter form as plain GETs that also work without JavaScript. #}
 {% extends "base.html" %}
 {% block title %}SMS — Securo SMS{% endblock %}
 {% block body %}
-<div id="panes">
-<section class="pane-list" aria-label="Messages">
-  <header class="lh"><h1>SMS</h1><span class="count">{{ total }}</span></header>
-  <form class="filters" method="get" action="/sms" hx-get="/sms" hx-target="#panes" hx-select="#panes" hx-swap="outerHTML" hx-push-url="true">
-    <label>Sender
-      <select name="sender">
-        <option value="">All senders</option>
-        {% for s in senders %}<option value="{{ s }}"{% if s == sender %} selected{% endif %}>{{ s }}</option>{% endfor %}
-      </select>
-    </label>
-    <label>Status
-      <select name="status">
-        <option value="">All statuses</option>
-        {% for st in statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>{% endfor %}
-      </select>
-    </label>
-    {% if selected %}<input type="hidden" name="sms" value="{{ selected }}">{% endif %}
-  </form>
-  <ul class="rows">
-    {% for message in messages %}
-    <li class="{% if selected == message.id %}sel{% endif %}{% if message.status == 'duplicate' %} dim{% endif %}" data-id="{{ message.id }}">
-      <a class="row" href="/sms?sms={{ message.id }}{% if sender %}&sender={{ sender }}{% endif %}{% if status %}&status={{ status }}{% endif %}">
-        <i class="s {{ message.tone }}"></i>
-        <span class="nm">{{ message.sender }}</span>
-        <span class="when">{{ message.received_at.strftime("%d %b %H:%M") }} <b class="{{ message.tone }}">{{ message.display }}</b></span>
-      </a>
-    </li>
-    {% else %}
-    <li class="empty">No messages{% if sender or status %} match the filters{% endif %}.</li>
-    {% endfor %}
-  </ul>
-</section>
-<section class="pane-det" aria-label="Message detail">
-  {% include "sms/_detail.html" %}
-</section>
+{% import "sms/_macros.html" as k %}
+<div id="sms-page" class="sl" hx-boost="true" hx-target="#sms-page" hx-select="#sms-page" hx-swap="outerHTML">
+<form class="filters" method="get" action="/sms">
+  <header class="sl-head">
+    <h1>SMS</h1>
+    <span class="count">{% if total > messages|length %}{{ messages|length }} of {% endif %}{{ total }}</span>
+    <p class="sl-active"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg>New SMS go to <b>{{ active_label }}</b>, the active ledger</p>
+    <div class="sl-tools">
+      <label>Sender
+        <select name="sender">
+          <option value="">All</option>
+          {% for s in senders %}<option value="{{ s }}"{% if s == params.sender %} selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Parse
+        <select name="status">
+          <option value="">All</option>
+          {% for st in stages %}<option value="{{ st }}"{% if st == params.status %} selected{% endif %}>{{ st }}</option>{% endfor %}
+        </select>
+      </label>
+      {% if params.sender or params.status or filters %}<a class="btn ghost" href="/sms">Clear filters</a>{% endif %}
+      <noscript><button class="btn">Filter</button></noscript>
+    </div>
+  </header>
+
+  <div class="sl-scroll">
+  <table class="sl-t">
+    <thead>
+      <tr>
+        <th class="c-when">Received</th>
+        <th class="c-snd">Sender</th>
+        <th>SMS</th>
+        <th class="c-amt">Amount</th>
+        {% for name, label in ledgers %}
+        <th class="c-led">
+          <label class="sl-hf{% if filters[name] %} on{% endif %}">
+            <span>{{ label }}{% if name == active %} <i class="sl-act" title="Active ledger">active</i>{% endif %}</span>
+            <select name="{{ name }}" aria-label="Filter by {{ label }} status">
+              <option value="">Any</option>
+              {% for key, (word, _, _) in states.items() %}<option value="{{ key }}"{% if filters[name] == key %} selected{% endif %}>{{ word }} ({{ counts[name][key] }})</option>{% endfor %}
+            </select>
+          </label>
+        </th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in messages %}
+      {% set open = detail and detail.id == m.id %}
+      {% set toggle = url(sms=None if open else m.id) %}
+      <tr class="{% if open %}open{% endif %}{% if m.status != 'parsed' %} dim{% endif %}" data-id="{{ m.id }}">
+        <td class="c-when"><a href="{{ toggle }}" aria-expanded="{{ 'true' if open else 'false' }}">{{ m.received_at.strftime("%d %b %H:%M") }}</a></td>
+        <td class="c-snd">{{ m.sender }}</td>
+        <td class="c-body"><a href="{{ toggle }}">{% if m.status == 'unparsed' %}<b class="tag pur">Unparsed</b>{% elif m.status == 'duplicate' %}<b class="tag mut">Duplicate</b>{% endif %}{{ m.body }}</a></td>
+        <td class="c-amt amt" title="{{ m.currency or '' }}">{{ m.amount or '—' }}</td>
+        {% for name, _ in ledgers %}<td class="c-led">{{ k.state(states, m.states[name]) }}</td>{% endfor %}
+      </tr>
+      {% if open %}
+      <tr class="sl-x"><td colspan="{{ 4 + ledgers|length }}">{% include "sms/_row_detail.html" %}</td></tr>
+      {% endif %}
+      {% else %}
+      <tr><td colspan="{{ 4 + ledgers|length }}" class="empty">No SMS{% if params.sender or params.status or filters %} match these filters{% endif %}.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if detail and not (messages | selectattr("id", "equalto", detail.id) | list) %}
+  {# The open SMS is filtered out or past the display cap: show it on its own. #}
+  <section class="sl-solo" aria-label="Open SMS">
+    <p class="mutd">This SMS is not in the filtered list. <a class="lnk" href="{{ url(sms=None) }}">Close</a></p>
+    {% include "sms/_row_detail.html" %}
+  </section>
+  {% endif %}
+  </div>
+</form>
+{# Keep the open row in view after a swap or a full load. #}
+<script>
+(function () {
+  function show() { var row = document.querySelector(".sl-t tr.open"); if (row) row.scrollIntoView({ block: "nearest" }); }
+  if (document.readyState === "complete") show(); else window.addEventListener("load", show);
+})();
+</script>
 </div>
 {% endblock %}

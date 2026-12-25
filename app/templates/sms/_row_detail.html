@@ -1,0 +1,113 @@
+{# The inline row detail, in three columns: who parsed the SMS and what the
+   rule extracted; the parsed transaction (shared fields, then the
+   per-ledger table); one card per ledger. Write and Retry buttons come
+   with the manual writes ticket (#42). #}
+{% import "sms/_macros.html" as k %}
+{% set d = detail %}
+<div class="sl-xg">
+  <section aria-label="How this SMS was parsed">
+    <h3>Parsed by</h3>
+    {% set by = d.by %}
+    {% if by.kind == 'rule' %}
+    <a class="sl-by" href="{{ by.url }}" hx-boost="false" title="Open this rule on the Rules page">
+      <svg class="i" aria-hidden="true"><use href="#i-braces"/></svg>
+      <b>Rule #{{ by.position }}</b><span>{{ by.sender }}</span>
+      <span class="sl-ty">{{ by.type }}</span>
+      <svg class="i sl-go" aria-hidden="true"><use href="#i-out"/></svg>
+    </a>
+    {% elif by.kind == 'llm' %}
+    <div class="sl-by llm">
+      <svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>
+      <b>LLM · {{ by.llm.provider }}</b><span>{{ by.llm.verdict }}</span>
+      {% if by.suggestion_url %}<a class="lnk" href="{{ by.suggestion_url }}" hx-boost="false">Open its suggestion</a>{% else %}<span>No rule suggested</span>{% endif %}
+    </div>
+    {% elif by.kind == 'duplicate' %}
+    <div class="sl-by mut">
+      <svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>
+      <b>Duplicate</b>
+      {% if by.original %}<span>of SMS #{{ by.original }}</span><a class="lnk" href="{{ url(sms=by.original, sender=None, status=None, securo=None, sure=None) }}">Open the original</a>{% else %}<span>The original is gone</span>{% endif %}
+    </div>
+    {% elif by.kind == 'queued' %}
+    <div class="sl-by mut"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><b>Queued</b><span>Waiting to be parsed</span></div>
+    {% else %}
+    <div class="sl-by pur">
+      <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+      <b>Unparsed</b>
+      {% if by.llm and by.llm.status == 'dead' %}<span class="err">LLM parse dead-lettered{% if by.llm.last_error %}: {{ by.llm.last_error }}{% endif %}</span>
+      {% elif by.llm and by.llm.last_error %}<span>The worker is retrying the LLM parse.</span>
+      {% else %}<span>No SMS rule matched</span>{% endif %}
+      <a class="lnk" href="/rules/playground?sender={{ d.sender | urlencode }}&body={{ d.body | urlencode }}" hx-boost="false">Open in playground</a>
+    </div>
+    {% endif %}
+
+    <div class="smsbox">
+      <button type="button" class="btn" data-copy-body="{{ d.body | urlencode }}" aria-label="Copy original SMS">
+        <svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span>
+      </button>
+      <p class="box">{{ d.body_html }}</p>
+    </div>
+
+    {% if d.legend %}
+    <h3>Extracted</h3>
+    <ul class="sl-ext">
+      {% for name, value, tone in d.legend %}<li><i style="background:var(--{{ tone }})"></i><code>{{ name }}</code><b>{{ value }}</b></li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if d.regex_html %}
+    <details class="sl-rx"><summary>Rule #{{ d.rule_position }} regex</summary><pre class="box">{{ d.regex_html }}</pre></details>
+    {% endif %}
+  </section>
+
+  <section aria-label="Transaction">
+    <h3>Transaction</h3>
+    {% if d.shared %}
+    <p class="sl-sub">{{ 'Same in every ledger' if d.has_parse else 'The LLM answer; ledger fields come once the suggestion is approved' }}</p>
+    <dl class="sl-kv">
+      {% for label, value, note in d.shared %}
+      <div><dt>{{ label }}</dt><dd><span class="{{ 'amt' if label == 'Amount' }}">{{ value }}</span>{% if note %}<small>{{ note }}</small>{% endif %}</dd></div>
+      {% endfor %}
+    </dl>
+    {% endif %}
+    {% if d.per_ledger %}
+    <p class="sl-sub">Per ledger</p>
+    <table class="sl-pl">
+      <thead><tr><th></th>{% for name, label in ledgers %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for label, values, differs in d.per_ledger %}
+        <tr class="{{ 'diff' if differs }}">
+          <th scope="row">{{ label }}{% if differs %}<em>differs</em>{% endif %}</th>
+          {% for name, _ in ledgers %}
+          <td>{% if values[name] %}{{ values[name] }}{% elif label == 'Account' %}<span class="err">No account</span>{% else %}<span class="mutd">None</span>{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+        <tr>
+          <th scope="row">Category source</th>
+          {% for name, _ in ledgers %}<td>{{ d.sources[name] }}</td>{% endfor %}
+        </tr>
+      </tbody>
+    </table>
+    {% endif %}
+    {% if not d.shared %}
+    <p class="sl-none">{% if d.status == 'duplicate' %}No transaction: duplicates are stored, never reprocessed.{% elif d.status == 'accepted' %}No transaction yet: the SMS waits to be parsed.{% else %}No transaction: nothing was extracted.{% endif %}</p>
+    {% endif %}
+  </section>
+
+  <section aria-label="Ledgers">
+    <h3>Ledgers</h3>
+    {% for card in d.cards %}
+    <div class="sl-led">
+      <div class="sl-led-h"><b>{{ card.label }}</b>{{ k.state(states, card.state) }}</div>
+      {% if card.write %}
+      {% set w = card.write %}
+      {% if w.legs_note %}<p>{{ w.legs_note }}</p>{% endif %}
+      {% if w.refs %}<p class="mono mutd">{{ w.refs | join(' · ') }}</p>{% endif %}
+      {% if w.error %}<p class="err">{{ w.error }}</p>{% endif %}
+      <p class="mutd">{{ w.attempts }} {{ 'attempt' if w.attempts == 1 else 'attempts' }}{% if card.reason %} · {{ card.reason }}{% endif %}</p>
+      {% else %}
+      <p class="mutd">{{ card.reason }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+</div>

@@ -1,0 +1,5 @@
+{# One SMS's state in one ledger: icon and word in the state's tone. #}
+{% macro state(states, key) -%}
+{% set label, tone, icon = states[key] -%}
+<span class="ls {{ tone }}">{% if icon %}<svg class="i" aria-hidden="true"><use href="#{{ icon }}"/></svg>{% endif %}{{ label }}</span>
+{%- endmacro %}
