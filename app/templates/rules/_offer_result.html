@@ -1,6 +1,6 @@
 {# The accepted save offer (#40): how many refused SMS went back on the queue. #}
 <li class="offer">
-  <div class="note" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><strong>{% if count %}Write queued · {{ count }} SMS to {{ label }}.{% else %}No SMS wait for this rule any more.{% endif %}</strong>
-    <p>{% if count %}The SMS list shows each write as it finishes.{% else %}They were written or discarded elsewhere.{% endif %}</p>
+  <div class="note" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><strong>{% if count %}Write queued · {{ count }} SMS to {{ label }}.{% elif not has_account %}The rule has no {{ label }} account now.{% else %}No SMS wait for this rule any more.{% endif %}</strong>
+    <p>{% if count %}The SMS list shows each write as it finishes.{% elif not has_account %}Nothing was written. Pick a {{ label }} account and save the rule again.{% else %}They were written or discarded elsewhere.{% endif %}</p>
   </div>
 </li>

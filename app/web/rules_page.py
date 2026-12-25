@@ -450,6 +450,7 @@ def _write_offers(session, rule: Rule) -> list[dict]:
 @router.post("/rules/{rule_id}/write-waiting/{ledger_name}")
 def write_waiting_route(request: Request, rule_id: int, ledger_name: str):
     """Accept the save offer: write the rule's refused SMS to one ledger (#40)."""
+    # An unknown ledger or rule is a bad link.
     if ledger_name not in ledger.LEDGERS:
         raise HTTPException(status_code=404)
     with db_session() as session:
@@ -458,9 +459,12 @@ def write_waiting_route(request: Request, rule_id: int, ledger_name: str):
             raise HTTPException(status_code=404)
         sender = rule.sender
 
-        # The same reset as the Inbox row's Retry all: each SMS takes the
-        # rule's account as it is now and the category from payee memory.
-        queued = jobs.retry_no_account(session, ledger_name, rule_id)
+        # A stale offer whose rule lost its account writes nothing: each SMS
+        # would only be refused again. Otherwise the same reset as the Inbox
+        # row's Retry all: each SMS takes the rule's account as it is now
+        # and the category from payee memory.
+        has_account = rule.accounts_for(ledger_name)[0] is not None
+        queued = jobs.retry_no_account(session, ledger_name, rule_id) if has_account else []
 
     # The writes go on the queue only after the resets committed.
     for message_id in queued:
@@ -474,7 +478,12 @@ def write_waiting_route(request: Request, rule_id: int, ledger_name: str):
     return templates.TemplateResponse(
         request,
         "rules/_offer_result.html",
-        {"request": request, "label": LABELS[ledger_name], "count": len(queued)},
+        {
+            "request": request,
+            "label": LABELS[ledger_name],
+            "count": len(queued),
+            "has_account": has_account,
+        },
     )
 
 

@@ -44,7 +44,7 @@ def writes(monkeypatch):
     """Record enqueue_write calls instead of touching Redis."""
     enqueued = []
     monkeypatch.setattr(
-        routes.jobs, "enqueue_write", lambda mid, ledger_name="securo": enqueued.append(mid)
+        routes.jobs, "enqueue_write", lambda mid, ledger_name="securo", **_: enqueued.append(mid)
     )
     return enqueued
 

@@ -145,7 +145,7 @@ def test_rule_without_an_account_for_the_ledger_is_refused_at_write(db_session, 
     message = Message(sender="ALERTS-BANK", body="Paid 40 at SYNTHETIC GROCER", status="accepted")
     db_session.add(message)
     db_session.commit()
-    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, ledger_name=SECURO: None)
+    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, ledger_name=SECURO, **_: None)
     monkeypatch.setattr(categorize, "categorization_enabled", lambda session: False)
 
     jobs.parse_message(message.id)

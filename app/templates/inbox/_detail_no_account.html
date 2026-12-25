@@ -3,7 +3,7 @@
    The row stays until every waiting SMS is written or discarded. #}
 <section class="pane-det" id="pane-det" aria-label="Rule #{{ d.rule_id }} has no {{ d.label }} account">
   <header class="dh">
-    <h2>Rule #{{ d.rule_id }} · {{ d.sender }} has no {{ d.label }} account <small class="rcv">first refused {{ d.first_refused }}</small></h2>
+    <h2>Rule #{{ d.rule_id }} · {{ d.sender }} has no {{ d.label }} account <small class="rcv">oldest SMS {{ d.oldest }}</small></h2>
     <div class="meta">
       <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg>No account</span>
       {% if d.has_account %}

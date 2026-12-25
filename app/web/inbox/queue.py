@@ -289,8 +289,12 @@ def no_account_conditions(session) -> list[dict]:
     for group in no_account.groups(session):
         rule, name, writes = group["rule"], group["ledger"], group["writes"]
 
-        # The row's age is the wait of its oldest SMS.
-        first = session.get(Message, writes[0].message_id)
+        # The row's age is the wait of its oldest SMS, as the pane shows it.
+        received = [
+            m.received_at
+            for m in (session.get(Message, w.message_id) for w in writes)
+            if m is not None
+        ]
         count = len(writes)
         rows.append(
             {
@@ -301,7 +305,7 @@ def no_account_conditions(session) -> list[dict]:
                 "title": f"Rule #{rule.id} · {rule.sender}",
                 "kind": "NO ACCOUNT",
                 "reason": f"has no {ledger_label(name)} account",
-                "age": _age(first.received_at) if first else "",
+                "age": _age(min(received)) if received else "",
                 "summary": f"{count} SMS waiting",
                 "waiters": count,
                 "icon": "#i-ban",

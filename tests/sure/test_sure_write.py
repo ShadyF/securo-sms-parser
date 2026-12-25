@@ -112,7 +112,7 @@ def _sms(session) -> int:
 def _parse_and_write(session, message_id, monkeypatch):
     # The parse runs in-process; the write it enqueues runs right after.
     queued = []
-    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO: queued.append((mid, name)))
+    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO, **_: queued.append((mid, name)))
     jobs.parse_message(message_id)
     for mid, name in queued:
         jobs.write_message(mid, name)
@@ -260,7 +260,7 @@ def test_securo_stays_the_target_when_securo_is_active(sure, db_session, llm, mo
     message_id = _sms(db_session)
     llm["answers"] = [json.dumps({"category": None})]
     queued = []
-    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO: queued.append((mid, name)))
+    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO, **_: queued.append((mid, name)))
     monkeypatch.setattr(categorize.securo_lists, "categories", lambda: ([], True))
 
     jobs.parse_message(message_id)
@@ -315,7 +315,7 @@ def test_write_enqueued_for_sure_stays_on_sure_after_a_switch_back(sure, db_sess
     message_id = _sms(db_session)
     llm["answers"] = [json.dumps({"category": None})]
     queued = []
-    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO: queued.append((mid, name)))
+    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO, **_: queued.append((mid, name)))
     jobs.parse_message(message_id)
 
     # The owner switches back to Securo before the write job runs.

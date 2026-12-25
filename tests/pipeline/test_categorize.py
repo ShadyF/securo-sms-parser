@@ -161,7 +161,7 @@ def test_parse_job_writes_without_a_category_when_nothing_fits(
     env["answers"] = [json.dumps({"category": None})]
     enqueued = []
     monkeypatch.setattr(
-        jobs, "enqueue_write", lambda mid, ledger_name="securo": enqueued.append(mid)
+        jobs, "enqueue_write", lambda mid, ledger_name="securo", **_: enqueued.append(mid)
     )
     db_session.add(
         Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", securo_account_id="acct-1")
@@ -186,7 +186,7 @@ def test_parse_job_writes_without_a_category_when_nothing_fits(
 def test_parse_job_writes_when_the_category_is_known(db_session, env, monkeypatch):
     enqueued = []
     monkeypatch.setattr(
-        jobs, "enqueue_write", lambda mid, ledger_name="securo": enqueued.append(mid)
+        jobs, "enqueue_write", lambda mid, ledger_name="securo", **_: enqueued.append(mid)
     )
     db_session.add(PayeeCategory(ledger="securo", payee_key="cafe nile", category_id="cat-1"))
     db_session.add(

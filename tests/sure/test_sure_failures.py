@@ -369,7 +369,7 @@ def test_sure_episode_pins_its_own_row_with_retry_all(sure, client, db_session, 
 
     # Retry all resets the Sure waiters only and requeues them to Sure.
     calls = []
-    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO: calls.append((mid, name)))
+    monkeypatch.setattr(jobs, "enqueue_write", lambda mid, name=SECURO, **_: calls.append((mid, name)))
     resp = client.post("/auth/sure/retry-all", headers={"hx-request": "true"})
     assert resp.status_code == 200
     assert calls == [(sure_mid, SURE)]

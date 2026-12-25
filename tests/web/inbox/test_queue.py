@@ -46,7 +46,7 @@ def _env(monkeypatch):
 def enqueued(monkeypatch):
     """Record job enqueues instead of touching Redis."""
     calls = []
-    monkeypatch.setattr(app.pipeline.jobs, "enqueue_write", lambda mid, ledger_name="securo": calls.append(("write", mid)))
+    monkeypatch.setattr(app.pipeline.jobs, "enqueue_write", lambda mid, ledger_name="securo", **_: calls.append(("write", mid)))
     monkeypatch.setattr(app.pipeline.jobs, "enqueue_parse", lambda mid: calls.append(("parse", mid)))
     return calls
 
@@ -457,7 +457,7 @@ def enqueued_ledgers(monkeypatch):
     calls = []
     monkeypatch.setattr(
         app.pipeline.jobs, "enqueue_write",
-        lambda mid, ledger_name="securo": calls.append((mid, ledger_name)),
+        lambda mid, ledger_name="securo", **_: calls.append((mid, ledger_name)),
     )
     return calls
 

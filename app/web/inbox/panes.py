@@ -550,10 +550,12 @@ def auth_detail_context(session, ledger_name: str) -> Optional[dict]:
         ),
     }
 
+
 def no_account_detail_context(session, ledger_name: str, rule_id: int) -> Optional[dict]:
     """One rule's no-account refusal pane (#40): the SMS that wait on the
     rule, whether the rule has an account for the ledger now, and the
     Retry all and Discard all routes. None once no SMS waits on it."""
+    # A deleted rule or an emptied row has no pane.
     rule = session.get(Rule, rule_id)
     writes = no_account.waiting(session, ledger_name, rule_id) if rule else []
     if not writes:
@@ -591,7 +593,7 @@ def no_account_detail_context(session, ledger_name: str, rule_id: int) -> Option
         "rule_id": rule_id,
         "sender": rule.sender,
         "has_account": rule.accounts_for(ledger_name)[0] is not None,
-        "first_refused": oldest,
+        "oldest": oldest,
         "sms": sms,
         "count": len(writes),
         "retry_all_url": f"{route}/retry-all",

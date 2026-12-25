@@ -5,9 +5,9 @@ once with error_kind no_account (ADR 0001). The Inbox shows these as one
 pinned row per rule and ledger, which stays while any of them waits; it
 does not hide when the rule is edited or the active ledger switches back.
 
-This module owns the waiting query and the notification decision: one
-normal-priority notification when the first SMS of a rule is refused, and
-silence for every later SMS while the row stands. The retry and discard of
+This module owns the waiting query and the refusal itself, which tells the
+write job whether the SMS opened its rule's row: only that SMS notifies,
+and every later SMS joins silently while the row stands. The retry and discard of
 a whole group live in jobs, which owns the retry policy. A refused write
 whose rule was deleted belongs to no group; it stays an ordinary dead
 letter row, since there is no rule to fix.
@@ -15,9 +15,9 @@ letter row, since there is no rule to fix.
 
 from typing import Optional
 
+from sqlalchemy import and_, or_
+
 from app.models import ParsedTransaction, Rule, Write
-from app.pipeline import notify
-from app.web.inbox import keys
 
 KIND = "no_account"
 
@@ -70,42 +70,52 @@ def grouped_write_ids(session) -> set[int]:
     return {write.id for row in groups(session) for write in row["writes"]}
 
 
-def starts_row(session, write_id: int) -> Optional[tuple[int, str]]:
-    """(rule id, ledger) when this refused write opened its rule's row.
+def refusal_text(label: str) -> str:
+    """The error a refused write keeps; a retry keeps it as its marker."""
+    return f"rule has no {label} account"
 
-    The oldest waiting write of a group owns the row. Each refusal commits
-    before it asks, so of two refusals racing for an empty row exactly one
-    sees itself as the oldest. None when the write joined a standing row or
-    belongs to no group.
+
+def refuse(session, message_id: int, ledger_name: str, label: str) -> Optional[int]:
+    """Dead-letter a write as a no-account refusal; returns its rule id when
+    the refusal opened that rule's row, else None.
+
+    The rule row is locked first, so two refusals of the same rule run one
+    after the other: the second sees the first one's dead write and joins
+    its row. A row stands while another refusal of the rule waits (dead),
+    or while one is back on the queue from Retry all or the save offer
+    (pending, still carrying the refusal text): a new SMS in that window
+    joins it too. A write whose rule was deleted opens no row.
     """
-    # The write and the rule its parse names.
-    row = _waiting_query(session).filter(Write.id == write_id).one_or_none()
-    if row is None:
-        return None
-    write, rule_id = row
+    # The write and the rule its parse names, the rule under lock.
+    write = (
+        session.query(Write)
+        .filter(Write.message_id == message_id, Write.ledger == ledger_name)
+        .one()
+    )
+    rule_id = write.parsed.rule_id if write.parsed is not None else None
+    rule = session.get(Rule, rule_id, with_for_update=True) if rule_id is not None else None
 
-    # The row is new when no older write of the same rule waits on it.
-    older = (
-        _waiting_query(session)
+    # Record the refusal in the same transaction as the check below.
+    write.last_error = refusal_text(label)
+    write.error_kind = KIND
+    write.status = "dead"
+    session.flush()
+    if rule is None:
+        return None
+
+    # Any other waiting or retried refusal of the rule means the row stands.
+    standing = (
+        session.query(Write.id)
+        .join(ParsedTransaction, ParsedTransaction.message_id == Write.message_id)
         .filter(
             Write.ledger == write.ledger,
-            ParsedTransaction.rule_id == rule_id,
-            Write.id < write.id,
+            ParsedTransaction.rule_id == rule.id,
+            Write.id != write.id,
+            or_(
+                and_(Write.status == "dead", Write.error_kind == KIND),
+                and_(Write.status == "pending", Write.last_error == refusal_text(label)),
+            ),
         )
         .first()
     )
-    return None if older is not None else (rule_id, write.ledger)
-
-
-def notify_refused(session, write_id: int, sender: str, label: str) -> None:
-    """Send the one notification of a rule's refusal row, if this write opened it.
-
-    ``label`` is the ledger's owner-facing name. The notification names the
-    rule number, the sender and the ledger; never SMS text, amounts, payees
-    or account names.
-    """
-    opened = starts_row(session, write_id)
-    if opened is None:
-        return
-    rule_id, ledger_name = opened
-    notify.event_no_account(sender, rule_id, label, keys.no_account_key(ledger_name, rule_id))
+    return None if standing is not None else rule.id

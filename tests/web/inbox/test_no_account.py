@@ -6,15 +6,19 @@ with no endpoint called. Synthetic senders, accounts and payees only; the
 repo is public.
 """
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 import app.ledger
 import app.main as main_module
 import app.pipeline.jobs as jobs
 import app.pipeline.notify
+from app.db import get_engine
+from app.db import db_session as app_db_session
 from app.ledger import SECURO, SURE, WriteResult
 from app.models import AppSetting, Message, Rule, Write
 from app.pipeline import categorize, no_account
@@ -79,7 +83,11 @@ def enqueued(monkeypatch):
     """Every write job put on the queue, as (message id, ledger)."""
     calls = []
     monkeypatch.setattr(
-        jobs, "enqueue_write", lambda mid, ledger_name=SECURO: calls.append((mid, ledger_name))
+        jobs,
+        "enqueue_write",
+        lambda mid, ledger_name=SECURO, automatic=False: calls.append(
+            (mid, ledger_name, automatic) if automatic else (mid, ledger_name)
+        ),
     )
     return calls
 
@@ -120,7 +128,7 @@ def _refused_sms(session, sender: str = SENDER, minutes_ago: int = 0) -> int:
     session.add(message)
     session.commit()
     jobs.parse_message(message.id)
-    jobs.write_message(message.id, SURE)
+    jobs.write_message(message.id, SURE, automatic=True)
     return message.id
 
 
@@ -214,6 +222,27 @@ def test_inbox_page_pins_the_row_and_its_pane_links_the_rule(db_session, ledgers
 def test_a_bad_refusal_link_is_refused(client, db_session):
     assert client.get("/no-account/ledgerx/1").status_code == 404
     assert client.get("/?item=noacct-ledgerx-1").status_code == 404
+    assert client.get("/?item=noacct-sure-\u00b2").status_code == 404
+
+
+def test_a_row_that_emptied_opens_the_gone_panel(db_session, ledgers, enqueued, pushed, client):
+    rule = _rule(db_session)
+    message_id = _refused_sms(db_session)
+    jobs.discard_write(db_session, message_id, SURE)
+    db_session.commit()
+    html = client.get(f"/?item=noacct-sure-{rule.id}").text
+    assert "This item is no longer waiting" in html
+
+
+def test_retry_all_from_a_stale_tab_or_without_javascript(db_session, ledgers, enqueued, pushed, client):
+    rule = _rule(db_session)
+    _refused_sms(db_session)
+
+    # A plain form post lands on the Inbox; a second click finds nothing.
+    first = client.post(f"/no-account/sure/{rule.id}/retry-all", follow_redirects=False)
+    assert first.status_code == 303
+    stale = client.post(f"/no-account/sure/{rule.id}/retry-all", headers={"hx-request": "1"})
+    assert "This item is no longer waiting" in stale.text
 
 
 # --- the notification ---
@@ -266,18 +295,105 @@ def test_a_retry_that_is_refused_again_stays_silent(db_session, ledgers, enqueue
     assert len(no_account.waiting(db_session, SURE, rule.id)) == 1
 
 
-def test_two_refusals_that_race_for_a_new_row_notify_once(db_session, ledgers, enqueued, pushed):
-    # Both writes are refused and committed before either asks.
+def test_two_refusals_that_race_for_a_new_row_open_it_once(db_session, ledgers, enqueued):
+    # Two parsed SMS of one rule, both still waiting for their write job.
     rule = _rule(db_session)
-    first = _refused_sms(db_session)
-    second = _refused_sms(db_session)
-    pushed.clear()
-    first_id = _sure_write(db_session, first).id
-    second_id = _sure_write(db_session, second).id
+    message_ids = []
+    for _ in range(2):
+        message = Message(sender=SENDER, body=BODY, status="accepted",
+                          received_at=datetime.now(timezone.utc))
+        db_session.add(message)
+        db_session.commit()
+        jobs.parse_message(message.id)
+        message_ids.append(message.id)
 
-    # Only the oldest write of the group owns the row's notification.
-    assert no_account.starts_row(db_session, second_id) is None
-    assert no_account.starts_row(db_session, first_id) == (rule.id, SURE)
+    # The first refusal holds the rule's lock while the second one starts.
+    first_session = Session(bind=get_engine())
+    opened = {}
+    try:
+        opened["first"] = no_account.refuse(first_session, message_ids[0], SURE, "Sure")
+
+        def second():
+            with app_db_session() as session:
+                opened["second"] = no_account.refuse(session, message_ids[1], SURE, "Sure")
+
+        worker = threading.Thread(target=second)
+        worker.start()
+        worker.join(timeout=1)
+        assert worker.is_alive(), "the second refusal must wait for the rule lock"
+
+        # Once the first commits, the second sees its row and joins it.
+        first_session.commit()
+        worker.join(timeout=10)
+    finally:
+        first_session.close()
+    assert opened == {"first": rule.id, "second": None}
+
+
+def test_a_new_sms_during_retry_all_joins_the_row_silently(db_session, ledgers, enqueued, pushed):
+    rule = _rule(db_session)
+    _refused_sms(db_session)
+    pushed.clear()
+
+    # Retry all put the waiting SMS back on the queue; a new SMS is refused
+    # before that retry ran. The row still stands, so nothing is pushed.
+    jobs.retry_no_account(db_session, SURE, rule.id)
+    db_session.commit()
+    _refused_sms(db_session)
+    assert pushed == []
+
+
+def test_an_owner_started_write_never_notifies(db_session, ledgers, enqueued, pushed):
+    # A write job without the automatic flag, as bulk and manual writes
+    # will start them (#42), refuses without a push.
+    _rule(db_session)
+    message = Message(sender=SENDER, body=BODY, status="accepted",
+                      received_at=datetime.now(timezone.utc))
+    db_session.add(message)
+    db_session.commit()
+    jobs.parse_message(message.id)
+    jobs.write_message(message.id, SURE)
+    assert _sure_write(db_session, message.id).error_kind == "no_account"
+    assert pushed == []
+
+
+def test_parse_marks_its_write_job_automatic(db_session, ledgers, enqueued):
+    _rule(db_session)
+    message = Message(sender=SENDER, body=BODY, status="accepted",
+                      received_at=datetime.now(timezone.utc))
+    db_session.add(message)
+    db_session.commit()
+    jobs.parse_message(message.id)
+    assert enqueued == [(message.id, SURE, True)]
+
+
+def test_a_transfer_without_its_destination_is_refused_into_the_row(
+    db_session, ledgers, enqueued, pushed
+):
+    # A Sure source account but no Sure destination: no account for Sure.
+    rule = _rule(db_session, sure_account_id="sure-acct-1", is_transfer=True,
+                 securo_to_account_id="securo-acct-2")
+    _refused_sms(db_session)
+    [row] = inbox_queue.no_account_conditions(db_session)
+    assert row["key"] == keys.no_account_key(SURE, rule.id)
+    assert len(pushed) == 1
+
+
+def test_a_securo_refusal_gets_a_securo_row(db_session, ledgers, enqueued, pushed):
+    # Securo active, and the rule has only a Sure account.
+    db_session.query(AppSetting).filter_by(key="active_ledger").update({"value": SECURO})
+    db_session.commit()
+    rule = _rule(db_session, securo_account_id=None, sure_account_id="sure-acct-1")
+    message = Message(sender=SENDER, body=BODY, status="accepted",
+                      received_at=datetime.now(timezone.utc))
+    db_session.add(message)
+    db_session.commit()
+    jobs.parse_message(message.id)
+    jobs.write_message(message.id, SECURO, automatic=True)
+
+    [row] = inbox_queue.no_account_conditions(db_session)
+    assert (row["key"], row["reason"]) == (keys.no_account_key(SECURO, rule.id), "has no Securo account")
+    assert pushed[0][0] == f"No Securo account · {SENDER}"
 
 
 # --- Retry all and Discard all ---
@@ -394,3 +510,17 @@ def test_the_offer_without_javascript_returns_to_the_rule(db_session, ledgers, e
     assert resp.status_code == 303
     assert resp.headers["location"] == f"/rules?sender={SENDER}&rule={rule.id}"
     assert client.post(f"/rules/{rule.id}/write-waiting/ledgerx").status_code == 404
+
+
+def test_a_stale_offer_for_a_rule_without_an_account_writes_nothing(
+    db_session, ledgers, enqueued, pushed, client
+):
+    rule = _rule(db_session)
+    _refused_sms(db_session)
+    enqueued.clear()
+
+    # The account was removed after the offer showed: nothing is queued.
+    resp = client.post(f"/rules/{rule.id}/write-waiting/sure", headers={"hx-request": "1"})
+    assert "The rule has no Sure account now." in resp.text
+    assert enqueued == []
+    assert inbox_queue.no_account_conditions(db_session)[0]["waiters"] == 1

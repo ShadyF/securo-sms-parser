@@ -152,10 +152,15 @@ def enqueue_parse(message_id: int) -> None:
     queue().enqueue_call(parse_message, [message_id], retry=Retry(RETRY_COUNT, JOB_RETRY_BACKOFF))
 
 
-def enqueue_write(message_id: int, ledger_name: str = ledger.SECURO) -> None:
+def enqueue_write(
+    message_id: int, ledger_name: str = ledger.SECURO, automatic: bool = False
+) -> None:
+    """Queue one ledger write. ``automatic`` marks the write the pipeline
+    starts for a new SMS; only such a write may notify a no-account
+    refusal, since owner-started writes send no pushes (#27)."""
     queue().enqueue_call(
         write_message,
-        [message_id, ledger_name],
+        [message_id, ledger_name, automatic],
         retry=Retry(MAX_ATTEMPTS - 1, JOB_RETRY_BACKOFF),
     )
 
@@ -357,7 +362,7 @@ def parse_message(message_id: int) -> None:
         # job resends this data, so a later rule edit cannot change a retry.
         store_parsed_transaction(session, message.id, transaction.rule_id, transaction, target)
 
-    enqueue_write(message_id, target)
+    enqueue_write(message_id, target, automatic=True)
 
 
 def _llm_fallback(session, message, rules, target: str = ledger.SECURO) -> None:
@@ -554,8 +559,11 @@ def _self_checked_regex(
     return regex
 
 
-def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
-    # Jobs queued before #34 carry no ledger and are Securo writes.
+def write_message(
+    message_id: int, ledger_name: str = ledger.SECURO, automatic: bool = False
+) -> None:
+    # Jobs queued before #34 carry no ledger and are Securo writes; jobs
+    # queued before #40 carry no automatic flag and stay silent.
     target = ledger.get(ledger_name)
 
     with db_session() as session:
@@ -628,18 +636,18 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
         # The rule has no account for this ledger (or a transfer lacks its
         # destination): a no-account refusal dead-letters at once, since a
         # retry of the same data cannot fix it (ADR 0001). It joins its
-        # rule's pinned Inbox row (#40).
-        _record_failure(
-            message_id, ledger_name, f"rule has no {target.label} account", dead=True,
-            kind="no_account",
-        )
+        # rule's pinned Inbox row (#40). The refusal and the check whether
+        # it opened that row share one transaction under the rule's lock.
+        with db_session() as session:
+            opened = no_account.refuse(session, message_id, ledger_name, target.label)
 
-        # Only an automatic write may notify, and only the SMS that opens
-        # the rule's row: a retry (it keeps its prior error) stays silent,
-        # since the owner started it (#27: manual writes send no pushes).
-        if attempts == 1 and not prior_error:
-            with db_session() as session:
-                no_account.notify_refused(session, write_id, sender, target.label)
+        # Only the first attempt of an automatic write may notify, and only
+        # when it opened the row: owner-started writes send no pushes (#27).
+        # The push goes out after the commit, with no session held.
+        if opened is not None and automatic and attempts == 1:
+            notify.event_no_account(
+                sender, opened, target.label, keys.no_account_key(ledger_name, opened)
+            )
         return
 
     try:

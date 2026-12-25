@@ -751,6 +751,7 @@ def _retry_all(request: Request, ledger_name: str):
             jobs.enqueue_parse(message_id)
     return response
 
+
 def _no_account_key(ledger_name: str, rule_id: int) -> str:
     """The key of one rule's refusal row; an unknown ledger is a bad link."""
     if ledger_name not in ledger.LEDGERS:
@@ -810,6 +811,7 @@ def no_account_discard_all_route(request: Request, ledger_name: str, rule_id: in
     key = _no_account_key(ledger_name, rule_id)
     label = ledger.get(ledger_name).label
     with db_session() as session:
+        # Jobs owns the discard; a stale tab finds nothing left to drop.
         discarded = jobs.discard_no_account(session, ledger_name, rule_id)
         if not discarded:
             # Written or discarded in another tab meanwhile.

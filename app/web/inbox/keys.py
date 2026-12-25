@@ -16,9 +16,10 @@ TOKEN = "token"
 # The prefix of every other ledger's pinned auth episode row.
 AUTH_PREFIX = "auth-"
 
-# The ledgers with a pinned auth episode row; kept here, not imported from
-# app.ledger, so this module stays free of app imports.
-AUTH_LEDGERS = ("securo", "sure")
+# Every ledger key; kept here, not imported from app.ledger, so this module
+# stays free of app imports. Each ledger has a pinned auth episode row.
+LEDGERS = ("securo", "sure")
+AUTH_LEDGERS = LEDGERS
 
 # The prefix of every item key: s suggestion, w write, p parse, u unparsed.
 ITEM_PREFIXES = "swpu"
@@ -76,10 +77,11 @@ def no_account_route(ledger_name: str, rule_id: int) -> str:
 
 def no_account_target(key: str) -> Optional[tuple[str, int]]:
     """(ledger, rule id) behind a no-account refusal key, or None for any other key."""
+    # Split "noacct-<ledger>-<id>"; the id must be plain ASCII digits.
     if not key.startswith(NO_ACCOUNT_PREFIX):
         return None
     ledger_name, _, rule_id = key[len(NO_ACCOUNT_PREFIX):].partition("-")
-    if ledger_name not in AUTH_LEDGERS or not rule_id.isdigit():
+    if ledger_name not in LEDGERS or not (rule_id.isascii() and rule_id.isdigit()):
         return None
     return ledger_name, int(rule_id)
 
