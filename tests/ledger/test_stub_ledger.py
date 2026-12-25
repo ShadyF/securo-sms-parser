@@ -135,8 +135,10 @@ def test_write_job_writes_through_the_stub(db_session, stub):
     # The row records the stub's id as written.
     db_session.expire_all()
     write = db_session.query(Write).filter(Write.message_id == message_id).one()
-    assert (write.status, write.securo_transaction_id) == ("succeeded", "stub-txn-1")
-    assert db_session.get(Message, message_id).status == "written"
+    assert (write.status, write.ledger_transaction_id) == ("succeeded", "stub-txn-1")
+    assert write.ledger == "securo"
+    # Written is per ledger: the message stays at its pipeline stage.
+    assert db_session.get(Message, message_id).status == "parsed"
 
 
 def test_write_job_keeps_the_transfer_leg_id(db_session, stub):
@@ -147,7 +149,7 @@ def test_write_job_keeps_the_transfer_leg_id(db_session, stub):
 
     db_session.expire_all()
     write = db_session.query(Write).filter(Write.message_id == message_id).one()
-    assert write.securo_transfer_leg_id == "stub-leg-1"
+    assert write.ledger_transfer_leg_id == "stub-leg-1"
 
 
 def test_auth_refusal_from_any_ledger_dead_letters_at_once(db_session, stub, pushes):

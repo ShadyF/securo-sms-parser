@@ -118,7 +118,8 @@ def test_save_stores_a_transfer_rule(client):
             .order_by(Rule.position)
             .all()[-1]
         )
-        assert last.to_account_id == "acct-2"
+        assert last.securo_to_account_id == "acct-2"
+        assert last.is_transfer is True
     assert "Transfer → " in resp.text
 
 

@@ -15,11 +15,19 @@ from markupsafe import escape
 from app.pipeline import jobs
 from app import ledger
 from app.pipeline import token_episode
-from app.web.sms_browser import date_label, display_status, highlight_body, matched_rule, regex_legend
+from app.web.sms_browser import (
+    date_label,
+    display_status,
+    highlight_body,
+    matched_rule,
+    regex_legend,
+    stored_rule_id,
+    write_statuses,
+)
 from app.web.inbox import keys
 from app.web.inbox.queue import VERDICTS, VERDICT_FALLBACK, items, money
 from app.pipeline.llm import rule_type_for
-from app.models import LlmParse, Message, Rule, Suggestion, Write
+from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
 from app.rules.validation import (
     MAX_CAPTURE_GROUPS,
     MAX_PATTERN_LENGTH,
@@ -82,11 +90,14 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         .order_by(Message.received_at.desc(), Message.id.desc())
         .all()
     )
-    writes = (
-        {
-            w.message_id: w
-            for w in session.query(Write).filter(Write.message_id.in_([r.id for r in rows]))
-        }
+    # Each row's ledger write statuses and parsed rule, in one query each.
+    statuses = write_statuses(session, [r.id for r in rows])
+    rule_ids = (
+        dict(
+            session.query(ParsedTransaction.message_id, ParsedTransaction.rule_id).filter(
+                ParsedTransaction.message_id.in_([r.id for r in rows])
+            )
+        )
         if rows
         else {}
     )
@@ -104,13 +115,11 @@ def review_context(session, suggestion_id: int, form: Optional[dict] = None) -> 
         )
         if row_txn is not None:
             matched += 1
-            if row.status == "written":
-                written_matched += 1
-        display = display_status(row.status, writes[row.id].status if row.id in writes else None)
+        display = display_status(row.status, statuses.get(row.id, ()))
+        if row_txn is not None and display == "written":
+            written_matched += 1
         # The stored rule_id wins; only legacy rows recompute (#8).
-        rule = matched_rule(
-            session, row, writes[row.id].rule_id if row.id in writes else None
-        )
+        rule = matched_rule(session, row, rule_ids.get(row.id))
         test_rows.append(
             {
                 "this": row.id == message.id,
@@ -209,8 +218,11 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
     rest = [
         q for q in items(session) if q["key"] != keys.suggestion_key(suggestion_id)
     ]
+    # The approved SMS is written to Securo, so its Securo write is the delivery.
     write = (
-        session.query(Write).filter(Write.message_id == message.id).one_or_none()
+        session.query(Write)
+        .filter(Write.message_id == message.id, Write.ledger == ledger.SECURO)
+        .one_or_none()
         if message
         else None
     )
@@ -247,7 +259,7 @@ def done_context(session, suggestion_id: int, result: Optional[dict]) -> dict:
         "decided": suggestion.decided_at.strftime("%d %b %H:%M") if suggestion.decided_at else "",
         "account_name": account_name,
         "rerun_extra": len(result["rerun"]) - 1 if result else 0,
-        "message_status": display_status(message.status, write.status if write else None)
+        "message_status": display_status(message.status, [write.status] if write else ())
         if message
         else "",
         "delivery": delivery,
@@ -267,14 +279,14 @@ def dead_letter_write_context(session, write_id: int) -> dict:
     auth = write.error_kind == "auth"
     dead = write.status == "dead"
     # The stored rule_id wins; only legacy rows recompute (#8).
-    rule = matched_rule(session, message, write.rule_id)
+    rule = matched_rule(session, message, stored_rule_id(write))
     # The write that failed: the transaction stored at parse time (#8); a row
     # stored before that recomputes from the rule that matches the SMS.
     txn = jobs.stored_transaction(write)
     if txn is None and rule is not None:
         txn = find_transaction([rule], message.body, received_at=message.received_at)
     accounts, _ = ledger.get(ledger.SECURO).accounts()
-    account_id = txn.account_id if txn else (rule.account_id if rule else "")
+    account_id = txn.account_id if txn else (rule.securo_account_id if rule else "")
     account_name = next((a["name"] for a in accounts if a["id"] == account_id), account_id or "—")
     category_name = ""
     category_id = txn.category_id if txn else None
@@ -436,7 +448,7 @@ def token_detail_context(session) -> Optional[dict]:
         message = session.get(Message, write.message_id)
         if message is None:
             continue
-        rule = matched_rule(session, message, write.rule_id)
+        rule = matched_rule(session, message, stored_rule_id(write))
         txn = jobs.stored_transaction(write)
         if txn is None and rule is not None:
             txn = find_transaction([rule], message.body, received_at=message.received_at)

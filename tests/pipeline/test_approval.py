@@ -65,13 +65,13 @@ def approve(session, suggestion, **overrides):
 
 def test_approve_creates_the_rule_at_the_end_with_the_picks(db_session):
     suggestion, message = seed(db_session)
-    db_session.add(Rule(sender=SENDER, position=1, regex=REGEX, type="outflow", account_id="acct-1"))
+    db_session.add(Rule(sender=SENDER, position=1, regex=REGEX, type="outflow", securo_account_id="acct-1"))
     db_session.commit()
 
     result = approve(db_session, suggestion)
 
     rule = db_session.query(Rule).filter(Rule.sender == SENDER).order_by(Rule.position).all()[-1]
-    assert (rule.regex, rule.type, rule.account_id, rule.to_account_id) == (
+    assert (rule.regex, rule.type, rule.securo_account_id, rule.securo_to_account_id) == (
         REGEX,
         "outflow",
         "acct-1",
@@ -143,7 +143,9 @@ def test_approve_stores_a_transfer_destination(db_session):
 
     approve(db_session, suggestion, to_account_id="acct-2")
 
-    assert db_session.query(Rule).one().to_account_id == "acct-2"
+    rule = db_session.query(Rule).one()
+    assert rule.securo_to_account_id == "acct-2"
+    assert rule.is_transfer is True
 
 
 def test_approve_refuses_a_transfer_to_the_same_account(db_session):

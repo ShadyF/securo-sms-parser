@@ -170,6 +170,25 @@ def _message_id_for(row, key: str) -> int:
     return row.id if key[0] == "u" else row.message_id
 
 
+def _on_write_ledger(write_id: int, action):
+    """Bind a write action, and its re-enqueue, to that write row's ledger.
+
+    The jobs address a write by message and ledger; the Inbox key names the
+    row, so the row's own ledger is read inside the action's session and
+    reused for the enqueue after the commit.
+    """
+    bound = {}
+
+    def run(session, message_id) -> bool:
+        bound["ledger"] = session.get(Write, write_id).ledger
+        return action(session, message_id, bound["ledger"])
+
+    def enqueue(message_id) -> None:
+        jobs.enqueue_write(message_id, bound["ledger"])
+
+    return run, enqueue
+
+
 def _act(request: Request, key: str, action, outcome_fn, enqueue=None):
     """One row action: load the row, run the action, settle, then enqueue.
 
@@ -491,13 +510,13 @@ def retry_write_route(request: Request, write_id: int):
         write = session.get(Write, keys.item_id(key))
         txn = jobs.stored_transaction(write) if write else None
         rule = matched_rule(session, message) if message and txn is None else None
-        account_id = txn.account_id if txn else (rule.account_id if rule else "")
+        account_id = txn.account_id if txn else (rule.securo_account_id if rule else "")
         accounts, _ = ledger.get(ledger.SECURO).accounts()
         account_name = next(
             (a["name"] for a in accounts if a["id"] == account_id),
             account_id or "—",
         )
-        display = display_status(message.status, "pending") if message else ""
+        display = display_status(message.status, ["pending"]) if message else ""
         return _outcome(
             session,
             tone="ok",
@@ -516,7 +535,8 @@ def retry_write_route(request: Request, write_id: int):
             removed_key=key,
         )
 
-    return _act(request, keys.write_key(write_id), jobs.reset_write_for_retry, outcome, jobs.enqueue_write)
+    reset, enqueue = _on_write_ledger(write_id, jobs.reset_write_for_retry)
+    return _act(request, keys.write_key(write_id), reset, outcome, enqueue)
 
 
 @router.post("/dead-letters/writes/{write_id}/discard")
@@ -535,7 +555,8 @@ def discard_write_route(request: Request, write_id: int):
             removed_key=key,
         )
 
-    return _act(request, keys.write_key(write_id), jobs.discard_write, outcome)
+    discard, _ = _on_write_ledger(write_id, jobs.discard_write)
+    return _act(request, keys.write_key(write_id), discard, outcome)
 
 
 @router.post("/dead-letters/parses/{parse_id}/retry")
@@ -543,7 +564,7 @@ def retry_parse_route(request: Request, parse_id: int):
     def outcome(session, key, message_id):
         message = session.get(Message, message_id)
         parse = session.get(LlmParse, keys.item_id(key))
-        display = display_status(message.status, None) if message else ""
+        display = display_status(message.status) if message else ""
         return _outcome(
             session,
             tone="ok",

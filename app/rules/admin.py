@@ -43,9 +43,10 @@ def create_rule(
         position=_next_position(session, sender),
         regex=regex,
         type=rule_type,
-        account_id=account_id,
+        securo_account_id=account_id,
         # A destination account makes the rule a transfer (#21).
-        to_account_id=to_account_id or None,
+        securo_to_account_id=to_account_id or None,
+        is_transfer=bool(to_account_id),
     )
     # Flush so the row id exists and the order is written before the caller renders.
     session.add(rule)
@@ -76,9 +77,11 @@ def edit_rule(
         rule.position = _next_position(session, sender)
     rule.sender = sender
     rule.regex = regex
-    rule.account_id = account_id
+    # The form edits Securo's accounts only; Sure's stay as they are.
+    rule.securo_account_id = account_id
     rule.type = rule_type
-    rule.to_account_id = to_account_id or None
+    rule.securo_to_account_id = to_account_id or None
+    rule.is_transfer = bool(to_account_id)
     session.flush()
     return rule
 

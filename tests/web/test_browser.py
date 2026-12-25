@@ -18,14 +18,25 @@ def seed_message(session, sender, body, status, received_at):
     return message
 
 
+def seed_written(session, sender, body, received_at):
+    """A parsed SMS whose Securo write succeeded: the browser shows it as
+    written (derived from the writes rows, ADR 0001)."""
+    from app.models import Write
+
+    message = seed_message(session, sender, body, "parsed", received_at)
+    session.add(Write(message_id=message.id, ledger="securo", status="succeeded", attempts=1))
+    session.flush()
+    return message
+
+
 def test_sms_page_lists_every_message_with_sender_time_status(db_session):
     client = TestClient(app)
     cib = seed_message(
         db_session, "ALERTS-BANK", "synthetic one", "parsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
-    hsbc = seed_message(
-        db_session, "RETAIL-BANK", "synthetic two", "written",
+    hsbc = seed_written(
+        db_session, "RETAIL-BANK", "synthetic two",
         datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc),
     )
     db_session.commit()
@@ -49,8 +60,8 @@ def test_sms_page_filters_by_sender_and_status(db_session):
         db_session, "ALERTS-BANK", "synthetic one", "parsed",
         datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
     )
-    hsbc = seed_message(
-        db_session, "RETAIL-BANK", "synthetic two", "written",
+    hsbc = seed_written(
+        db_session, "RETAIL-BANK", "synthetic two",
         datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc),
     )
     db_session.commit()
@@ -75,7 +86,7 @@ def seed_rule(session, sender, regex, position=1):
         position=position,
         regex=regex,
         type="outflow",
-        account_id="acct-synthetic",
+        securo_account_id="acct-synthetic",
     )
     session.add(rule)
     session.flush()
@@ -99,7 +110,8 @@ def test_sms_detail_shows_parse_result_and_securo_delivery(db_session):
     db_session.add(
         Write(
             message_id=message.id,
-            securo_transaction_id="SX-4471",
+            ledger="securo",
+            ledger_transaction_id="SX-4471",
             status="succeeded",
             attempts=1,
         )
@@ -191,13 +203,14 @@ def test_dead_write_reads_dead_with_error_tone(db_session):
     client = TestClient(app)
     seed_rule(db_session, "ALERTS-BANK", RULE_REGEX)
     message = seed_message(
-        db_session, "ALERTS-BANK", "pay 88.00 to FUEL on 15/12/26", "written",
+        db_session, "ALERTS-BANK", "pay 88.00 to FUEL on 15/12/26", "parsed",
         datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc),
     )
     db_session.add(
         Write(
             message_id=message.id,
-            securo_transaction_id="SX-4473",
+            ledger="securo",
+            ledger_transaction_id="SX-4473",
             status="dead",
             attempts=3,
             last_error="Securo 502",
@@ -214,14 +227,16 @@ def test_dead_write_reads_dead_with_error_tone(db_session):
     assert ">dead</span>" in detail.text
 
 def test_matched_rule_first_winner_and_stored_id_wins(db_session):
-    from app.web.sms_browser import matched_rule
-    from app.models import Message, Rule, Write
+    from decimal import Decimal
+
+    from app.web.sms_browser import matched_rule, stored_rule_id
+    from app.models import Message, ParsedTransaction, Rule, Write
 
     regex = r"charged (?P<amount>[\d.]+) (?P<currency>\w{3}) at (?P<payee>.+) on (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{2,4})"
     first = Rule(sender="ALERTS-BANK", position=1, regex=regex,
-                 type="outflow", account_id="acct-1")
+                 type="outflow", securo_account_id="acct-1")
     second = Rule(sender="ALERTS-BANK", position=2, regex=regex,
-                  type="outflow", account_id="acct-2")
+                  type="outflow", securo_account_id="acct-2")
     db_session.add_all([first, second])
     message = Message(
         sender="ALERTS-BANK",
@@ -235,8 +250,13 @@ def test_matched_rule_first_winner_and_stored_id_wins(db_session):
     # Both rules match: first-match-wins names the first (#5).
     assert matched_rule(db_session, message).id == first.id
 
-    # A stored rule_id answers as-is; the recompute never runs (#8).
-    write = Write(message_id=message.id, rule_id=second.id, status="succeeded")
+    # A stored rule id (on the parsed transaction) answers as-is; the recompute never runs (#8).
+    db_session.add(ParsedTransaction(
+        message_id=message.id, rule_id=second.id, type="outflow",
+        date="2026-06-15", amount=Decimal("500.00"), currency="USD",
+        description="CAFE", payee="CAFE",
+    ))
+    write = Write(message_id=message.id, ledger="securo", status="succeeded")
     db_session.add(write)
     db_session.commit()
-    assert matched_rule(db_session, message, write.rule_id).id == second.id
+    assert matched_rule(db_session, message, stored_rule_id(write)).id == second.id

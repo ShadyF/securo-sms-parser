@@ -9,7 +9,8 @@ After a rule matches, the SMS gets its category in this order:
 
 When none of them knows, the SMS is written with no category and the owner
 sets it in Securo (owner decision). Every LLM pick is remembered for the
-payee, so the same payee never needs a second call.
+payee, so the same payee never needs a second call. The payee memory is kept
+per ledger (#34): one ledger's memory never answers for the other.
 """
 
 import re
@@ -51,23 +52,36 @@ def payee_key(txn: Transaction) -> str:
     return re.sub(r"\s+", " ", (txn.payee or txn.description or "")).strip().lower()
 
 
-def remembered(session: Session, txn: Transaction) -> Optional[str]:
-    """The category the payee memory holds for this transaction, if any."""
+def _memory_row(session: Session, ledger_name: str, key: str) -> Optional[PayeeCategory]:
+    """One ledger's payee memory row for a key, if it has one."""
+    return (
+        session.query(PayeeCategory)
+        .filter(PayeeCategory.ledger == ledger_name, PayeeCategory.payee_key == key)
+        .one_or_none()
+    )
+
+
+def remembered(
+    session: Session, txn: Transaction, ledger_name: str = ledger.SECURO
+) -> Optional[str]:
+    """The category one ledger's payee memory holds for this transaction."""
     key = payee_key(txn)
     if not key:
         return None
-    row = session.query(PayeeCategory).filter(PayeeCategory.payee_key == key).one_or_none()
+    row = _memory_row(session, ledger_name, key)
     return row.category_id if row else None
 
 
-def remember(session: Session, txn: Transaction, category_id: str) -> None:
-    """Store or replace the payee's category; the newest pick wins."""
+def remember(
+    session: Session, txn: Transaction, category_id: str, ledger_name: str = ledger.SECURO
+) -> None:
+    """Store or replace the payee's category in one ledger; the newest pick wins."""
     key = payee_key(txn)
     if not key or not category_id:
         return
-    row = session.query(PayeeCategory).filter(PayeeCategory.payee_key == key).one_or_none()
+    row = _memory_row(session, ledger_name, key)
     if row is None:
-        session.add(PayeeCategory(payee_key=key, category_id=category_id))
+        session.add(PayeeCategory(ledger=ledger_name, payee_key=key, category_id=category_id))
     else:
         row.category_id = category_id
 
@@ -110,11 +124,11 @@ def assign_category(session: Session, message, txn: Transaction) -> None:
     live = {c["id"] for c in categories}
 
     # The payee memory answers first; a category deleted in Securo is ignored.
-    category_id = remembered(session, txn)
+    category_id = remembered(session, txn, target.name)
     if category_id not in live:
         category_id = _ask_llm(message, txn, categories)
         if category_id is None:
             return
-        remember(session, txn, category_id)
+        remember(session, txn, category_id, target.name)
 
     txn.category_id = category_id

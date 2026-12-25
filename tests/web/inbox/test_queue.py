@@ -18,7 +18,7 @@ import app.main as main_module
 import app.securo.lists
 import app.pipeline.token_episode
 from app.db import db_session
-from app.models import LlmParse, Message, Rule, Suggestion, Write
+from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
 
 SENDER = "ALERTS-BANK"
 OTHER = "SHOP-LIST"
@@ -46,7 +46,7 @@ def _env(monkeypatch):
 def enqueued(monkeypatch):
     """Record job enqueues instead of touching Redis."""
     calls = []
-    monkeypatch.setattr(app.pipeline.jobs, "enqueue_write", lambda mid: calls.append(("write", mid)))
+    monkeypatch.setattr(app.pipeline.jobs, "enqueue_write", lambda mid, ledger_name="securo": calls.append(("write", mid)))
     monkeypatch.setattr(app.pipeline.jobs, "enqueue_parse", lambda mid: calls.append(("parse", mid)))
     return calls
 
@@ -66,7 +66,7 @@ def _message(db, status="unparsed", sender=SENDER, body=BODY, hours_ago=1):
 
 
 def _rule(db, sender=SENDER):
-    rule = Rule(sender=sender, regex=REGEX, position=1, type="outflow", account_id="acct-1")
+    rule = Rule(sender=sender, regex=REGEX, position=1, type="outflow", securo_account_id="acct-1")
     db.add(rule)
     db.flush()
     return rule
@@ -75,6 +75,7 @@ def _rule(db, sender=SENDER):
 def _write(db, message, status="dead", attempts=4, last_error=TIMEOUT_ERROR, error_kind="other"):
     row = Write(
         message_id=message.id,
+        ledger="securo",
         status=status,
         attempts=attempts,
         last_error=last_error,
@@ -437,8 +438,11 @@ def test_retry_write_panel_shows_the_stored_transactions_account(client, db_sess
     _rule(db_session)
     w_id = _write(db_session, message)
     write = db_session.query(Write).filter(Write.id == w_id).one()
-    write.txn_account_id = "acct-2"
-    write.txn_amount = Decimal("500.00")
+    write.account_id = "acct-2"
+    db_session.add(ParsedTransaction(
+        message_id=message.id, type="outflow", date="2026-06-15",
+        amount=Decimal("500.00"), currency="USD", description="CAFE", payee="CAFE",
+    ))
     db_session.commit()
 
     resp = client.post(f"/dead-letters/writes/{w_id}/retry", headers=HTMX)

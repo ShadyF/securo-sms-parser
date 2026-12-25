@@ -53,12 +53,16 @@ def _rules_for(session, sender: str | None, names: dict) -> list[dict]:
             "position": r.position,
             "regex": r.regex,
             "type": r.type,
-            "account_id": r.account_id,
+            "account_id": r.securo_account_id,
             # An account id with no live name still shows, as the raw id.
-            "account_name": names.get(r.account_id, r.account_id),
-            "to_account_id": r.to_account_id or "",
+            "account_name": names.get(r.securo_account_id, r.securo_account_id),
+            "to_account_id": r.securo_to_account_id or "",
             # A transfer rule names its destination; a normal rule shows none.
-            "to_account_name": names.get(r.to_account_id, r.to_account_id) if r.to_account_id else "",
+            "to_account_name": (
+                names.get(r.securo_to_account_id, r.securo_to_account_id)
+                if r.securo_to_account_id
+                else ""
+            ),
         }
         for r in rules
     ]
@@ -162,8 +166,8 @@ def edit_rule_form(request: Request, rule_id: int):
             rule_pos=rule.position,
             regex_value=rule.regex,
             sender_value=rule.sender,
-            account_value=rule.account_id,
-            to_value=rule.to_account_id or "",
+            account_value=rule.securo_account_id,
+            to_value=rule.securo_to_account_id or "",
             type_value=rule.type,
             groups=group_lines(rule.regex),
         )

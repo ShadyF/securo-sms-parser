@@ -43,7 +43,9 @@ def _env(monkeypatch):
 def writes(monkeypatch):
     """Record enqueue_write calls instead of touching Redis."""
     enqueued = []
-    monkeypatch.setattr(routes.jobs, "enqueue_write", enqueued.append)
+    monkeypatch.setattr(
+        routes.jobs, "enqueue_write", lambda mid, ledger_name="securo": enqueued.append(mid)
+    )
     return enqueued
 
 
@@ -274,7 +276,9 @@ def test_approve_stores_a_transfer_rule(client, db_session, parses):
         headers={"hx-request": "true"},
     )
     assert resp.status_code == 200
-    assert db_session.query(Rule).one().to_account_id == "acct-2"
+    rule = db_session.query(Rule).one()
+    assert rule.securo_to_account_id == "acct-2"
+    assert rule.is_transfer is True
 
 
 def test_approve_refuses_a_transfer_to_the_same_account(client, db_session, parses):

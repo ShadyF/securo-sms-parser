@@ -16,7 +16,7 @@ import app.pipeline.jobs
 import app.securo.mcp
 from app.config import queue_name
 from app.main import app as fastapi_app
-from app.models import LlmParse, Message, Rule, Write
+from app.models import LlmParse, Message, ParsedTransaction, Rule, Write
 from helpers import forward_sms, run_one_job_cycle, serve_stub
 from stubs.stub_mcp import StubState, make_stub_app
 
@@ -64,7 +64,7 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
             position=1,
             regex=REGEX,
             type="outflow",
-            account_id="acct-1",
+            securo_account_id="acct-1",
         )
     )
     db_session.commit()
@@ -103,11 +103,13 @@ def test_accepted_sms_is_written_through_mcp(pipeline, redis_url, db_session, st
         {"transaction_id": "txn-1", "payee_id": "payee-1", "apply": True}
     ]
 
-    # The write row records the Securo id; the message is written.
+    # The write row records the Securo id; written is per ledger, so the
+    # message keeps its pipeline stage.
     write = db_session.query(Write).one()
+    assert write.ledger == "securo"
     assert write.status == "succeeded"
-    assert write.securo_transaction_id == "txn-1"
-    assert db_session.query(Message).one().status == "written"
+    assert write.ledger_transaction_id == "txn-1"
+    assert db_session.query(Message).one().status == "parsed"
 
 
 def test_no_matching_rule_writes_nothing(pipeline, redis_url, db_session, stub_mcp):
@@ -193,7 +195,7 @@ def test_timed_out_write_adopts_existing_transaction(
     ]
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert write.securo_transaction_id == "txn-1"
+    assert write.ledger_transaction_id == "txn-1"
     assert write.attempts == 2
     # The adopted row still gets its payee link.
     assert stub_mcp.calls_named("propose_update_transaction") == [
@@ -231,7 +233,7 @@ def test_failure_after_create_adopts_instead_of_duplicating(
     assert len(stub_mcp.transactions) == 1
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert write.securo_transaction_id == "txn-1"
+    assert write.ledger_transaction_id == "txn-1"
 
 
 def test_retry_never_adopts_another_messages_transaction(
@@ -254,7 +256,7 @@ def test_retry_never_adopts_another_messages_transaction(
 
     assert len(stub_mcp.transactions) == 2
     writes = db_session.query(Write).order_by(Write.id).all()
-    assert [write.securo_transaction_id for write in writes] == ["txn-1", "txn-2"]
+    assert [write.ledger_transaction_id for write in writes] == ["txn-1", "txn-2"]
 
 
 def test_transfer_rule_writes_both_legs_and_links_them(
@@ -263,7 +265,8 @@ def test_transfer_rule_writes_both_legs_and_links_them(
     client, _ = pipeline
     # A transfer rule (#21) names the destination account.
     rule = db_session.query(Rule).one()
-    rule.to_account_id = "acct-2"
+    rule.securo_to_account_id = "acct-2"
+    rule.is_transfer = True
     db_session.commit()
 
     forward_sms(client, TOKEN, BODY)
@@ -286,7 +289,7 @@ def test_transfer_rule_writes_both_legs_and_links_them(
     ]
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert (write.securo_transaction_id, write.securo_transfer_leg_id) == ("txn-1", "txn-2")
+    assert (write.ledger_transaction_id, write.ledger_transfer_leg_id) == ("txn-1", "txn-2")
 
 
 def test_transfer_retry_adopts_both_legs_and_links_once(
@@ -294,7 +297,8 @@ def test_transfer_retry_adopts_both_legs_and_links_once(
 ):
     client, _ = pipeline
     rule = db_session.query(Rule).one()
-    rule.to_account_id = "acct-2"
+    rule.securo_to_account_id = "acct-2"
+    rule.is_transfer = True
     db_session.commit()
     # Both legs and the link land, then the payee update fails: the retry
     # must adopt both legs and skip the link instead of duplicating.
@@ -307,7 +311,7 @@ def test_transfer_retry_adopts_both_legs_and_links_once(
     assert write.status == "succeeded"
     assert len(stub_mcp.transactions) == 2
     assert len(stub_mcp.transfer_pairs) == 1
-    assert write.securo_transfer_leg_id is not None
+    assert write.ledger_transfer_leg_id is not None
 
 
 # --- #19: notifications and token episodes on the write path ---
@@ -426,7 +430,7 @@ def test_manual_retry_keeps_the_adopt_check_and_gets_fresh_attempts(
     db_session.expire_all()
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert write.securo_transaction_id == "txn-1"
+    assert write.ledger_transaction_id == "txn-1"
     assert len(stub_mcp.calls_named("propose_create_transaction")) == creates_before, (
         "the retry adopted the existing transaction instead of creating a duplicate"
     )
@@ -447,20 +451,21 @@ def test_rule_edit_between_parse_and_write_resends_the_stored_transaction(
 
     write = db_session.query(Write).one()
     assert write.status == "dead"
-    # The parse stored the transaction on the write row (#8): the write job
-    # never re-parses, so a later rule edit cannot change what is sent.
+    # The parse stored the transaction (#8): the write job never re-parses,
+    # so a later rule edit cannot change what is sent.
     rule = db_session.query(Rule).one()
-    assert write.rule_id == rule.id
-    assert write.txn_account_id == "acct-1"
-    assert write.txn_type == "outflow"
-    assert write.txn_date == "2026-06-15"
-    assert write.txn_amount == Decimal("500.00")
-    assert write.txn_currency == "USD"
-    assert write.txn_description == "CAFE"
-    assert write.txn_payee == "CAFE"
+    parsed = write.parsed
+    assert parsed.rule_id == rule.id
+    assert write.account_id == "acct-1"
+    assert parsed.type == "outflow"
+    assert parsed.date == "2026-06-15"
+    assert parsed.amount == Decimal("500.00")
+    assert parsed.currency == "USD"
+    assert parsed.description == "CAFE"
+    assert parsed.payee == "CAFE"
 
     # The rule changes while the write waits: account and type move.
-    rule.account_id = "acct-2"
+    rule.securo_account_id = "acct-2"
     rule.type = "inflow"
     db_session.commit()
 
@@ -491,7 +496,7 @@ def test_write_without_a_transaction_dead_letters_and_notifies(
     )
     db_session.add(message)
     db_session.flush()
-    db_session.add(Write(message_id=message.id, status="pending"))
+    db_session.add(Write(message_id=message.id, ledger="securo", status="pending"))
     db_session.commit()
 
     app.pipeline.jobs.enqueue_write(message.id)
@@ -537,7 +542,7 @@ def test_retry_does_not_claim_a_manual_transaction(
     assert [t["id"] for t in stub_mcp.transactions] == ["txn-manual", "txn-1"]
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert write.securo_transaction_id == "txn-1"
+    assert write.ledger_transaction_id == "txn-1"
 
 
 def test_legacy_write_row_recomputes_its_transaction(
@@ -552,19 +557,14 @@ def test_legacy_write_row_recomputes_its_transaction(
     run_one_job_cycle(redis_url)
 
     write = db_session.query(Write).one()
-    # Undo the storage: the row looks exactly like a pre-0008 write.
-    for field in (
-        "rule_id",
-        "txn_account_id",
-        "txn_type",
-        "txn_date",
-        "txn_amount",
-        "txn_currency",
-        "txn_description",
-        "txn_payee",
-        "txn_category_id",
-    ):
-        setattr(write, field, None)
+    # Undo the storage: the row looks exactly like a pre-0008 write, with no
+    # parsed transaction and no ledger fields.
+    db_session.query(ParsedTransaction).filter(
+        ParsedTransaction.message_id == write.message_id
+    ).delete()
+    write.account_id = None
+    write.to_account_id = None
+    write.category_id = None
     write.status = "pending"
     write.attempts = 0
     db_session.commit()
@@ -575,8 +575,8 @@ def test_legacy_write_row_recomputes_its_transaction(
     db_session.expire_all()
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert write.txn_amount == Decimal("500.00")
-    assert write.txn_payee == "CAFE"
+    assert write.parsed.amount == Decimal("500.00")
+    assert write.parsed.payee == "CAFE"
 
 
 def test_adopt_matches_the_tag_token_inside_notes(
@@ -606,7 +606,7 @@ def test_adopt_matches_the_tag_token_inside_notes(
     db_session.expire_all()
     write = db_session.query(Write).one()
     assert write.status == "succeeded"
-    assert write.securo_transaction_id == stored["id"]
+    assert write.ledger_transaction_id == stored["id"]
     assert len(stub_mcp.calls_named("propose_create_transaction")) == creates_before
 
 
@@ -637,8 +637,8 @@ def test_retry_all_resets_every_stopped_job_and_reports_the_pairs(db_session):
         return m
 
     m1, m2, m3, m4 = (message(i) for i in range(1, 5))
-    write_auth = Write(message_id=m1.id, status="dead", error_kind="auth", attempts=1)
-    write_other = Write(message_id=m3.id, status="dead", error_kind="other", attempts=4)
+    write_auth = Write(message_id=m1.id, ledger="securo", status="dead", error_kind="auth", attempts=1)
+    write_other = Write(message_id=m3.id, ledger="securo", status="dead", error_kind="other", attempts=4)
     parse_auth = LlmParse(message_id=m2.id, error_kind="auth", status="dead", attempts=4)
     # Retrying (no status): a waiter, but not a dead letter to reset.
     parse_retrying = LlmParse(

@@ -76,7 +76,7 @@
     <details>
       <summary>Delivery: <span class="st {{ write_tones[detail.write.status] }}">{{ detail.write.status }}</span> · {{ detail.write.attempts }} {{ 'attempt' if detail.write.attempts == 1 else 'attempts' }}</summary>
       <dl class="facts">
-        <div><dt>Securo transaction</dt><dd class="mono">{{ detail.write.securo_transaction_id or "—" }}</dd></div>
+        <div><dt>Securo transaction</dt><dd class="mono">{{ detail.write.ledger_transaction_id or "—" }}</dd></div>
       </dl>
     </details>
     {% else %}

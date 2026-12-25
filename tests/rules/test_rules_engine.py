@@ -23,7 +23,7 @@ def rule(position: int, regex: str = REGEX, **overrides) -> Rule:
         position=position,
         regex=regex,
         type="outflow",
-        account_id="acct-1",
+        securo_account_id="acct-1",
     )
     fields.update(overrides)
     return Rule(**fields)
@@ -34,7 +34,7 @@ RECEIVED = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
 
 def test_first_match_wins_by_position():
     # Both rules match the body; the lower position must take it.
-    second = rule(2, account_id="acct-2")
+    second = rule(2, securo_account_id="acct-2")
     first = rule(1)
 
     txn = find_transaction([second, first], BODY)
@@ -117,7 +117,7 @@ def test_no_rules_no_transaction():
 def test_transfer_destination_rides_on_the_transaction():
     # A transfer rule's destination reaches the write path (#21); the engine
     # never sets a category, the category step does.
-    txn = find_transaction([rule(1, to_account_id="acct-2")], BODY)
+    txn = find_transaction([rule(1, securo_to_account_id="acct-2", is_transfer=True)], BODY)
     assert txn.to_account_id == "acct-2"
     assert txn.category_id is None
     assert find_transaction([rule(1)], BODY).to_account_id is None

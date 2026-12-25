@@ -1,4 +1,4 @@
-"""ORM models for the pipeline tables. Migrations 0002-0004 own the schema.
+"""ORM models for the pipeline tables. The migrations own the schema.
 
 Status columns are free text: later tickets add statuses without migrations.
 """
@@ -10,15 +10,17 @@ from typing import Optional
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     Numeric,
     Text,
+    UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -46,8 +48,9 @@ class Message(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    # accepted, duplicate, parsed, suggestion, rejected, unparsed,
-    # skipped_declined, written (spec #11 data model).
+    # The pipeline stage only (ADR 0001): accepted, duplicate, parsed,
+    # suggestion, rejected, unparsed, skipped_declined. Whether the SMS is
+    # written is per ledger and lives on its writes rows.
     status: Mapped[str] = mapped_column(Text)
     # Set while the parse job is queued; NULL means no job, so a resend may
     # reprocess the row (dedupe counts marked rows only).
@@ -65,54 +68,101 @@ class Rule(Base):
     regex: Mapped[str] = mapped_column(Text)
     # outflow or inflow; the write job maps them to Securo's debit/credit.
     type: Mapped[str] = mapped_column(Text)
-    # Securo account id; never a literal in code or docs.
-    account_id: Mapped[str] = mapped_column(Text)
-    # Transfer rule (#21): the owner's other Securo account that receives the
-    # opposite leg. Null means a plain rule; set means the rule is a transfer.
-    to_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    # One account and one transfer destination per ledger (#34), all
+    # optional: a rule with no account for a ledger cannot be written there.
+    # Ledger account ids are never literals in code or docs.
+    securo_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    securo_to_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    sure_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    sure_to_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    # Transfer rule (#21): the SMS moves money between two of the owner's
+    # accounts, so each ledger also needs a destination for the second leg.
+    is_transfer: Mapped[bool] = mapped_column(Boolean, default=False)
     # Informational metadata only (spec #11); not used by write logic.
     account_currency: Mapped[Optional[str]] = mapped_column(Text)
 
+    def accounts_for(self, ledger: str) -> tuple[Optional[str], Optional[str]]:
+        """This rule's (account, destination) in one ledger.
 
-class Write(Base):
-    __tablename__ = "writes"
-    # Adoption must never claim a Securo id another message already recorded.
-    __table_args__ = (
-        Index("uq_writes_securo_transaction_id", "securo_transaction_id", unique=True),
-    )
+        A plain rule has no destination. A transfer rule without both
+        accounts for a ledger has no account for it (GLOSSARY: Transfer
+        rule), so both come back None.
+        """
+        account = getattr(self, f"{ledger}_account_id") or None
+        if not self.is_transfer:
+            return account, None
+        destination = getattr(self, f"{ledger}_to_account_id") or None
+        if account is None or destination is None:
+            return None, None
+        return account, destination
+
+
+class ParsedTransaction(Base):
+    """What a parse extracted from one SMS (ADR 0001), shared by every
+    ledger write of that SMS. It holds no account or category: those
+    differ per ledger and live on the writes rows."""
+
+    __tablename__ = "parsed_transactions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # One write row per message: the Securo delivery record for that SMS.
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), unique=True)
-    # The transaction the parse step stored (#8): a retry resends exactly
-    # this data, so editing a rule later cannot change what a retry writes.
-    # A deleted rule nulls the pointer; the stored transaction still stands.
+    # A deleted rule nulls the pointer; the parsed transaction still stands.
     rule_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("rules.id", ondelete="SET NULL")
     )
-    txn_account_id: Mapped[Optional[str]] = mapped_column(Text)
-    # outflow or inflow; the write job maps it to debit/credit at send time.
-    txn_type: Mapped[Optional[str]] = mapped_column(Text)
-    txn_date: Mapped[Optional[str]] = mapped_column(Text)  # YYYY-MM-DD
-    txn_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 2))
-    txn_currency: Mapped[Optional[str]] = mapped_column(Text)
-    txn_description: Mapped[Optional[str]] = mapped_column(Text)
-    txn_payee: Mapped[Optional[str]] = mapped_column(Text)
-    # This SMS's category (#21): from the payee memory or the LLM. Null when
-    # nothing fits; the owner then sets it in Securo.
-    txn_category_id: Mapped[Optional[str]] = mapped_column(Text)
-    # A transfer rule's destination account, snapshot with the rest (#21).
-    txn_to_account_id: Mapped[Optional[str]] = mapped_column(Text)
-    securo_transaction_id: Mapped[Optional[str]] = mapped_column(Text)
-    # The transfer's second leg in Securo, on the destination account.
-    securo_transfer_leg_id: Mapped[Optional[str]] = mapped_column(Text)
+    # outflow or inflow; each ledger maps it to its own direction at send time.
+    type: Mapped[str] = mapped_column(Text)
+    date: Mapped[str] = mapped_column(Text)  # YYYY-MM-DD
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    currency: Mapped[Optional[str]] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+    payee: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class Write(Base):
+    """One ledger write (ADR 0001): one SMS sent to one ledger."""
+
+    __tablename__ = "writes"
+    __table_args__ = (
+        # An SMS has at most one ledger write per ledger.
+        UniqueConstraint("message_id", "ledger", name="uq_writes_message_ledger"),
+        # Adoption must never claim a ledger id another message already
+        # recorded in the same ledger.
+        Index("uq_writes_ledger_transaction_id", "ledger", "ledger_transaction_id", unique=True),
+        Index("uq_writes_ledger_transfer_leg_id", "ledger", "ledger_transfer_leg_id", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"))
+    # The ledger key, e.g. "securo" or "sure" (app.ledger).
+    ledger: Mapped[str] = mapped_column(Text)
+    # The ledger fields, fixed when the write is requested: a retry resends
+    # them, so editing a rule later cannot change what a retry writes.
+    account_id: Mapped[Optional[str]] = mapped_column(Text)
+    # A transfer rule's destination account in this ledger (#21).
+    to_account_id: Mapped[Optional[str]] = mapped_column(Text)
+    # This SMS's category in this ledger (#21): from that ledger's payee
+    # memory or the LLM. Null when nothing fits.
+    category_id: Mapped[Optional[str]] = mapped_column(Text)
+    # The ledger's id for the transaction, and for a transfer's second leg.
+    ledger_transaction_id: Mapped[Optional[str]] = mapped_column(Text)
+    ledger_transfer_leg_id: Mapped[Optional[str]] = mapped_column(Text)
     # pending, succeeded, dead, discarded (owner discard, #19).
     status: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
-    # The failure class (#7): auth | timeout | no_transaction | other. The
-    # queue and token screens query this column instead of scanning text.
+    # The failure class (#7): auth | timeout | no_transaction | no_account |
+    # other. The queue and token screens query this column instead of
+    # scanning text.
     error_kind: Mapped[Optional[str]] = mapped_column(Text)
+
+    # The SMS's parsed transaction, shared with its other ledger writes;
+    # None for legacy rows stored before the parse was kept.
+    parsed: Mapped[Optional[ParsedTransaction]] = relationship(
+        primaryjoin="Write.message_id == foreign(ParsedTransaction.message_id)",
+        viewonly=True,
+        uselist=False,
+    )
 
 
 class AppSetting(Base):
@@ -125,13 +175,21 @@ class AppSetting(Base):
 
 
 class PayeeCategory(Base):
-    """Payee memory (#21): the category a payee's SMS gets without asking."""
+    """Payee memory (#21): the category a payee's SMS gets without asking.
+
+    Kept per ledger (#34): one ledger's memory never answers for the other.
+    """
 
     __tablename__ = "payee_categories"
+    __table_args__ = (
+        UniqueConstraint("ledger", "payee_key", name="uq_payee_categories_ledger_key"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # The ledger key whose category ids this row holds.
+    ledger: Mapped[str] = mapped_column(Text)
     # The payee (or description) lowercased with spaces collapsed.
-    payee_key: Mapped[str] = mapped_column(Text, unique=True)
+    payee_key: Mapped[str] = mapped_column(Text)
     category_id: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

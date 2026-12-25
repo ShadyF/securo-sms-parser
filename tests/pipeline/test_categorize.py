@@ -80,7 +80,7 @@ def test_transfer_takes_the_transfers_category_without_asking(db_session, env):
 
 
 def test_payee_memory_answers_without_the_llm(db_session, env):
-    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
+    db_session.add(PayeeCategory(ledger="securo", payee_key="cafe nile", category_id="cat-1"))
     db_session.commit()
     t = txn()
 
@@ -101,7 +101,7 @@ def test_llm_pick_is_used_and_remembered(db_session, env):
 
 
 def test_memory_pointing_at_a_deleted_category_asks_the_llm(db_session, env):
-    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-gone"))
+    db_session.add(PayeeCategory(ledger="securo", payee_key="cafe nile", category_id="cat-gone"))
     db_session.commit()
     env["answers"] = [json.dumps({"category": "Dining"})]
     t = txn()
@@ -154,9 +154,11 @@ def test_parse_job_writes_without_a_category_when_nothing_fits(
     # and the owner sets it in Securo (owner decision).
     env["answers"] = [json.dumps({"category": None})]
     enqueued = []
-    monkeypatch.setattr(jobs, "enqueue_write", enqueued.append)
+    monkeypatch.setattr(
+        jobs, "enqueue_write", lambda mid, ledger_name="securo": enqueued.append(mid)
+    )
     db_session.add(
-        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", account_id="acct-1")
+        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", securo_account_id="acct-1")
     )
     msg = Message(
         sender="ALERTS-BANK", body=BODY, status="accepted",
@@ -169,18 +171,20 @@ def test_parse_job_writes_without_a_category_when_nothing_fits(
 
     db_session.expire_all()
     write = db_session.query(Write).one()
-    assert (write.status, write.txn_category_id) == ("pending", None)
-    assert write.txn_amount == Decimal("500.00")
+    assert (write.status, write.category_id) == ("pending", None)
+    assert write.parsed.amount == Decimal("500.00")
     assert db_session.get(Message, msg.id).status == "parsed"
     assert enqueued == [msg.id]
 
 
 def test_parse_job_writes_when_the_category_is_known(db_session, env, monkeypatch):
     enqueued = []
-    monkeypatch.setattr(jobs, "enqueue_write", enqueued.append)
-    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
+    monkeypatch.setattr(
+        jobs, "enqueue_write", lambda mid, ledger_name="securo": enqueued.append(mid)
+    )
+    db_session.add(PayeeCategory(ledger="securo", payee_key="cafe nile", category_id="cat-1"))
     db_session.add(
-        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", account_id="acct-1")
+        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", securo_account_id="acct-1")
     )
     msg = Message(sender="ALERTS-BANK", body=BODY, status="accepted")
     db_session.add(msg)
@@ -190,14 +194,14 @@ def test_parse_job_writes_when_the_category_is_known(db_session, env, monkeypatc
 
     db_session.expire_all()
     write = db_session.query(Write).one()
-    assert (write.status, write.txn_category_id) == ("pending", "cat-1")
+    assert (write.status, write.category_id) == ("pending", "cat-1")
     assert db_session.get(Message, msg.id).status == "parsed"
     assert enqueued == [msg.id]
 
 
 def test_switch_off_sets_no_category_not_even_for_a_seen_payee(db_session, env):
     categorize.set_categorization_enabled(db_session, False)
-    db_session.add(PayeeCategory(payee_key="cafe nile", category_id="cat-1"))
+    db_session.add(PayeeCategory(ledger="securo", payee_key="cafe nile", category_id="cat-1"))
     db_session.commit()
 
     # A seen payee gets no category, and the LLM is never called.

@@ -21,17 +21,19 @@ from app.rules.validation import validate_regex_with_hint
 
 @dataclass
 class Transaction:
-    """The parsed transaction shape handed to the write job."""
+    """The parsed transaction plus one ledger's fields, as a write sends it."""
 
-    account_id: str
+    # The rule's account in the ledger being written; None when the rule
+    # has none there (a no-account refusal at write time).
+    account_id: Optional[str]
     type: str  # outflow or inflow; the write job maps it to debit/credit
     date: str  # YYYY-MM-DD
     amount: Decimal
     currency: Optional[str]
     description: str
     payee: Optional[str]
-    # This SMS's Securo category (#21); the category step fills it after
-    # the match, so the engine always leaves it empty.
+    # This SMS's category in that ledger (#21); the category step fills it
+    # after the match, so the engine always leaves it empty.
     category_id: Optional[str] = None
     # A transfer rule's destination account (#21); None for a plain rule.
     to_account_id: Optional[str] = None
@@ -124,7 +126,14 @@ def _build_date(groups: dict, received_at: Optional[datetime]) -> Optional[str]:
     return None
 
 
-def _evaluate_rules(rules: Sequence, body: str, received_at: Optional[datetime]) -> Evaluation:
+# The ledger whose accounts a transaction carries unless the caller names
+# one; app.ledger.SECURO holds the same key (that module imports this one).
+DEFAULT_LEDGER = "securo"
+
+
+def _evaluate_rules(
+    rules: Sequence, body: str, received_at: Optional[datetime], ledger: str = DEFAULT_LEDGER
+) -> Evaluation:
     """First match wins; rules are considered in position order.
 
     A rule that matches but cannot yield a transaction (no amount, unbuildable
@@ -145,16 +154,19 @@ def _evaluate_rules(rules: Sequence, body: str, received_at: Optional[datetime])
         description = (groups.get("description") or payee) if date is not None else None
 
         if amount is not None and date is not None and description:
+            # The match never depends on accounts: a rule with no account
+            # for this ledger still parses, and the write refuses it later.
+            account_id, to_account_id = rule.accounts_for(ledger)
             return Evaluation(
                 Transaction(
-                    account_id=rule.account_id,
+                    account_id=account_id,
                     type=rule.type,
                     date=date,
                     amount=amount,
                     currency=groups.get("currency"),
                     description=description,
                     payee=payee,
-                    to_account_id=rule.to_account_id or None,
+                    to_account_id=to_account_id,
                     rule_id=rule.id,
                 ),
                 "",
@@ -189,23 +201,30 @@ def _skip_reason(
 
 
 def evaluate(
-    rules: Sequence, body: str, received_at: Optional[datetime] = None
+    rules: Sequence,
+    body: str,
+    received_at: Optional[datetime] = None,
+    ledger: str = DEFAULT_LEDGER,
 ) -> Evaluation:
     """The engine entry point: the transaction the rules produce, or a reason.
 
     received_at is the SMS receive time; rules without date groups fall back
-    to its local date. Every caller (playground, approval, Inbox preview,
+    to its local date. The transaction carries the rule's accounts in
+    ``ledger``. Every caller (playground, approval, Inbox preview,
     browser, jobs) goes through here — there is one definition of "the rule
     matches".
     """
-    return _evaluate_rules(rules, body, received_at)
+    return _evaluate_rules(rules, body, received_at, ledger)
 
 
 def find_transaction(
-    rules: Sequence, body: str, received_at: Optional[datetime] = None
+    rules: Sequence,
+    body: str,
+    received_at: Optional[datetime] = None,
+    ledger: str = DEFAULT_LEDGER,
 ) -> Optional[Transaction]:
     """The transaction-only view of evaluate(); None when no rule produces one."""
-    return evaluate(rules, body, received_at).transaction
+    return evaluate(rules, body, received_at, ledger).transaction
 
 
 def trial(
@@ -232,7 +251,8 @@ def trial(
         position=0,
         regex=regex,
         type=rule_type,
-        account_id=account_id,
-        to_account_id=to_account_id or None,
+        securo_account_id=account_id,
+        securo_to_account_id=to_account_id or None,
+        is_transfer=bool(to_account_id),
     )
     return _evaluate_rules([rule], body, received_at)

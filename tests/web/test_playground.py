@@ -431,9 +431,10 @@ def test_save_appends_rule_at_end_and_redirects(client, db_session):
     assert len(rules) == 3
     # Decision: new rules append at the end of the sender's list.
     assert rules[-1].regex == REGEX
-    assert rules[-1].account_id == "acct-2"
+    assert rules[-1].securo_account_id == "acct-2"
     assert rules[-1].type == "inflow"
-    assert rules[-1].to_account_id == "acct-1"
+    assert rules[-1].securo_to_account_id == "acct-1"
+    assert rules[-1].is_transfer is True
 
 
 def test_save_blocked_until_regex_matches(client, db_session):

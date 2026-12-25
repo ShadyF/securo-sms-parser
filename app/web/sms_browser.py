@@ -8,7 +8,7 @@ state.
 from datetime import datetime
 from pathlib import Path
 import re
-from typing import Optional
+from typing import Iterable, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.templating import Jinja2Templates
@@ -16,7 +16,9 @@ from markupsafe import Markup, escape
 from sqlalchemy.orm import Session
 
 from app.db import db_session
-from app.models import LlmParse, Message, Rule, Write
+from sqlalchemy import exists
+
+from app.models import LlmParse, Message, ParsedTransaction, Rule, Write
 from app.rules.engine import evaluate
 from app import ledger
 
@@ -26,7 +28,8 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templa
 # Display cap for the list pane; the header reports the true total.
 LIST_LIMIT = 200
 
-# Message status vocabulary (spec #11 data model); drives the filter select.
+# Status vocabulary for the filter select: the pipeline stages, plus
+# "written", which is read from the writes rows (ADR 0001).
 STATUSES = [
     "accepted", "parsed", "written", "duplicate",
     "unparsed", "suggestion", "rejected", "skipped_declined"
@@ -49,11 +52,53 @@ WRITE_TONES = {"succeeded": "ok", "pending": "amb", "dead": "bad"}
 GROUP_SPAN = re.compile(r"\(\?P<(\w+)>([^()]*(?:\([^()]*\))*)\)")
 
 
-def display_status(message_status: str, write_status: Optional[str]) -> str:
-    """The status a row or badge should show: a dead delivery reads dead."""
-    if write_status == "dead":
+def display_status(message_status: str, write_statuses: Iterable[str] = ()) -> str:
+    """The status a row or badge shows, from the pipeline stage and the
+    statuses of the SMS's ledger writes.
+
+    A dead write reads dead, never success. Written is per ledger (ADR
+    0001): a parsed SMS reads written once any ledger write succeeded.
+    """
+    statuses = set(write_statuses)
+    if "dead" in statuses:
         return "dead"
+    if message_status == "parsed" and "succeeded" in statuses:
+        return "written"
     return message_status
+
+
+def write_statuses(session: Session, message_ids: list[int]) -> dict[int, list[str]]:
+    """Every listed message's ledger write statuses, in one query."""
+    found: dict[int, list[str]] = {}
+    if not message_ids:
+        return found
+    rows = session.query(Write.message_id, Write.status).filter(Write.message_id.in_(message_ids))
+    for message_id, status in rows:
+        found.setdefault(message_id, []).append(status)
+    return found
+
+
+def stored_rule_id(write: Optional[Write]) -> Optional[int]:
+    """The rule the SMS's parsed transaction names; None for legacy rows."""
+    if write is None or write.parsed is None:
+        return None
+    return write.parsed.rule_id
+
+
+def filter_status(query, status: Optional[str]):
+    """Narrow a Message query to one filter status.
+
+    "written" and "parsed" split the parsed stage by the writes rows: a
+    parsed SMS with a succeeded ledger write is written, the rest parsed.
+    """
+    if not status:
+        return query
+    succeeded = exists().where(Write.message_id == Message.id, Write.status == "succeeded")
+    if status == "written":
+        return query.filter(Message.status == "parsed", succeeded)
+    if status == "parsed":
+        return query.filter(Message.status == "parsed", ~succeeded)
+    return query.filter(Message.status == status)
 
 
 def highlight_regex(regex: str) -> Markup:
@@ -108,22 +153,17 @@ def list_messages(session: Session, sender: str | None, status: str | None) -> l
     query = session.query(Message)
     if sender:
         query = query.filter(Message.sender == sender)
-    if status:
-        query = query.filter(Message.status == status)
+    query = filter_status(query, status)
     rows = (
         query.order_by(Message.received_at.desc(), Message.id.desc())
         .limit(LIST_LIMIT)
         .all()
     )
     # One lookup for every listed row, so a dead write can flip the row tone.
-    writes = (
-        {w.message_id: w.status for w in session.query(Write).filter(Write.message_id.in_([r.id for r in rows]))}
-        if rows
-        else {}
-    )
+    writes = write_statuses(session, [r.id for r in rows])
     result = []
     for row in rows:
-        display = display_status(row.status, writes.get(row.id))
+        display = display_status(row.status, writes.get(row.id, ()))
         result.append(
             {
                 "id": row.id,
@@ -191,10 +231,20 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
     if message is None:
         return None
 
-    # The stored rule_id wins when the row has one; the write query moves up
-    # so the rule lookup can use it (legacy rows recompute).
-    write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
-    rule = matched_rule(session, message, write.rule_id if write else None)
+    # The parsed transaction's rule_id wins when there is one (legacy rows
+    # recompute). The delivery card shows the Securo write, the one ledger
+    # this page reads until it gets a column per ledger.
+    parsed = (
+        session.query(ParsedTransaction)
+        .filter(ParsedTransaction.message_id == message_id)
+        .one_or_none()
+    )
+    write = (
+        session.query(Write)
+        .filter(Write.message_id == message_id, Write.ledger == ledger.SECURO)
+        .one_or_none()
+    )
+    rule = matched_rule(session, message, parsed.rule_id if parsed else None)
 
     return {
         "id": message.id,
@@ -203,13 +253,15 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
         "body_html": highlight_body(message.body, rule.regex) if rule else message.body,
         "received_at": message.received_at,
         "status": message.status,
-        "display": display_status(message.status, write.status if write else None),
+        "display": display_status(
+            message.status, write_statuses(session, [message_id]).get(message_id, ())
+        ),
         "rule": (
             {
                 "position": rule.position,
                 "regex": rule.regex,
                 "type": rule.type,
-                "account_id": rule.account_id,
+                "account_id": rule.securo_account_id,
             }
             if rule
             else None
@@ -220,21 +272,21 @@ def message_detail(session: Session, message_id: int) -> Optional[dict]:
         # what Securo got even after the rule changes.
         "txn": (
             {
-                "amount": "{:,.2f}".format(write.txn_amount),
-                "currency": write.txn_currency,
-                "type": write.txn_type,
-                "date": date_label(write.txn_date),
-                "payee": write.txn_payee or write.txn_description,
-                "account_id": write.txn_account_id,
-                "category_id": write.txn_category_id,
-                "to_account_id": write.txn_to_account_id,
+                "amount": "{:,.2f}".format(parsed.amount),
+                "currency": parsed.currency,
+                "type": parsed.type,
+                "date": date_label(parsed.date),
+                "payee": parsed.payee or parsed.description,
+                "account_id": write.account_id if write else None,
+                "category_id": write.category_id if write else None,
+                "to_account_id": write.to_account_id if write else None,
             }
-            if write and write.txn_amount is not None
+            if parsed
             else None
         ),
         "write": (
             {
-                "securo_transaction_id": write.securo_transaction_id,
+                "ledger_transaction_id": write.ledger_transaction_id,
                 "status": write.status,
                 "attempts": write.attempts,
                 "last_error": write.last_error,
@@ -253,8 +305,7 @@ def _render_page(request: Request, sender, status, selected_id: Optional[int]):
         count_query = session.query(Message)
         if sender:
             count_query = count_query.filter(Message.sender == sender)
-        if status:
-            count_query = count_query.filter(Message.status == status)
+        count_query = filter_status(count_query, status)
         total = count_query.count()
         detail = message_detail(session, selected_id) if selected_id else None
         if selected_id and detail is None:

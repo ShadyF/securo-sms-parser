@@ -69,13 +69,14 @@ def _message(db, sender="ALERTS-BANK"):
 
 def test_waiters_counts_the_jobs_the_token_stopped(db_session):
     dead_auth_write = Write(
-        message_id=_message(db_session).id, status="dead", error_kind="auth", attempts=1
+        message_id=_message(db_session).id, ledger="securo", status="dead", error_kind="auth", attempts=1
     )
     dead_other_write = Write(
-        message_id=_message(db_session).id, status="dead", error_kind="other", attempts=4
+        message_id=_message(db_session).id, ledger="securo", status="dead", error_kind="other", attempts=4
     )
     retrying_auth_write = Write(
         message_id=_message(db_session).id,
+        ledger="securo",
         status="pending",
         error_kind="auth",
         attempts=1,

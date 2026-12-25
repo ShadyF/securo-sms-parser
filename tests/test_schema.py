@@ -29,27 +29,56 @@ def test_messages_table_fields(engine):
 def test_rules_table_fields(engine):
     # fx_fee_percent is gone: amounts are written as captured (#11 decision).
     columns = _columns(engine, "rules")
-    assert {"id", "sender", "position", "regex", "type", "account_id", "to_account_id", "account_currency"} <= columns
+    assert {
+        "id", "sender", "position", "regex", "type", "securo_account_id",
+        "securo_to_account_id", "sure_account_id", "sure_to_account_id",
+        "is_transfer", "account_currency",
+    } <= columns
+    # The single account columns became per-ledger columns (#34).
+    assert "account_id" not in columns
+    assert "to_account_id" not in columns
     # Rules carry no category (#21): the category is picked per SMS.
     assert "category_id" not in columns
     assert "fx_fee_percent" not in columns
 
 
 def test_writes_table_fields(engine):
+    columns = _columns(engine, "writes")
     assert {
         "id",
         "message_id",
-        "securo_transaction_id",
+        "ledger",
+        "account_id",
+        "to_account_id",
+        "category_id",
+        "ledger_transaction_id",
+        "ledger_transfer_leg_id",
         "status",
         "attempts",
         "last_error",
-        "txn_to_account_id",
-        "securo_transfer_leg_id",
-    } <= _columns(engine, "writes")
+        "error_kind",
+    } <= columns
+    # The parsed fields moved to parsed_transactions; ids are ledger-neutral.
+    assert not {c for c in columns if c.startswith(("txn_", "securo_"))}
+    assert "rule_id" not in columns
+
+
+def test_parsed_transactions_table_fields(engine):
+    assert {
+        "id",
+        "message_id",
+        "rule_id",
+        "type",
+        "date",
+        "amount",
+        "currency",
+        "description",
+        "payee",
+    } <= _columns(engine, "parsed_transactions")
 
 
 def test_payee_categories_table_fields(engine):
-    assert {"payee_key", "category_id"} <= _columns(engine, "payee_categories")
+    assert {"ledger", "payee_key", "category_id"} <= _columns(engine, "payee_categories")
 
 
 def test_llm_parses_table_fields(engine):

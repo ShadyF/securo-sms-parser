@@ -1,11 +1,12 @@
 """RQ jobs: parse an accepted SMS into a transaction, then write it to a ledger.
 
-Every ledger call goes through the ledger seam (app.ledger); Securo is the
-only ledger today.
+Every ledger call goes through the ledger seam (app.ledger); new SMS are
+written to Securo automatically.
 
-The parse step stores the transaction it produced on the write row (#8): the
-write job resends exactly that data, so retries need no re-parse and a rule
-edited between parse and write cannot change what a retry sends. Enqueueing
+The parse step stores what it extracted once per SMS (parsed_transactions)
+and the ledger fields on that ledger's write row (ADR 0001): the write job
+resends exactly that data, so retries need no re-parse and a rule edited
+between parse and write cannot change what a retry sends. Enqueueing
 happens after commit so the worker never sees an uncommitted row.
 """
 
@@ -19,7 +20,7 @@ from app import ledger
 from app.pipeline import categorize, llm, notify, token_episode
 from app.db import db_session
 from app.web.inbox import keys
-from app.models import LlmParse, Message, Rule, Suggestion, Write
+from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
 from app.rules.engine import Transaction, evaluate, find_transaction, trial
 from app.ledger import LedgerAuthError
 # The adopt check moved to the Securo ledger; existing tests still reach the
@@ -58,74 +59,106 @@ def _error_kind(exc: Exception) -> str:
 
 
 def stored_transaction(write: Write) -> Optional[Transaction]:
-    """The transaction stored on a write row, or None when there is none."""
-    if write.txn_account_id is None or write.txn_amount is None:
+    """The transaction a write row sends: the SMS's parsed transaction plus
+    this ledger's fields. None when the SMS has no parsed transaction."""
+    parsed = write.parsed
+    if parsed is None:
         return None
     return Transaction(
-        account_id=write.txn_account_id,
-        type=write.txn_type,
-        date=write.txn_date,
-        amount=write.txn_amount,
-        currency=write.txn_currency,
-        description=write.txn_description,
-        payee=write.txn_payee,
-        category_id=write.txn_category_id,
-        to_account_id=write.txn_to_account_id,
-        rule_id=write.rule_id,
+        account_id=write.account_id,
+        type=parsed.type,
+        date=parsed.date,
+        amount=parsed.amount,
+        currency=parsed.currency,
+        description=parsed.description,
+        payee=parsed.payee,
+        category_id=write.category_id,
+        to_account_id=write.to_account_id,
+        rule_id=parsed.rule_id,
     )
 
 
-def _store_transaction(write: Write, rule_id: Optional[int], txn: Transaction) -> None:
-    """Snapshot the parsed transaction on the write row (#8)."""
-    write.rule_id = rule_id
-    write.txn_account_id = txn.account_id
-    write.txn_type = txn.type
-    write.txn_date = txn.date
-    write.txn_amount = txn.amount
-    write.txn_currency = txn.currency
-    write.txn_description = txn.description
-    write.txn_payee = txn.payee
-    write.txn_category_id = txn.category_id
-    write.txn_to_account_id = txn.to_account_id
+def _ledger_write(session, message_id: int, ledger_name: str) -> Optional[Write]:
+    """The message's write row for one ledger, if it has one."""
+    return (
+        session.query(Write)
+        .filter(Write.message_id == message_id, Write.ledger == ledger_name)
+        .one_or_none()
+    )
+
+
+def _store_parsed(
+    session, message_id: int, rule_id: Optional[int], txn: Transaction
+) -> None:
+    """Keep what the parse extracted, once per SMS (ADR 0001)."""
+    parsed = (
+        session.query(ParsedTransaction)
+        .filter(ParsedTransaction.message_id == message_id)
+        .one_or_none()
+    )
+    if parsed is None:
+        parsed = ParsedTransaction(message_id=message_id)
+        session.add(parsed)
+    parsed.rule_id = rule_id
+    parsed.type = txn.type
+    parsed.date = txn.date
+    parsed.amount = txn.amount
+    parsed.currency = txn.currency
+    parsed.description = txn.description
+    parsed.payee = txn.payee
+
+
+def _store_ledger_fields(write: Write, txn: Transaction) -> None:
+    """Fix the ledger fields on the write row when the write is requested."""
+    write.account_id = txn.account_id
+    write.to_account_id = txn.to_account_id
+    write.category_id = txn.category_id
 
 
 def store_parsed_transaction(
-    session, message_id: int, rule_id: Optional[int], txn: Transaction
+    session,
+    message_id: int,
+    rule_id: Optional[int],
+    txn: Transaction,
+    ledger_name: str = ledger.SECURO,
 ) -> None:
-    """Snapshot the transaction for a message's write row, creating it if needed.
+    """Store the parse and one ledger's write row, creating them if needed.
 
-    The approval re-run stores through here too: the write job resends the
-    stored data (#8), so every enqueued write has its transaction at hand.
+    The write job resends the stored data (#8), so every enqueued write has
+    its transaction at hand.
     """
-    write = (
-        session.query(Write)
-        .filter(Write.message_id == message_id)
-        .one_or_none()
-    )
+    # The parse is shared by every ledger write of this SMS.
+    _store_parsed(session, message_id, rule_id, txn)
+
+    # The ledger fields belong to this ledger's write row only.
+    write = _ledger_write(session, message_id, ledger_name)
     if write is None:
-        write = Write(message_id=message_id, status="pending", attempts=0)
+        write = Write(message_id=message_id, ledger=ledger_name, status="pending", attempts=0)
         session.add(write)
-    _store_transaction(write, rule_id, txn)
+    _store_ledger_fields(write, txn)
+    session.flush()
 
 
 def enqueue_parse(message_id: int) -> None:
     queue().enqueue_call(parse_message, [message_id], retry=Retry(RETRY_COUNT, JOB_RETRY_BACKOFF))
 
 
-def enqueue_write(message_id: int) -> None:
+def enqueue_write(message_id: int, ledger_name: str = ledger.SECURO) -> None:
     queue().enqueue_call(
-        write_message, [message_id], retry=Retry(MAX_ATTEMPTS - 1, JOB_RETRY_BACKOFF)
+        write_message,
+        [message_id, ledger_name],
+        retry=Retry(MAX_ATTEMPTS - 1, JOB_RETRY_BACKOFF),
     )
 
 
-def reset_write_for_retry(session, message_id: int) -> bool:
+def reset_write_for_retry(session, message_id: int, ledger_name: str = ledger.SECURO) -> bool:
     """Give a dead-lettered write a fresh attempt budget (owner decision).
 
     The prior error stays as the marker that keeps the adopt check on: the
     failed attempts may have reached Securo. False when there is no dead
     write to reset (stale tab, or already retried).
     """
-    write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
+    write = _ledger_write(session, message_id, ledger_name)
     if write is None or write.status != "dead":
         return False
     write.status = "pending"
@@ -172,7 +205,7 @@ def retry_all(session) -> list:
     writes, parses = token_episode.waiters(session)
     enqueued = []
     for write in writes:
-        if reset_write_for_retry(session, write.message_id):
+        if reset_write_for_retry(session, write.message_id, write.ledger):
             enqueued.append(("write", write.message_id))
     for parse in parses:
         if reset_parse_for_retry(session, parse.message_id):
@@ -180,12 +213,12 @@ def retry_all(session) -> list:
     return enqueued
 
 
-def discard_write(session, message_id: int) -> bool:
+def discard_write(session, message_id: int, ledger_name: str = ledger.SECURO) -> bool:
     """Discard marks a dead-lettered write: it leaves the Inbox list.
 
     The message status stays untouched (owner decision).
     """
-    write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
+    write = _ledger_write(session, message_id, ledger_name)
     if write is None or write.status != "dead":
         return False
     write.status = "discarded"
@@ -232,12 +265,12 @@ def parse_message(message_id: int) -> None:
             _llm_fallback(session, message, rules)
             return
 
-        # The SMS gets its own category (#21): payee memory, then the LLM;
-        # no fit leaves it empty for the owner to set in Securo.
+        # The SMS gets its own category (#21): Securo's payee memory, then
+        # the LLM; no fit leaves it empty for the owner to set in Securo.
         categorize.assign_category(session, message, transaction)
 
         message.status = "parsed"
-        # Store the parsed transaction on the write row (#8): the write job
+        # Store the parse and the Securo write row (#8): the write job
         # resends this data, so a later rule edit cannot change a retry.
         store_parsed_transaction(session, message.id, transaction.rule_id, transaction)
 
@@ -421,17 +454,17 @@ def _self_checked_regex(provider, message, rules, categories, accounts, fields) 
     return regex
 
 
-def write_message(message_id: int) -> None:
-    # Securo is the only ledger today; every write goes through the seam.
-    target = ledger.get(ledger.SECURO)
+def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
+    # Jobs queued before #34 carry no ledger and are Securo writes.
+    target = ledger.get(ledger_name)
 
     with db_session() as session:
         message = session.get(Message, message_id)
         if message is None:
             return
-        write = session.query(Write).filter(Write.message_id == message_id).one_or_none()
+        write = _ledger_write(session, message_id, ledger_name)
         if write is None:
-            write = Write(message_id=message_id, status="pending", attempts=0)
+            write = Write(message_id=message_id, ledger=ledger_name, status="pending", attempts=0)
             session.add(write)
         if write.status in ("succeeded", "dead", "discarded"):
             return
@@ -451,27 +484,27 @@ def write_message(message_id: int) -> None:
         # this data, so a rule edited since the parse cannot change it.
         transaction = stored_transaction(write)
         if transaction is None:
-            # Rows created before the stored-transaction migration carry no
-            # txn columns: evaluate the current rules once and store what
-            # they yield, so a legacy row retries like a fresh parse (#3).
+            # Rows created before the stored-transaction migration have no
+            # parsed transaction: evaluate the current rules once and store
+            # what they yield, so a legacy row retries like a fresh parse (#3).
             rules = session.query(Rule).filter(Rule.sender == message.sender).all()
             transaction = find_transaction(
-                rules, message.body, received_at=message.received_at
+                rules, message.body, received_at=message.received_at, ledger=ledger_name
             )
             if transaction is not None:
-                _store_transaction(write, transaction.rule_id, transaction)
-        # Securo ids other write rows already recorded: adoption must skip
-        # them, or a retry could claim another message's transaction.
+                _store_parsed(session, message_id, transaction.rule_id, transaction)
+                _store_ledger_fields(write, transaction)
+        # This ledger's ids other write rows already recorded: adoption must
+        # skip them, or a retry could claim another message's transaction.
+        same_ledger = session.query(Write).filter(Write.ledger == ledger_name)
         claimed = {
             txn_id
-            for (txn_id,) in session.query(Write.securo_transaction_id).filter(
-                Write.securo_transaction_id.isnot(None)
-            )
+            for (txn_id,) in same_ledger.filter(Write.ledger_transaction_id.isnot(None))
+            .with_entities(Write.ledger_transaction_id)
         } | {
             leg_id
-            for (leg_id,) in session.query(Write.securo_transfer_leg_id).filter(
-                Write.securo_transfer_leg_id.isnot(None)
-            )
+            for (leg_id,) in same_ledger.filter(Write.ledger_transfer_leg_id.isnot(None))
+            .with_entities(Write.ledger_transfer_leg_id)
         }
         session.commit()
 
@@ -479,7 +512,7 @@ def write_message(message_id: int) -> None:
         # No stored transaction is a terminal failure (#1), not a quiet
         # return: the row dead-letters with the fixed reason and notifies.
         _record_failure(
-            message_id, "no transaction stored for this message", dead=True,
+            message_id, ledger_name, "no transaction stored for this message", dead=True,
             kind="no_transaction",
         )
         notify.event_dead_letter(
@@ -491,6 +524,17 @@ def write_message(message_id: int) -> None:
         )
         return
 
+    if transaction.account_id is None:
+        # The rule has no account for this ledger (or a transfer lacks its
+        # destination): a no-account refusal dead-letters at once, since a
+        # retry of the same data cannot fix it (ADR 0001).
+        # shortcut: no notification or per-rule Inbox grouping yet; #40 adds both.
+        _record_failure(
+            message_id, ledger_name, f"rule has no {target.label} account", dead=True,
+            kind="no_account",
+        )
+        return
+
     try:
         # The ledger writes the SMS (both legs for a transfer rule) and
         # adopts a copy an earlier attempt made instead of duplicating it.
@@ -498,7 +542,7 @@ def write_message(message_id: int) -> None:
     except LedgerAuthError as exc:
         # An expired JWT cannot be fixed by retrying: dead-letter at once.
         # The token-expired event decision lives in the token episode module.
-        _record_failure(message_id, str(exc), dead=True, kind="auth")
+        _record_failure(message_id, ledger_name, str(exc), dead=True, kind="auth")
         token_episode.notify_start(exc)
         return
     except Exception as exc:
@@ -506,7 +550,7 @@ def write_message(message_id: int) -> None:
         # dead and the dead-letter event fires with the fixed reason class.
         dead = attempts >= MAX_ATTEMPTS
         _record_failure(
-            message_id, str(exc), dead=dead, kind=_error_kind(exc)
+            message_id, ledger_name, str(exc), dead=dead, kind=_error_kind(exc)
         )
         if dead:
             notify.event_dead_letter(
@@ -520,26 +564,29 @@ def write_message(message_id: int) -> None:
             )
         raise
 
-    _record_success(message_id, result.transaction_id, result.transfer_leg_id)
+    _record_success(message_id, ledger_name, result.transaction_id, result.transfer_leg_id)
 
 
-def _record_failure(message_id: int, error: str, dead: bool, kind: str) -> None:
+def _record_failure(
+    message_id: int, ledger_name: str, error: str, dead: bool, kind: str
+) -> None:
     with db_session() as session:
-        write = session.query(Write).filter(Write.message_id == message_id).one()
+        write = _ledger_write(session, message_id, ledger_name)
         write.last_error = error
         write.error_kind = kind
         if dead:
             write.status = "dead"
 
 
-def _record_success(message_id: int, txn_id: str, leg_id: Optional[str] = None) -> None:
+def _record_success(
+    message_id: int, ledger_name: str, txn_id: str, leg_id: Optional[str] = None
+) -> None:
+    # Written is per ledger (ADR 0001): the message status stays the
+    # pipeline stage, and the SMS list reads Written from this row.
     with db_session() as session:
-        write = session.query(Write).filter(Write.message_id == message_id).one()
+        write = _ledger_write(session, message_id, ledger_name)
         write.status = "succeeded"
-        write.securo_transaction_id = txn_id
-        write.securo_transfer_leg_id = leg_id
+        write.ledger_transaction_id = txn_id
+        write.ledger_transfer_leg_id = leg_id
         write.last_error = None
         write.error_kind = None
-        message = session.get(Message, message_id)
-        if message is not None:
-            message.status = "written"

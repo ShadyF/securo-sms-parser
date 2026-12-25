@@ -92,7 +92,7 @@ def test_edit_updates_fields_and_keeps_position(db_session):
     )
     db_session.commit()
 
-    assert (edited.account_id, edited.type) == ("acct-2", "inflow")
+    assert (edited.securo_account_id, edited.type) == ("acct-2", "inflow")
     assert edited.position == rule.position
 
 
@@ -162,7 +162,8 @@ def test_transfer_destination_is_stored_and_clears_when_dropped(db_session):
     # The transfer destination (#21) stores on create and clears on edit.
     rule = create(db_session, to_account_id="acct-2")
     db_session.commit()
-    assert rule.to_account_id == "acct-2"
+    assert rule.securo_to_account_id == "acct-2"
+    assert rule.is_transfer is True
 
     rules_admin.edit_rule(
         db_session,
@@ -174,7 +175,8 @@ def test_transfer_destination_is_stored_and_clears_when_dropped(db_session):
     )
     db_session.commit()
 
-    assert rule.to_account_id is None
+    assert rule.securo_to_account_id is None
+    assert rule.is_transfer is False
 
 
 def test_transfer_to_the_same_account_is_refused(db_session):

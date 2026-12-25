@@ -16,7 +16,7 @@ from typing import Optional
 import redis
 from sqlalchemy import or_
 
-from app import config
+from app import config, ledger
 from app.pipeline import notify
 from app.models import LlmParse, Write
 
@@ -75,8 +75,9 @@ def waiters(session) -> tuple[list, list]:
     or dead. Both kinds carry the auth error kind, which is what makes them
     waiters on the token rather than ordinary failures.
     """
+    # The token is Securo's, so only Securo writes wait on it.
     writes = session.query(Write).filter(
-        Write.status == "dead", Write.error_kind == "auth"
+        Write.ledger == ledger.SECURO, Write.status == "dead", Write.error_kind == "auth"
     ).all()
     parses = session.query(LlmParse).filter(
         LlmParse.error_kind == "auth",

@@ -16,15 +16,45 @@ from dataclasses import dataclass
 from typing import Callable, Literal, Optional, Protocol
 
 import app.config as config
+from app.models import AppSetting
 from app.rules.engine import Transaction
 
-# The ledger keys each ledger is stored and looked up under.
+# The ledger keys each ledger is stored and looked up under, also in
+# writes.ledger and payee_categories.ledger.
 SECURO = "securo"
 SURE = "sure"
 
 # Every ledger in display order: the Settings table and per-ledger loops
 # walk this tuple.
 LEDGERS = (SECURO, SURE)
+
+# The app_settings key that names the active ledger (ADR 0001).
+ACTIVE_LEDGER_KEY = "active_ledger"
+
+
+def resolve_active_ledger(stored: Optional[str], securo_set: bool, sure_set: bool) -> str:
+    """The active ledger from the stored setting and which keys are set.
+
+    With one key set, that ledger wins whatever is stored. With both (or
+    neither) set, a stored ledger key wins; a missing or unknown value means
+    Securo if its key is set, else Sure (data model decision, #26).
+    """
+    # One key set: that ledger is the only one that can take writes.
+    if securo_set != sure_set:
+        return SECURO if securo_set else SURE
+
+    # Both or neither set: the owner's stored choice, then the default.
+    if stored in LEDGERS:
+        return stored
+    return SECURO if securo_set else SURE
+
+
+def active_ledger(session) -> str:
+    """The active ledger: the stored setting resolved against the keys set."""
+    row = session.get(AppSetting, ACTIVE_LEDGER_KEY)
+    return resolve_active_ledger(
+        row.value if row else None, config.securo_configured(), config.sure_configured()
+    )
 
 
 class LedgerError(Exception):
