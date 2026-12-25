@@ -23,6 +23,9 @@ from app.main import app
 
 # The real reader, kept before the autouse fixture stubs it.
 real_read_switch = settings_ui_module.read_switch
+# The real ledger factories and key check, kept for the end-to-end test.
+real_registry = dict(app_ledger._registry)
+real_key_access = sure_lists_module.key_access
 
 HTMX = {"hx-request": "true"}
 
@@ -108,7 +111,7 @@ def ledgers(monkeypatch):
     """Both ledgers answer synthetic lists, and Sure's key is read_write.
 
     Tests edit the returned dict: lists[ledger][kind] = (items, available),
-    and "can_write" for the Sure key's scope. A ledger with its keys unset
+    and "key_access" for the Sure key's access. A ledger with its keys unset
     is never asked: the page checks the env first.
     """
     state = {
@@ -120,7 +123,7 @@ def ledgers(monkeypatch):
             "accounts": ([{"id": "s1", "name": "Test Checking"}], True),
             "categories": ([{"id": "k1", "name": "Groceries"}, {"id": "k2", "name": "Rent"}], True),
         },
-        "can_write": True,
+        "key_access": "read_write",
         "listed": [],
     }
 
@@ -132,7 +135,7 @@ def ledgers(monkeypatch):
 
     monkeypatch.setitem(app_ledger._registry, "securo", factory("securo", "Securo"))
     monkeypatch.setitem(app_ledger._registry, "sure", factory("sure", "Sure"))
-    monkeypatch.setattr(sure_lists_module, "key_can_write", lambda: state["can_write"])
+    monkeypatch.setattr(sure_lists_module, "key_access", lambda: state["key_access"])
     return state
 
 
@@ -377,7 +380,7 @@ def test_ledgers_table_shows_keys_and_list_sizes(client_text):
 
 
 def test_read_only_sure_key_is_flagged(client_text, ledgers):
-    ledgers["can_write"] = False
+    ledgers["key_access"] = "read_only"
     text = client_text("/settings")
 
     assert "read-only key" in ledger_row(text, "sure")
@@ -388,12 +391,51 @@ def test_read_only_sure_key_is_flagged(client_text, ledgers):
 
 
 def test_unknown_sure_scope_is_not_flagged(client_text, ledgers):
-    ledgers["can_write"] = None
+    ledgers["key_access"] = None
     text = client_text("/settings")
 
     section = text.split('id="ledgers"')[1].split("</section>")[0]
     assert "read-only" not in section
     assert "set · scope unknown" in section
+
+
+def test_refused_sure_key_is_flagged(client_text, ledgers):
+    ledgers["key_access"] = "refused"
+    text = client_text("/settings")
+
+    assert "key refused" in ledger_row(text, "sure")
+    assert "Sure refused the key." in text
+    assert "set · refused by Sure" in text
+    assert "Sure refused the key" in text.split("</ul>")[0]  # the index row
+    assert "1 problem" in text
+
+
+def test_read_only_key_flagged_against_the_stub_sure_server(client_text, monkeypatch):
+    """End to end: the real Sure client reads the stub's lists and usage."""
+    from helpers import serve_stub
+    from stubs.stub_sure import SureStubState, make_sure_app
+
+    # The real Sure ledger and key check, against a stub with a read key.
+    for name, factory in real_registry.items():
+        monkeypatch.setitem(app_ledger._registry, name, factory)
+    monkeypatch.setattr(sure_lists_module, "key_access", real_key_access)
+    state = SureStubState(key="sure-key-synthetic")
+    state.scopes = ["read"]
+    state.accounts = [{"id": f"s{n}", "name": f"Test Account {n}"} for n in range(120)]
+    state.categories = [{"id": "k1", "name": "Groceries"}]
+    thread, server, port = serve_stub(make_sure_app(state))
+    try:
+        monkeypatch.setenv("SURE_API_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("SECURO_MCP_URL", "")
+        text = client_text("/settings")
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+    sure = ledger_row(text, "sure")
+    assert "read-only key" in sure
+    assert "120 accounts · 1 category" in sure
+    assert "The Sure key is read-only." in text
 
 
 def test_unavailable_lists_are_amber_not_zero(client_text, ledgers):

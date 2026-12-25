@@ -40,8 +40,6 @@ class SureAuthError(SureError, LedgerAuthError):
     """HTTP 401 (key refused) or 403 (key lacks the scope). Retries cannot
     fix it."""
 
-    episode = False
-
 
 class SureTimeoutError(SureError):
     """The call timed out: the outcome is unknown."""
@@ -75,6 +73,14 @@ class SureClient:
                 status=response.status_code,
                 payload=detail,
             )
+        # Redirects are not followed, so the key never goes to another host;
+        # the owner points SURE_API_URL at the final URL instead.
+        if 300 <= response.status_code < 400:
+            raise SureError(
+                f"GET {path}: Sure redirected to {response.headers.get('location', '?')};"
+                " set SURE_API_URL to the final URL",
+                status=response.status_code,
+            )
         if response.status_code >= 400:
             raise SureError(
                 f"GET {path}: HTTP {response.status_code}",
@@ -106,12 +112,14 @@ class SureClient:
                 raise SureError(f"GET {path}: malformed {key} list")
             items.extend(chunk)
 
-            # Stop on the last page the server reports, or on an empty page
-            # (a server that omits the total still ends the loop).
+            # Stop on the last page the server reports. A server that omits
+            # the total is read until an empty page, so no item is dropped.
             pagination = body.get("pagination") if isinstance(body.get("pagination"), dict) else {}
             total_pages = pagination.get("total_pages")
-            if not chunk or not isinstance(total_pages, int) or page >= total_pages:
+            if not chunk or (isinstance(total_pages, int) and page >= total_pages):
                 return items
+
+            # The next page, within the guard against an endless list.
             page += 1
             if page > MAX_PAGES:
                 raise SureError(f"GET {path}: more than {MAX_PAGES} pages")
@@ -127,6 +135,7 @@ class SureClient:
     def key_scopes(self) -> Optional[list[str]]:
         """The API key's scopes from GET /api/v1/usage, or None when Sure
         does not report them. A read key can call it, so this never writes."""
+        # OAuth answers carry no api_key object: the scopes stay unknown.
         api_key = self.get("/api/v1/usage").get("api_key")
         scopes = api_key.get("scopes") if isinstance(api_key, dict) else None
         if not isinstance(scopes, list):

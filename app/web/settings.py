@@ -257,19 +257,21 @@ def _ledger_table() -> list:
     rows = []
     for name in ledger.LEDGERS:
         target = ledger.get(name)
-        url_var, key_var = LEDGER_VARS[name]
-        missing = [var for var in (url_var, key_var) if not os.environ.get(var, "")]
+        # One source of truth for "configured"; the env names only feed the
+        # half-set message.
+        has = ledger.configured(name)
+        missing = [] if has else [var for var in LEDGER_VARS[name] if not os.environ.get(var, "")]
         row = {
             "name": name,
             "label": target.label,
-            "has": not missing,
+            "has": has,
             # Both set, one set (a broken half-config), or none (unset on purpose).
             "missing": missing if len(missing) == 1 else [],
             "key_label": "URL + token" if name == ledger.SECURO else "URL + key",
             "accounts": None,
             "categories": None,
             "lists_ok": False,
-            "can_write": None,
+            "key_access": None,
         }
 
         # The list sizes, only for a ledger with both keys set.
@@ -282,9 +284,9 @@ def _ledger_table() -> list:
                 lists_ok=acc_ok and cat_ok,
             )
 
-        # Sure's key scope: True read_write, False read-only, None unknown.
+        # Sure's key access: read_write, read_only, refused, or None unknown.
         if name == ledger.SURE and row["has"]:
-            row["can_write"] = sure_lists.key_can_write()
+            row["key_access"] = sure_lists.key_access()
         rows.append(row)
     return rows
 
@@ -352,7 +354,9 @@ def build_view(
         index.append(("ledgers", "Ledgers", "bad", "No ledger key set"))
     elif half_set:
         index.append(("ledgers", "Ledgers", "bad", " · ".join(f"{n} not set" for n in half_set)))
-    elif sure_row["can_write"] is False:
+    elif sure_row["key_access"] == sure_lists.REFUSED:
+        index.append(("ledgers", "Ledgers", "bad", "Sure refused the key"))
+    elif sure_row["key_access"] == sure_lists.READ_ONLY:
         index.append(("ledgers", "Ledgers", "bad", "Sure key is read-only"))
     elif securo_row["has"] and expiry and expiry["days"] < 0:
         index.append(("ledgers", "Ledgers", "bad", "Securo token expired"))
@@ -405,7 +409,9 @@ def build_view(
     if not any(row["has"] for row in ledgers) and not half_set:
         problems.append("no ledger key set")
     problems.extend(f"{var} missing" for var in half_set)
-    if sure_row["can_write"] is False:
+    if sure_row["key_access"] == sure_lists.REFUSED:
+        problems.append("Sure refused the key")
+    if sure_row["key_access"] == sure_lists.READ_ONLY:
         problems.append("Sure key is read-only")
     if not ingest_token:
         problems.append("ingest token missing")
@@ -459,10 +465,12 @@ def build_view(
     sure_key = os.environ.get("SURE_API_KEY", "")
     if not sure_key:
         sure_key_row = _kv_row("SURE_API_KEY", "", "")
-    elif sure_row["can_write"] is True:
+    elif sure_row["key_access"] == sure_lists.READ_WRITE:
         sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · read_write", secret=True)
-    elif sure_row["can_write"] is False:
+    elif sure_row["key_access"] == sure_lists.READ_ONLY:
         sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · read-only", "bad", secret=True)
+    elif sure_row["key_access"] == sure_lists.REFUSED:
+        sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · refused by Sure", "bad", secret=True)
     else:
         sure_key_row = _kv_row("SURE_API_KEY", sure_key, "set · scope unknown", secret=True)
     sure_rows = [
@@ -473,7 +481,7 @@ def build_view(
     return {
         "index": index,
         "ledgers": ledgers,
-        "sure_read_only": sure_row["can_write"] is False,
+        "sure_key_access": sure_row["key_access"],
         "header": header,
         "providers": cards,
         "llm_note": active is None,

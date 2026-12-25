@@ -8,8 +8,10 @@ Auth is the X-Api-Key header; a wrong key answers 401 like Sure. Synthetic
 data only: the repo is public.
 """
 
+import asyncio
+
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 
 class SureStubState:
@@ -27,6 +29,14 @@ class SureStubState:
         self.fail_lists_times = 0
         # When true, list pages answer a malformed item list.
         self.malformed_lists = False
+        # When true, list pages leave total_pages out of the pagination.
+        self.omit_total_pages = False
+        # Seconds every list call sleeps before answering (timeouts).
+        self.list_delay = 0.0
+        # When set, every call answers this status as Sure's 403 or 401.
+        self.refuse_status = None
+        # When set, every list call answers 301 to this location.
+        self.redirect_to = None
 
     def calls_to(self, path: str) -> list[dict]:
         return [params for called, params in self.calls if called == path]
@@ -56,18 +66,28 @@ def make_sure_app(state: SureStubState) -> FastAPI:
     app = FastAPI()
 
     def refused(request: Request):
+        # A scripted refusal: 403 is Sure's insufficient_scope answer.
+        if state.refuse_status == 403:
+            return JSONResponse(
+                {"error": "insufficient_scope", "message": "This action requires the 'read' scope"},
+                status_code=403,
+            )
         # A missing or wrong key answers 401, as Sure's authenticate_request!.
-        if request.headers.get("x-api-key") != state.key:
+        if request.headers.get("x-api-key") != state.key or state.refuse_status == 401:
             return JSONResponse(
                 {"error": "unauthorized", "message": "Access token or API key is invalid, expired, or missing"},
                 status_code=401,
             )
         return None
 
-    def paginated(request: Request, key: str, items: list[dict]):
+    async def paginated(request: Request, key: str, items: list[dict]):
         # Record the call, then answer one page in Sure's envelope.
         params = dict(request.query_params)
         state.calls.append((request.url.path, params))
+        if state.list_delay:
+            await asyncio.sleep(state.list_delay)
+        if state.redirect_to:
+            return RedirectResponse(state.redirect_to, status_code=301)
         if (denied := refused(request)) is not None:
             return denied
         if state.fail_lists_times > 0:
@@ -79,23 +99,23 @@ def make_sure_app(state: SureStubState) -> FastAPI:
         per_page, page = _per_page(params.get("per_page")), _page(params.get("page"))
         total_pages = max(1, -(-len(items) // per_page))
         start = (page - 1) * per_page
-        return {
-            key: items[start : start + per_page],
-            "pagination": {
-                "page": page,
-                "per_page": per_page,
-                "total_count": len(items),
-                "total_pages": total_pages,
-            },
+        pagination = {
+            "page": page,
+            "per_page": per_page,
+            "total_count": len(items),
+            "total_pages": total_pages,
         }
+        if state.omit_total_pages:
+            del pagination["total_pages"]
+        return {key: items[start : start + per_page], "pagination": pagination}
 
     @app.get("/api/v1/accounts")
     async def accounts(request: Request):
-        return paginated(request, "accounts", state.accounts)
+        return await paginated(request, "accounts", state.accounts)
 
     @app.get("/api/v1/categories")
     async def categories(request: Request):
-        return paginated(request, "categories", state.categories)
+        return await paginated(request, "categories", state.categories)
 
     @app.get("/api/v1/usage")
     async def usage(request: Request):

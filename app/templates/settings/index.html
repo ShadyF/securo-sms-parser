@@ -37,8 +37,10 @@
           <tr class="{{ 'off' if not row.has }}" data-ledger="{{ row.name }}">
             <td><b>{{ row.label }}</b></td>
             <td>
-              {% if row.has and row.can_write is sameas false %}
+              {% if row.has and row.key_access == 'read_only' %}
               <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>{{ row.key_label }} · read-only key</span>
+              {% elif row.has and row.key_access == 'refused' %}
+              <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>{{ row.key_label }} · key refused</span>
               {% elif row.has %}
               <span class="badge ok">{{ row.key_label }}</span>
               {% elif row.missing %}
@@ -57,7 +59,10 @@
           {% endfor %}
         </tbody>
       </table>
-      {% if sure_read_only %}
+      {% if sure_key_access == 'refused' %}
+      <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>Sure refused the key.</strong>
+      <p>Sure answered 401 or 403 to <code>SURE_API_KEY</code>. Check that the key exists and is active in Sure, then restart.</p></div>
+      {% elif sure_key_access == 'read_only' %}
       <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>The Sure key is read-only.</strong>
       <p>Sure refuses every write from a <code>read</code> key. Create a <code>read_write</code> key in Sure, set it as <code>SURE_API_KEY</code>, then restart.</p></div>
       {% endif %}

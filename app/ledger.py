@@ -13,7 +13,7 @@ Tests stand a stub in for a ledger by replacing its factory in ``_registry``.
 """
 
 from dataclasses import dataclass
-from typing import Callable, Optional, Protocol
+from typing import Callable, Literal, Optional, Protocol
 
 import app.config as config
 from app.rules.engine import Transaction
@@ -106,16 +106,27 @@ def stale_pick(picks: list[dict], available: bool, pick_id: str) -> bool:
     return available and pick_id not in {p["id"] for p in picks}
 
 
-def refuses_pick(name: str, kind: str, pick_id: str) -> bool:
+def refuses_pick(name: str, kind: Literal["accounts", "categories"], pick_id: str) -> bool:
     """True when a save must refuse this pick for ledger ``name``.
 
     ``kind`` is "accounts" or "categories". An empty pick is the "no
-    account" / "no category" choice and is never refused; any other id must
+    account" / "no category" choice and is never refused. Any other id must
     be in that ledger's live list (the cached list, as the picker showed
-    it). A list that cannot be read refuses nothing, as for Securo.
+    it). A ledger with no keys set refuses every id, since nothing could
+    have offered it; a configured ledger whose list cannot be read refuses
+    nothing, as for Securo.
     """
+    # A typo in kind would silently check the wrong list: fail loudly.
+    if kind not in ("accounts", "categories"):
+        raise ValueError(f"kind must be 'accounts' or 'categories', got {kind!r}")
+
+    # The "no account" choice, then an unset ledger, need no list.
     if not pick_id:
         return False
+    if not configured(name):
+        return True
+
+    # Everything else is checked against the ledger's live list.
     target = get(name)
     picks, available = target.accounts() if kind == "accounts" else target.categories()
     return stale_pick(picks, available, pick_id)

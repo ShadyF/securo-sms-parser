@@ -87,6 +87,7 @@ def _clean_sure_lists():
     from app.sure import lists as sure_lists
 
     sure_lists._cache.clear()
+    sure_lists._failed.clear()
 
 
 @pytest.fixture(scope="session")

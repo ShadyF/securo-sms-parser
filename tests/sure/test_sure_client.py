@@ -73,12 +73,34 @@ def test_accounts_read_every_page_at_100_per_page(sure):
 
 
 def test_categories_read_every_page(sure):
-    sure.categories = CATEGORIES
+    sure.categories = [
+        {"id": f"10000000-0000-4000-8000-{n:012d}", "name": f"Test Category {n:03d}"}
+        for n in range(150)
+    ]
 
     categories, available = app.ledger.get(SURE).categories()
 
-    assert (categories, available) == (CATEGORIES, True)
-    assert len(sure.calls_to("/api/v1/categories")) == 1
+    assert (categories, available) == (sure.categories, True)
+    assert len(sure.calls_to("/api/v1/categories")) == 2
+
+
+def test_a_missing_total_reads_until_an_empty_page(sure):
+    sure.accounts = synthetic_accounts(150)
+    sure.omit_total_pages = True
+
+    accounts, _ = app.ledger.get(SURE).accounts()
+
+    # Pages 1 and 2 carry items; page 3 is empty and ends the read.
+    assert accounts == sure.accounts
+    assert len(sure.calls_to("/api/v1/accounts")) == 3
+
+
+def test_an_endless_list_stops_at_the_page_guard(sure, monkeypatch):
+    sure.accounts = synthetic_accounts(250)
+    monkeypatch.setattr(app.sure.client, "MAX_PAGES", 2)
+
+    with pytest.raises(SureError, match="more than 2 pages"):
+        app.sure.lists.client().accounts()
 
 
 def test_an_exact_page_boundary_stops_on_the_last_page(sure):
@@ -135,6 +157,19 @@ def test_a_failure_with_no_entry_reads_as_unavailable(sure):
     assert app.ledger.get(SURE).accounts() == ([], False)
 
 
+def test_a_failure_is_remembered_briefly(sure, monkeypatch):
+    # A hung or failing Sure costs one call per failure window, not one per
+    # page load; after the window the next load asks Sure again.
+    sure.fail_lists_times = 1
+    sure.accounts = synthetic_accounts(1)
+    app.ledger.get(SURE).accounts()
+    assert app.ledger.get(SURE).accounts() == ([], False)
+    assert len(sure.calls_to("/api/v1/accounts")) == 1
+
+    monkeypatch.setattr(app.sure.lists, "FAILURE_SECONDS", 0.0)
+    assert app.ledger.get(SURE).accounts() == (sure.accounts, True)
+
+
 def test_a_malformed_list_is_never_rendered(sure):
     sure.malformed_lists = True
 
@@ -164,8 +199,37 @@ def test_unconfigured_sure_is_never_called(sure, monkeypatch, unset):
 
     assert app.ledger.get(SURE).accounts() == ([], False)
     assert app.ledger.get(SURE).categories() == ([], False)
-    assert app.sure.lists.key_can_write() is None
+    assert app.sure.lists.key_access() is None
     assert sure.calls == []
+    # A caller that builds a client anyway gets a ledger error, not a crash.
+    with pytest.raises(SureError, match="not configured"):
+        app.sure.lists.client()
+
+
+def test_a_403_is_an_auth_error(sure):
+    sure.refuse_status = 403
+
+    with pytest.raises(SureAuthError) as caught:
+        app.sure.lists.client().categories()
+
+    assert caught.value.status == 403
+    assert caught.value.payload["error"] == "insufficient_scope"
+
+
+def test_a_slow_sure_is_a_timeout(sure, monkeypatch):
+    monkeypatch.setattr(app.sure.client, "SURE_TIMEOUT", 0.2)
+    sure.list_delay = 1.0
+
+    with pytest.raises(app.sure.client.SureTimeoutError):
+        app.sure.lists.client().accounts()
+
+
+def test_a_redirect_is_not_followed(sure):
+    # Following it could send the key to another host.
+    sure.redirect_to = "https://elsewhere.example.internal/api/v1/accounts"
+
+    with pytest.raises(SureError, match="set SURE_API_URL to the final URL"):
+        app.sure.lists.client().accounts()
 
 
 def test_unreachable_sure_is_a_sure_error(monkeypatch):
@@ -182,28 +246,35 @@ def test_unreachable_sure_is_a_sure_error(monkeypatch):
 def test_read_write_key_can_write(sure):
     sure.scopes = ["read_write"]
 
-    assert app.sure.lists.key_can_write() is True
+    assert app.sure.lists.key_access() == app.sure.lists.READ_WRITE
 
 
 def test_read_only_key_is_flagged(sure):
     sure.scopes = ["read"]
 
-    assert app.sure.lists.key_can_write() is False
+    assert app.sure.lists.key_access() == app.sure.lists.READ_ONLY
     # The check reads usage only: nothing is written to Sure.
     assert [path for path, _ in sure.calls] == ["/api/v1/usage"]
 
 
 def test_key_scope_is_cached(sure):
-    app.sure.lists.key_can_write()
-    app.sure.lists.key_can_write()
+    app.sure.lists.key_access()
+    app.sure.lists.key_access()
 
     assert len(sure.calls_to("/api/v1/usage")) == 1
 
 
-def test_unknown_scope_when_sure_refuses_the_key(sure, monkeypatch):
+def test_a_refused_key_reads_as_refused(sure, monkeypatch):
     monkeypatch.setenv("SURE_API_KEY", "wrong-key-synthetic")
 
-    assert app.sure.lists.key_can_write() is None
+    assert app.sure.lists.key_access() == app.sure.lists.REFUSED
+
+
+def test_unknown_access_when_sure_is_down(sure, monkeypatch):
+    # A closed port: no answer at all leaves the access unknown.
+    monkeypatch.setenv("SURE_API_URL", "http://127.0.0.1:9")
+
+    assert app.sure.lists.key_access() is None
 
 
 # --- the ledger protocol ---
@@ -273,10 +344,26 @@ def test_a_save_refuses_a_stale_securo_pick(monkeypatch):
             return [{"id": "cat-1", "name": "Groceries"}], True
 
     monkeypatch.setitem(app.ledger._registry, app.ledger.SECURO, FakeSecuro)
+    monkeypatch.setenv("SECURO_MCP_URL", "http://stub/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "t")
 
     assert refuses_pick(app.ledger.SECURO, "accounts", "acct-1") is False
     assert refuses_pick(app.ledger.SECURO, "accounts", "acct-9") is True
     assert refuses_pick(app.ledger.SECURO, "categories", "cat-9") is True
+
+
+def test_an_unset_ledger_refuses_every_non_empty_pick(sure, monkeypatch):
+    # Nothing could have offered an id for a ledger with no keys.
+    monkeypatch.setenv("SURE_API_KEY", "")
+
+    assert refuses_pick(SURE, "accounts", "any-id") is True
+    assert refuses_pick(SURE, "accounts", "") is False
+    assert sure.calls == []
+
+
+def test_an_unknown_kind_fails_loudly(sure):
+    with pytest.raises(ValueError):
+        refuses_pick(SURE, "account", "any-id")
 
 
 def test_an_unavailable_list_refuses_nothing(sure):
