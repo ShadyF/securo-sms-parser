@@ -53,7 +53,7 @@ def pipeline(redis_url, monkeypatch, db_session, stub_mcp):
 
     # The category step is covered in test_categorize.py; here it always
     # settles on one synthetic category so every write goes out.
-    def settle(session, message, txn):
+    def settle(session, message, txn, ledger_name="securo"):
         if not txn.to_account_id:
             txn.category_id = "cat-1"
 

@@ -2,13 +2,16 @@
 
 After a rule matches, the SMS gets its category in this order:
 
-1. A transfer never asks: both legs take Securo's "Transfers" category.
-2. With the categorization switch on (Settings page): the payee memory,
-   a payee categorized before; then one LLM call that picks a name from
-   Securo's live category list. With the switch off, no category is set.
+1. A transfer never asks: on Securo both legs take the "Transfers"
+   category; on Sure transfer legs take no category.
+2. With the categorization switch on (Settings page): the ledger's payee
+   memory, a payee categorized before; then one LLM call that picks a name
+   from that ledger's live category list. With the switch off, no category
+   is set.
 
-When none of them knows, the SMS is written with no category and the owner
-sets it in Securo (owner decision). Every LLM pick is remembered for the
+Every step reads the ledger the write goes to (the active ledger for an
+automatic write). When none of them knows, the SMS is written with no
+category and the owner sets it in the ledger (owner decision). Every LLM pick is remembered for the
 payee, so the same payee never needs a second call. The payee memory is kept
 per ledger (#34): one ledger's memory never answers for the other.
 """
@@ -86,14 +89,17 @@ def remember(
         row.category_id = category_id
 
 
-def _ask_llm(message, txn: Transaction, categories: list) -> Optional[str]:
+def _ask_llm(message, txn: Transaction, categories: list, ledger_label: str) -> Optional[str]:
     """The LLM's pick as a live category id; None when it cannot decide."""
     providers = config.llm_providers()
     if not providers:
         return None
     try:
         answer = llm.parse_answer(
-            llm.chat(providers[0], llm.build_category_messages(message, txn, categories))
+            llm.chat(
+                providers[0],
+                llm.build_category_messages(message, txn, categories, ledger_label),
+            )
         )
     except llm.LlmError:
         # A failed call is the same as no fit: the write goes out without one.
@@ -102,14 +108,17 @@ def _ask_llm(message, txn: Transaction, categories: list) -> Optional[str]:
     return next((c["id"] for c in categories if c.get("name") == name), None)
 
 
-def assign_category(session: Session, message, txn: Transaction) -> None:
-    """Fill txn.category_id for one parsed SMS; it stays None when nothing fits."""
-    # Securo is the only ledger today; its category list comes through the seam.
-    target = ledger.get(ledger.SECURO)
+def assign_category(
+    session: Session, message, txn: Transaction, ledger_name: str = ledger.SECURO
+) -> None:
+    """Fill txn.category_id for one parsed SMS in one ledger; it stays None
+    when nothing fits."""
+    # The ledger the write goes to answers with its own category list.
+    target = ledger.get(ledger_name)
     categories, available = target.categories()
 
     # A transfer moves money between the owner's accounts: both legs take
-    # the ledger's transfer category (Securo's "Transfers"), if it has one.
+    # the ledger's transfer category (Securo's "Transfers"; Sure has none).
     if txn.to_account_id:
         txn.category_id = target.transfer_category_id(categories)
         return
@@ -123,10 +132,11 @@ def assign_category(session: Session, message, txn: Transaction) -> None:
         return
     live = {c["id"] for c in categories}
 
-    # The payee memory answers first; a category deleted in Securo is ignored.
+    # That ledger's payee memory answers first; a category deleted in the
+    # ledger is ignored. Then one LLM pick from that ledger's list.
     category_id = remembered(session, txn, target.name)
     if category_id not in live:
-        category_id = _ask_llm(message, txn, categories)
+        category_id = _ask_llm(message, txn, categories, target.label)
         if category_id is None:
             return
         remember(session, txn, category_id, target.name)

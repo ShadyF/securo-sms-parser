@@ -450,6 +450,15 @@ input, textarea { font: inherit; color: inherit; }
 .ledgers tr + tr td { border-top: 1px solid var(--line); }
 .ledgers tr.off td { color: var(--mut); }
 .ledgers .amb { color: var(--amb); }
+.ledgers tr.on td { background: color-mix(in srgb, var(--ok) 6%, var(--pan)); }
+.ledgers .mut { color: var(--mut); }
+.ledgers form.inline { display: inline; }
+.ledgers .btn.sm { padding: .15rem .6rem; font-size: .75rem; }
+.ledger-short { display: flex; gap: .4rem; align-items: center; font-size: .8125rem; color: var(--amb); margin: .4rem 0; }
+.ledger-short .i { color: var(--amb); }
+.ledger-short a { color: inherit; text-decoration: underline; }
+.switch-rules { margin: .4rem 0 .6rem 1.1rem; font-size: .8125rem; }
+.switch-rules a { color: inherit; text-decoration: underline; }
 .ledger-vars { margin-top: .6rem; font-size: .8125rem; color: var(--mut); }
 .ledger-vars summary { cursor: pointer; margin-bottom: .4rem; }
 .kv .why.bad { color: var(--bad); } .kv .why.amb { color: var(--amb); }

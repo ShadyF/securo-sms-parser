@@ -3,7 +3,8 @@
 Mirrors the Sure API endpoints the client reads (we-promise/sure,
 app/controllers/api/v1): the paginated account and category lists
 (``{accounts|categories, pagination}``, per_page clamped to 1..100 with a
-default of 25) and the usage endpoint that reports the API key's scopes.
+default of 25), the usage endpoint that reports the API key's scopes, and
+the transaction create with its nature sign and external_id dedupe.
 Auth is the X-Api-Key header; a wrong key answers 401 like Sure. Synthetic
 data only: the repo is public.
 """
@@ -37,6 +38,12 @@ class SureStubState:
         self.refuse_status = None
         # When set, every list call answers 301 to this location.
         self.redirect_to = None
+        # Every transaction create body, in order.
+        self.posts: list[dict] = []
+        # Stored transactions by (account_id, external_id, source).
+        self.transactions: dict[tuple, dict] = {}
+        # When set, every create answers this HTTP status.
+        self.fail_posts_status = None
 
     def calls_to(self, path: str) -> list[dict]:
         return [params for called, params in self.calls if called == path]
@@ -116,6 +123,51 @@ def make_sure_app(state: SureStubState) -> FastAPI:
     @app.get("/api/v1/categories")
     async def categories(request: Request):
         return await paginated(request, "categories", state.categories)
+
+    @app.post("/api/v1/transactions")
+    async def create_transaction(request: Request):
+        # Record the body, then answer like Sure's create: a write needs a
+        # read_write key, a repeat of (account, external_id, source) answers
+        # the stored copy with 200, and the amount's sign follows nature.
+        body = await request.json()
+        state.posts.append(body)
+        if (denied := refused(request)) is not None:
+            return denied
+        if "read_write" not in state.scopes:
+            return JSONResponse(
+                {"error": "insufficient_scope", "message": "This action requires the 'write' scope"},
+                status_code=403,
+            )
+        if state.fail_posts_status:
+            return JSONResponse({"error": "scripted"}, status_code=state.fail_posts_status)
+
+        fields = body.get("transaction") or {}
+        if not fields.get("account_id"):
+            return JSONResponse({"error": "validation_failed"}, status_code=422)
+        if fields.get("source") and not fields.get("external_id"):
+            return JSONResponse({"error": "validation_failed"}, status_code=422)
+
+        # The idempotent repeat: the stored copy, unchanged, with 200.
+        source = fields.get("source") or "api"
+        key = (fields["account_id"], fields.get("external_id"), source)
+        if fields.get("external_id") and key in state.transactions:
+            return JSONResponse(state.transactions[key], status_code=200)
+
+        # Sure's calculate_signed_amount: nature decides, else the sign given.
+        amount = float(fields.get("amount"))
+        nature = str(fields.get("nature") or "").lower()
+        if nature in ("income", "inflow"):
+            amount = -abs(amount)
+        elif nature in ("expense", "outflow"):
+            amount = abs(amount)
+        stored = {
+            "id": f"20000000-0000-4000-8000-{len(state.transactions) + 1:012d}",
+            "amount": amount,
+            "name": fields.get("name"),
+            "category_id": fields.get("category_id"),
+        }
+        state.transactions[key if fields.get("external_id") else (stored["id"],)] = stored
+        return JSONResponse(stored, status_code=201)
 
     @app.get("/api/v1/usage")
     async def usage(request: Request):

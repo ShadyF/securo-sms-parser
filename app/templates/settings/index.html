@@ -29,12 +29,12 @@
   <div class="db">
     <section id="ledgers">
       <div class="sec"><h3>Ledgers</h3><span>Where parsed SMS are written · keys come from env vars</span></div>
-      {# Variant C: one row per ledger with its keys and list sizes. #}
+      {# Variant C: one row per ledger with its keys, list sizes, rules with an account and the active switch. #}
       <table class="ledgers">
-        <thead><tr><th>Ledger</th><th>Keys</th><th>Lists</th></tr></thead>
+        <thead><tr><th>Ledger</th><th>Keys</th><th>Lists</th><th>Rules with an account</th><th>New SMS</th></tr></thead>
         <tbody>
           {% for row in ledgers %}
-          <tr class="{{ 'off' if not row.has }}" data-ledger="{{ row.name }}">
+          <tr class="{{ 'off' if not row.has }}{{ ' on' if row.active }}" data-ledger="{{ row.name }}">
             <td><b>{{ row.label }}</b></td>
             <td>
               {% if row.has and row.key_access == 'read_only' %}
@@ -55,10 +55,48 @@
               {% else %}{{ row.accounts }} account{{ 's' if row.accounts != 1 }} · {{ row.categories }} categor{{ 'ies' if row.categories != 1 else 'y' }}
               {% endif %}
             </td>
+            <td class="rules-n">
+              {% if not row.has or row.rule_total is none %}—
+              {% else %}<span class="{{ 'amb' if row.missing_rules }}">{{ row.with_account }} of {{ row.rule_total }}</span>
+              {% endif %}
+            </td>
+            <td class="new-sms">
+              {% if row.active and row.locked %}
+              <span class="badge ok"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Active · only key</span>
+              {% elif row.active %}
+              <span class="badge ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Active</span>
+              {% elif row.switchable %}
+              <form method="post" action="/settings/active-ledger" class="inline">
+                <input type="hidden" name="ledger" value="{{ row.name }}">
+                <button type="submit" class="btn sm">Make active</button>
+              </form>
+              {% elif row.has %}—
+              {% else %}<span class="mut">needs a key</span>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
+      {% if switch_warning %}
+      <div class="note switch-warn" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>{{ switch_warning.rules|length }} rule{{ 's' if switch_warning.rules|length != 1 }} ha{{ 've' if switch_warning.rules|length != 1 else 's' }} no {{ switch_warning.label }} account.</strong>
+        <p>With {{ switch_warning.label }} active, new SMS that match {{ 'these rules' if switch_warning.rules|length != 1 else 'this rule' }} are refused and wait in the Inbox until the rule gets a {{ switch_warning.label }} account.</p>
+        <ul class="switch-rules">
+          {% for rule in switch_warning.rules %}
+          <li><a href="/rules?sender={{ rule.sender|urlencode }}&amp;rule={{ rule.id }}">Rule #{{ rule.id }} · {{ rule.sender }}</a></li>
+          {% endfor %}
+        </ul>
+        <form method="post" action="/settings/active-ledger" class="nt">
+          <input type="hidden" name="ledger" value="{{ switch_warning.name }}">
+          <input type="hidden" name="confirm" value="yes">
+          <button type="submit" class="btn">Make {{ switch_warning.label }} active anyway</button>
+          <a class="btn" href="/settings#ledgers">Cancel</a>
+        </form>
+      </div>
+      {% endif %}
+      {% for row in short_ledgers %}
+      <p class="why amb ledger-short"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>{{ row.missing_rules|length }} of {{ row.rule_total }} rules have no {{ row.label }} account. {% if row.active %}Their new SMS go to the Inbox instead of {{ row.label }}.{% else %}{{ row.label }} writes for their SMS are refused.{% endif %} <a href="/rules">Open rules</a></p>
+      {% endfor %}
       {% if sure_key_access == 'refused' %}
       <div class="note" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>Sure refused the key.</strong>
       <p>Sure answered 401 or 403 to <code>SURE_API_KEY</code>. Check that the key exists and is active in Sure, then restart.</p></div>
@@ -130,7 +168,7 @@
           <button type="submit" class="btn">Save</button>
         </div>
       </form>
-      <p class="why">{% if llm_categorize %}A payee seen before reuses its remembered category. A new payee costs one LLM call; when nothing fits, the SMS goes to Securo with no category.{% else %}No categories are set: payee memory and LLM picks are both off, and every SMS goes to Securo with no category.{% endif %} Transfers always take the Transfers category.</p>
+      <p class="why">{% if llm_categorize %}A payee seen before reuses the category that ledger remembered for it. A new payee costs one LLM call that picks from that ledger's categories; when nothing fits, the SMS is written with no category.{% else %}No categories are set: payee memory and LLM picks are both off, and every SMS is written with no category.{% endif %} The Transfers category applies to Securo only: Securo transfers always take it, and Sure transfers never take a category.</p>
       {% endif %}
     </section>
     <section id="notify">

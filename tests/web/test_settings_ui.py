@@ -23,6 +23,7 @@ from app.main import app
 
 # The real reader, kept before the autouse fixture stubs it.
 real_read_switch = settings_ui_module.read_switch
+real_read_ledger_state = settings_ui_module.read_ledger_state
 # The real ledger factories and key check, kept for the end-to-end test.
 real_registry = dict(app_ledger._registry)
 real_key_access = sure_lists_module.key_access
@@ -87,6 +88,9 @@ def _env(monkeypatch):
     # The synthetic DATABASE_URL points nowhere: the switch reads as on
     # unless a test opts into the real database.
     monkeypatch.setattr(settings_ui_module, "read_switch", lambda: True)
+    # The same for the active ledger and rule counts: unknown, as with the
+    # database down, unless a test opts into the real database.
+    monkeypatch.setattr(settings_ui_module, "read_ledger_state", lambda: None)
 
 
 class FakeLedger:
@@ -613,3 +617,150 @@ def test_categorization_switch_turns_off_and_on(client, db_session, database_url
 
     client.post("/settings/categorize", data={"llm": "on"})
     assert "Categorization on" in client.get("/settings").text
+
+
+# --- the active-ledger switch (#37) ---
+
+
+@pytest.fixture
+def real_db(db_session, database_url, monkeypatch):
+    """The app back on the real database, with the ledger state read for real."""
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(app_db, "_engine", None)
+    monkeypatch.setattr(app_db, "_session_factory", None)
+    monkeypatch.setattr(settings_ui_module, "read_ledger_state", real_read_ledger_state)
+    return db_session
+
+
+def _rule(session, rule_id, sender, securo=None, sure=None):
+    from app.models import Rule
+
+    session.add(
+        Rule(
+            id=rule_id, sender=sender, position=1, regex="synthetic", type="outflow",
+            securo_account_id=securo, sure_account_id=sure,
+        )
+    )
+    session.commit()
+
+
+def _ledger_row(page, name):
+    # The table row of one ledger, up to the end of that row.
+    start = page.index(f'data-ledger="{name}"')
+    return page[start : page.index("</tr>", start)]
+
+
+def _stored_active(session):
+    from app.models import AppSetting
+
+    session.expire_all()
+    row = session.get(AppSetting, "active_ledger")
+    return row.value if row else None
+
+
+def test_both_keys_show_active_badge_and_make_active(client_text, real_db):
+    _rule(real_db, 1, "ALERTS-BANK", securo="a1", sure="s1")
+
+    page = client_text("/settings")
+
+    # Securo is the default active ledger; Sure offers the switch.
+    assert "Rules with an account" in page and "New SMS" in page
+    assert "Active</span>" in _ledger_row(page, "securo")
+    assert "Make active" not in _ledger_row(page, "securo")
+    assert 'action="/settings/active-ledger"' in _ledger_row(page, "sure")
+    assert 'value="sure"' in _ledger_row(page, "sure")
+    assert "1 of 1" in _ledger_row(page, "sure")
+
+
+def test_switch_with_every_rule_covered_switches_at_once(client, client_text, real_db):
+    _rule(real_db, 1, "ALERTS-BANK", securo="a1", sure="s1")
+
+    resp = client.post("/settings/active-ledger", data={"ledger": "sure"}, follow_redirects=False)
+
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/settings#ledgers"
+    assert _stored_active(real_db) == "sure"
+    page = client_text("/settings")
+    assert "Active</span>" in _ledger_row(page, "sure")
+    assert "Make active" in _ledger_row(page, "securo")
+
+
+def test_switch_warns_and_lists_rules_without_an_account(client, client_text, real_db):
+    _rule(real_db, 7, "ALERTS-BANK", securo="a1", sure=None)
+    _rule(real_db, 8, "OTHER-BANK", securo="a2", sure="s1")
+
+    # The first click does not switch: it asks for the warning.
+    resp = client.post("/settings/active-ledger", data={"ledger": "sure"}, follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/settings?switch=sure#ledgers"
+    assert _stored_active(real_db) is None
+
+    # The warning names the rule with no Sure account and links to it.
+    page = client_text("/settings?switch=sure")
+    assert "1 rule has no Sure account." in page
+    assert "/rules?sender=ALERTS-BANK&amp;rule=7" in page
+    assert "Rule #7 · ALERTS-BANK" in page
+    assert "Rule #8" not in page
+    assert 'name="confirm" value="yes"' in page
+    assert "1 of 2" in _ledger_row(page, "sure")
+    assert "1 of 2 rules have no Sure account" in page
+
+    # Confirming switches anyway.
+    client.post("/settings/active-ledger", data={"ledger": "sure", "confirm": "yes"})
+    assert _stored_active(real_db) == "sure"
+    assert "rule has no Sure account." not in client_text("/settings?switch=sure")
+
+
+def test_one_key_locks_the_active_ledger(client, client_text, real_db, monkeypatch):
+    monkeypatch.delenv("SURE_API_URL")
+    monkeypatch.delenv("SURE_API_KEY")
+
+    page = client_text("/settings")
+
+    # Securo is the only key: a locked badge and no switch anywhere.
+    assert "Active · only key" in _ledger_row(page, "securo")
+    assert "needs a key" in _ledger_row(page, "sure")
+    assert 'action="/settings/active-ledger"' not in page
+
+    # A forged switch to the unset ledger stores nothing.
+    resp = client.post(
+        "/settings/active-ledger", data={"ledger": "sure", "confirm": "yes"}, follow_redirects=False
+    )
+    assert resp.status_code == 303
+    assert _stored_active(real_db) is None
+
+
+def test_only_sure_key_makes_sure_active_and_locked(client_text, real_db, monkeypatch):
+    monkeypatch.delenv("SECURO_MCP_URL")
+    monkeypatch.delenv("SECURO_MCP_TOKEN")
+
+    page = client_text("/settings")
+
+    assert "Active · only key" in _ledger_row(page, "sure")
+    assert "needs a key" in _ledger_row(page, "securo")
+
+
+def test_unknown_ledger_is_ignored(client, real_db):
+    resp = client.post(
+        "/settings/active-ledger", data={"ledger": "elsewhere", "confirm": "yes"},
+        follow_redirects=False,
+    )
+
+    assert resp.status_code == 303
+    assert _stored_active(real_db) is None
+
+
+def test_database_down_hides_the_switch(client_text):
+    page = client_text("/settings")
+
+    # Rule counts are unknown and no switch is offered, but the keys still
+    # decide the active ledger.
+    assert "Active</span>" in _ledger_row(page, "securo")
+    assert 'action="/settings/active-ledger"' not in page
+
+
+def test_categorization_note_limits_transfers_to_securo(client_text):
+    page = client_text("/settings")
+
+    assert "The Transfers category applies to Securo only" in page
+    assert "Sure transfers never take a category" in page

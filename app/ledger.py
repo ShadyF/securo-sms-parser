@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal, Optional, Protocol
 
 import app.config as config
-from app.models import AppSetting
+from app.models import AppSetting, Rule
 from app.rules.engine import Transaction
 
 # The ledger keys each ledger is stored and looked up under, also in
@@ -55,6 +55,37 @@ def active_ledger(session) -> str:
     return resolve_active_ledger(
         row.value if row else None, config.securo_configured(), config.sure_configured()
     )
+
+
+def can_switch(name: str) -> bool:
+    """True when the owner may make ``name`` the active ledger: both keys
+    are set, so it is not locked out (one key only) or unset."""
+    return name in LEDGERS and configured(name) and all(configured(n) for n in LEDGERS)
+
+
+def set_active_ledger(session, name: str) -> None:
+    """Store the owner's active ledger; the next parsed SMS follows it.
+
+    Raises ValueError for a ledger the owner cannot switch to, so a stale
+    or forged form never stores a value the page would not offer.
+    """
+    if not can_switch(name):
+        raise ValueError(f"cannot make {name!r} the active ledger")
+    row = session.get(AppSetting, ACTIVE_LEDGER_KEY)
+    if row is None:
+        session.add(AppSetting(key=ACTIVE_LEDGER_KEY, value=name))
+    else:
+        row.value = name
+
+
+def rules_without_account(session, name: str) -> list[Rule]:
+    """Every rule with no account for ledger ``name``, in sender order.
+
+    Their SMS are refused when ``name`` is the active ledger (No-account
+    refusal), which is what the Settings switch warns about.
+    """
+    rules = session.query(Rule).order_by(Rule.sender, Rule.position, Rule.id).all()
+    return [rule for rule in rules if rule.accounts_for(name)[0] is None]
 
 
 class LedgerError(Exception):

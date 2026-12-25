@@ -28,6 +28,7 @@ from starlette.responses import RedirectResponse
 
 from app import config, ledger
 from app.db import db_session
+from app.models import Rule
 from app.pipeline import categorize, notify
 from app.sure import lists as sure_lists
 
@@ -246,14 +247,48 @@ LEDGER_VARS = {
 }
 
 
-def _ledger_table() -> list:
+def read_ledger_state() -> Optional[dict]:
+    """The active ledger and each ledger's rules with no account, or None
+    when the database is down (the page still renders; see read_switch)."""
+    try:
+        with db_session() as session:
+            return {
+                "active": ledger.active_ledger(session),
+                "total": session.query(Rule).count(),
+                # Only what the page shows: id and sender, for the rule links.
+                "missing": {
+                    name: [
+                        {"id": rule.id, "sender": rule.sender}
+                        for rule in ledger.rules_without_account(session, name)
+                    ]
+                    for name in ledger.LEDGERS
+                },
+            }
+    except Exception:
+        return None
+
+
+def _ledger_table(state: Optional[dict]) -> list:
     """One row per ledger for the Ledgers table (Settings variant C).
 
     Keys come from the environment. List sizes come through the ledger
     seam, so they are the cached picker lists; an unconfigured ledger is
     never called. For Sure, the key's scope is read too: a read-only key is
-    flagged, because every Sure write would be refused with 403.
+    flagged, because every Sure write would be refused with 403. Rule counts
+    and the active ledger come from ``state``; without it (database down)
+    they read as unknown and the switch is hidden.
     """
+    # Without the database the active ledger still follows the keys.
+    active = (
+        state["active"]
+        if state
+        else ledger.resolve_active_ledger(
+            None, ledger.configured(ledger.SECURO), ledger.configured(ledger.SURE)
+        )
+    )
+    # One key only locks the active ledger: there is nothing to switch to.
+    locked = sum(ledger.configured(n) for n in ledger.LEDGERS) == 1
+
     rows = []
     for name in ledger.LEDGERS:
         target = ledger.get(name)
@@ -272,7 +307,22 @@ def _ledger_table() -> list:
             "categories": None,
             "lists_ok": False,
             "key_access": None,
+            # The New SMS column: Active (locked with one key), Make active,
+            # or needs a key.
+            "active": name == active and has,
+            "locked": locked,
+            "switchable": state is not None and ledger.can_switch(name),
+            # Rules with an account: n of total; None while unknown.
+            "with_account": None,
+            "rule_total": None,
+            "missing_rules": [],
         }
+
+        # Rule counts, when the database answered.
+        if state is not None:
+            row["missing_rules"] = state["missing"][name]
+            row["rule_total"] = state["total"]
+            row["with_account"] = state["total"] - len(row["missing_rules"])
 
         # The list sizes, only for a ledger with both keys set.
         if row["has"]:
@@ -291,14 +341,28 @@ def _ledger_table() -> list:
     return rows
 
 
+def _switch_warning(ledgers: list, switch: Optional[str]) -> Optional[dict]:
+    """The warning shown before a switch, or None when there is nothing to
+    warn about: the asked-for ledger must be switchable, not already active,
+    and have rules with no account."""
+    row = next((row for row in ledgers if row["name"] == switch), None)
+    if row is None or not row["switchable"] or row["active"] or not row["missing_rules"]:
+        return None
+    return {"name": row["name"], "label": row["label"], "rules": row["missing_rules"]}
+
+
 def build_view(
     test: Optional[str] = None,
     reason: Optional[str] = None,
     llm_categorize: Optional[bool] = True,
+    ledger_state: Optional[dict] = None,
+    switch: Optional[str] = None,
 ) -> dict:
     """Everything the page renders, read from the environment at request
     time. test/reason carry the last notification-test result after a plain
-    form post redirected back (?test=sent|failed)."""
+    form post redirected back (?test=sent|failed). ledger_state is
+    read_ledger_state(); switch names the ledger a Make active click asked
+    for when the page must warn before switching (?switch=sure)."""
     cards = _provider_cards()
     active = next((c for c in cards if c["state"] == "active"), None)
     configured_count = sum(1 for c in cards if c["configured"])
@@ -346,7 +410,7 @@ def build_view(
     # The Ledgers row replaces the Securo MCP row (Settings variant C). The
     # worst finding wins: a broken config, then a read-only Sure key or an
     # expired token, then amber warnings, then the plain key summary.
-    ledgers = _ledger_table()
+    ledgers = _ledger_table(ledger_state)
     by_name = {row["name"]: row for row in ledgers}
     securo_row, sure_row = by_name[ledger.SECURO], by_name[ledger.SURE]
     half_set = [var for row in ledgers for var in row["missing"]]
@@ -481,6 +545,10 @@ def build_view(
     return {
         "index": index,
         "ledgers": ledgers,
+        "switch_warning": _switch_warning(ledgers, switch),
+        # The line under the table: ledgers with a key whose rules lack an
+        # account, so their SMS are refused there.
+        "short_ledgers": [row for row in ledgers if row["has"] and row["missing_rules"]],
         "sure_key_access": sure_row["key_access"],
         "header": header,
         "providers": cards,
@@ -561,18 +629,55 @@ def read_switch() -> Optional[bool]:
 
 
 @router.get("/settings")
-def settings_page(request: Request, test: str | None = None, reason: str | None = None):
-    # The query carries the last test result after a plain form post; values
-    # are read from the env at request time, the switch from the database.
+def settings_page(
+    request: Request,
+    test: str | None = None,
+    reason: str | None = None,
+    switch: str | None = None,
+):
+    # The query carries the last test result after a plain form post, and
+    # the ledger a switch must warn about; values are read from the env at
+    # request time, the switches from the database.
     llm_categorize = read_switch()
+    ledger_state = read_ledger_state()
     return templates.TemplateResponse(
         request,
         "settings/index.html",
         {
-            **build_view(test=test, reason=reason, llm_categorize=llm_categorize),
+            **build_view(
+                test=test,
+                reason=reason,
+                llm_categorize=llm_categorize,
+                ledger_state=ledger_state,
+                switch=switch,
+            ),
             "nav_active": "settings",
         },
     )
+
+
+@router.post("/settings/active-ledger")
+def active_ledger_switch(
+    request: Request, ledger_name: str = Form(alias="ledger"), confirm: str = Form(default="")
+):
+    """Make a ledger active; new SMS are written there from the next parse.
+
+    A ledger some rules have no account for gets a warning first: the page
+    lists those rules and the owner confirms. A ledger the owner cannot
+    switch to (one key only, or no key) changes nothing.
+    """
+    with db_session() as session:
+        # A stale or forged form for a locked or unset ledger is ignored.
+        if not ledger.can_switch(ledger_name):
+            return RedirectResponse("/settings#ledgers", status_code=303)
+
+        # Rules with no account for it would refuse every new SMS: warn
+        # before switching unless the owner already confirmed.
+        if confirm != "yes" and ledger.rules_without_account(session, ledger_name):
+            return RedirectResponse(f"/settings?switch={ledger_name}#ledgers", status_code=303)
+
+        ledger.set_active_ledger(session, ledger_name)
+    return RedirectResponse("/settings#ledgers", status_code=303)
 
 
 @router.post("/settings/categorize")

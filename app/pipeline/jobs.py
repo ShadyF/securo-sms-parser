@@ -1,7 +1,7 @@
 """RQ jobs: parse an accepted SMS into a transaction, then write it to a ledger.
 
 Every ledger call goes through the ledger seam (app.ledger); new SMS are
-written to Securo automatically.
+written automatically to the active ledger chosen on the Settings page.
 
 The parse step stores what it extracted once per SMS (parsed_transactions)
 and the ledger fields on that ledger's write row (ADR 0001): the write job
@@ -278,27 +278,35 @@ def parse_message(message_id: int) -> None:
             # Duplicates are stored but never reprocessed.
             return
 
+        # New SMS go to the active ledger (Settings): the rule's accounts,
+        # the category and the write row are all that ledger's. It is read
+        # once here, so a switch mid-parse cannot split one SMS's fields.
+        target = ledger.active_ledger(session)
+
         # The rules feed both the engine and the LLM prompt.
         rules = session.query(Rule).filter(Rule.sender == message.sender).all()
-        transaction = find_transaction(rules, message.body, received_at=message.received_at)
+        transaction = find_transaction(
+            rules, message.body, received_at=message.received_at, ledger=target
+        )
         if transaction is None:
             # No rule matched: the LLM fallback parses it (#15). The fallback
-            # never writes to Securo; it stores a suggestion for approval.
+            # never writes to a ledger; it stores a suggestion for approval.
             _llm_fallback(session, message, rules)
             return
 
-        # The SMS gets its own category (#21): Securo's payee memory, then
-        # the LLM; no fit leaves it empty for the owner to set in Securo. A
-        # rule with no Securo account is refused at write, so it asks nothing.
+        # The SMS gets its own category (#21): that ledger's payee memory,
+        # then one LLM pick from its list; no fit leaves it empty for the
+        # owner to set in the ledger. A rule with no account for the ledger
+        # is refused at write, so it asks nothing.
         if transaction.account_id is not None:
-            categorize.assign_category(session, message, transaction)
+            categorize.assign_category(session, message, transaction, target)
 
         message.status = "parsed"
-        # Store the parse and the Securo write row (#8): the write job
-        # resends this data, so a later rule edit cannot change a retry.
-        store_parsed_transaction(session, message.id, transaction.rule_id, transaction)
+        # Store the parse and the active ledger's write row (#8): the write
+        # job resends this data, so a later rule edit cannot change a retry.
+        store_parsed_transaction(session, message.id, transaction.rule_id, transaction, target)
 
-    enqueue_write(message_id)
+    enqueue_write(message_id, target)
 
 
 def _llm_fallback(session, message, rules) -> None:

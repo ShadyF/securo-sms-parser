@@ -33,6 +33,12 @@ REGEX = (
 def env(monkeypatch):
     """Live category list and one LLM provider whose answers a test scripts."""
     state = {"categories": (CATEGORIES, True), "answers": [], "calls": 0}
+    # Only Securo's keys set: Securo is the active ledger the parse job reads.
+    # The URL is never called; the lists below are patched.
+    monkeypatch.setenv("SECURO_MCP_URL", "http://127.0.0.1:9/mcp")
+    monkeypatch.setenv("SECURO_MCP_TOKEN", "synthetic-token")
+    monkeypatch.delenv("SURE_API_URL", raising=False)
+    monkeypatch.delenv("SURE_API_KEY", raising=False)
     monkeypatch.setattr(categorize.securo_lists, "categories", lambda: state["categories"])
     monkeypatch.setattr(categorize.config, "llm_providers", lambda: [PROVIDER])
 

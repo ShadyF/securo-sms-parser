@@ -54,22 +54,35 @@ class SureClient:
 
     def get(self, path: str, params: Optional[dict] = None) -> dict:
         """One GET under the base URL; the JSON object Sure answered."""
+        return self._request("GET", path, params=params)
+
+    def post(self, path: str, body: dict) -> dict:
+        """One POST of a JSON body under the base URL; the JSON object Sure
+        answered. The HTTP status rides on any SureError, so the caller's
+        retry policy can tell the error classes apart (#39)."""
+        return self._request("POST", path, json=body)
+
+    def _request(self, method: str, path: str, **kwargs) -> dict:
         # Transport failures become SureError, so callers see one error type.
         try:
-            response = httpx.get(
-                f"{self._url}{path}", params=params, headers=self._headers, timeout=self._timeout
+            response = httpx.request(
+                method,
+                f"{self._url}{path}",
+                headers=self._headers,
+                timeout=self._timeout,
+                **kwargs,
             )
         except httpx.TimeoutException as exc:
-            raise SureTimeoutError(f"GET {path}: timed out") from exc
+            raise SureTimeoutError(f"{method} {path}: timed out") from exc
         except httpx.HTTPError as exc:
-            raise SureError(f"GET {path}: transport error: {exc}") from exc
+            raise SureError(f"{method} {path}: transport error: {exc}") from exc
 
         # Sure answers errors as {error, message}; keep it for the caller.
         payload = _json_or_empty(response)
         detail = payload if isinstance(payload, dict) else {}
         if response.status_code in (401, 403):
             raise SureAuthError(
-                f"GET {path}: Sure refused the key ({response.status_code})",
+                f"{method} {path}: Sure refused the key ({response.status_code})",
                 status=response.status_code,
                 payload=detail,
             )
@@ -77,20 +90,20 @@ class SureClient:
         # the owner points SURE_API_URL at the final URL instead.
         if 300 <= response.status_code < 400:
             raise SureError(
-                f"GET {path}: Sure redirected to {response.headers.get('location', '?')};"
+                f"{method} {path}: Sure redirected to {response.headers.get('location', '?')};"
                 " set SURE_API_URL to the final URL",
                 status=response.status_code,
             )
         if response.status_code >= 400:
             raise SureError(
-                f"GET {path}: HTTP {response.status_code}",
+                f"{method} {path}: HTTP {response.status_code}",
                 status=response.status_code,
                 payload=detail,
             )
 
         # A success must carry a JSON object; anything else is malformed.
         if not isinstance(payload, dict) or not payload:
-            raise SureError(f"GET {path}: invalid JSON response", status=response.status_code)
+            raise SureError(f"{method} {path}: invalid JSON response", status=response.status_code)
         return payload
 
     def list_all(self, path: str, key: str) -> list[dict]:
@@ -131,6 +144,18 @@ class SureClient:
     def categories(self) -> list[dict]:
         """Every category of the key's family."""
         return self.list_all("/api/v1/categories", "categories")
+
+    def create_transaction(self, fields: dict) -> dict:
+        """POST /api/v1/transactions; the transaction Sure stored.
+
+        Sure answers 201 for a new transaction and 200 with the existing one
+        when the account already holds this external_id and source, so a
+        repeat never makes a second copy. The answer must carry its id.
+        """
+        created = self.post("/api/v1/transactions", {"transaction": fields})
+        if not created.get("id"):
+            raise SureError("POST /api/v1/transactions: no transaction id in the answer")
+        return created
 
     def key_scopes(self) -> Optional[list[str]]:
         """The API key's scopes from GET /api/v1/usage, or None when Sure
