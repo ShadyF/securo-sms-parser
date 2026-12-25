@@ -498,3 +498,7 @@ def test_rule_url_for_a_gone_rule_shows_the_list(client):
 
     assert 'id="rule-form"' not in body
     assert "Everyday Card" in body
+
+
+def test_rule_url_with_a_bad_id_is_404(client):
+    assert client.get("/rules?sender=38388&rule=abc").status_code == 404

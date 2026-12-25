@@ -258,11 +258,15 @@ def _open_rule(ctx: dict, rule: Rule) -> None:
 
 
 @router.get("/rules")
-def rules_page(request: Request, sender: str | None = None, rule: int | None = None):
+def rules_page(request: Request, sender: str | None = None, rule: str | None = None):
+    # A per-rule URL (?rule=ID, spec §6) opens that rule's sender list with
+    # its editor open. A rule that is gone leaves the plain list; an id that
+    # is not a number is a 404, like the SMS page's ?sms=.
+    if rule not in (None, "") and not rule.isdigit():
+        raise HTTPException(status_code=404)
+    rule_id = int(rule) if rule else None
     with db_session() as session:
-        # A per-rule URL (?rule=ID, spec §6) opens that rule's sender list
-        # with its editor open. A rule that is gone leaves the plain list.
-        found = session.get(Rule, rule) if rule is not None else None
+        found = session.get(Rule, rule_id) if rule_id is not None else None
         ctx = _base_context(request, session, found.sender if found else sender)
         if found is not None:
             _open_rule(ctx, found)

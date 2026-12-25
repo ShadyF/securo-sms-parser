@@ -169,6 +169,7 @@ def llm_parse_info(session: Session, message_id: int) -> Optional[dict]:
         "verdict": row.verdict,
         "last_error": row.last_error,
         "status": row.status,
+        "parsed": row.parsed,
     }
 
 
@@ -178,8 +179,6 @@ def date_label(value: Optional[str]) -> str:
         return datetime.strptime(value or "", "%Y-%m-%d").strftime("%d %b %Y")
     except ValueError:
         return value or ""
-
-
 
 
 # Owner-facing ledger names for column headers, cards and reasons.
@@ -221,15 +220,14 @@ def ledger_state(
 
     The write row answers when there is one (ADR 0001). Without one, only a
     parsed SMS whose rule has an account for the ledger can still be written.
+    A discarded write counts as none: the SMS may be written again.
     """
-    # A write row carries the answer; a no-account refusal keeps its own word.
-    if write is not None:
+    # A live write row carries the answer; a no-account refusal keeps its word.
+    if write is not None and write.status != "discarded":
         if write.status == "succeeded":
             return "written"
         if write.status == "pending":
             return "pending"
-        if write.status == "discarded":
-            return "none"
         return "no_account" if write.error_kind == "no_account" else "failed"
 
     # No write yet: the stage, then the rule's account, decide.
@@ -254,6 +252,29 @@ def _signed_amount(parsed: Optional[ParsedTransaction]) -> str:
         return ""
     sign = {"outflow": "−", "inflow": "+"}.get(parsed.type, "")
     return "%s%s" % (sign, "{:,.2f}".format(parsed.amount))
+
+
+def parse_rule(
+    message: Message,
+    parsed: Optional[ParsedTransaction],
+    rules_by_id: dict[int, Rule],
+    sender_rules: list[Rule],
+) -> Optional[Rule]:
+    """The rule that parsed this SMS.
+
+    A stored parse names it, and a deleted rule stays gone (rule_id NULL):
+    another rule never takes its place. Only legacy parsed rows with no
+    stored parse run the engine over the sender's current rules.
+    """
+    # The stored parse answers as-is.
+    if parsed is not None:
+        return rules_by_id.get(parsed.rule_id) if parsed.rule_id else None
+
+    # Only a parsed SMS had a rule; legacy rows recompute it.
+    if message.status != "parsed":
+        return None
+    winner = evaluate(sender_rules, message.body, message.received_at).transaction
+    return rules_by_id.get(winner.rule_id) if winner else None
 
 
 def ledger_rows(
@@ -281,17 +302,15 @@ def ledger_rows(
     parsed = {p.message_id: p for p in _in_chunks(session, ParsedTransaction, ParsedTransaction.message_id, ids)}
     writes = {(w.message_id, w.ledger): w for w in _in_chunks(session, Write, Write.message_id, ids)}
     rules = {r.id: r for r in session.query(Rule).all()}
+    by_sender: dict[str, list[Rule]] = {}
+    for rule in rules.values():
+        by_sender.setdefault(rule.sender, []).append(rule)
 
+    # One plain dict per SMS, with its state in every ledger column.
     rows = []
     for message in messages:
         txn = parsed.get(message.id)
-        # Legacy parsed rows without a stored parse fall back to the engine.
-        if txn is not None:
-            rule = rules.get(txn.rule_id) if txn.rule_id else None
-        elif message.status == "parsed":
-            rule = matched_rule(session, message)
-        else:
-            rule = None
+        rule = parse_rule(message, txn, rules, by_sender.get(message.sender, []))
         rows.append(
             {
                 "id": message.id,
@@ -323,6 +342,7 @@ def state_counts(rows: list[dict], names: list[str], filters: dict) -> dict:
     A column's counts honour the other columns' filters but not its own,
     so every option says what picking it would list.
     """
+    # Each column counts over the rows the other columns' filters keep.
     counts = {}
     for name in names:
         others = {k: v for k, v in filters.items() if k != name}
@@ -359,7 +379,8 @@ def rule_url(rule: Rule) -> str:
 
 def parsed_by(session: Session, message: Message, rule: Optional[Rule]) -> dict:
     """Who parsed the SMS, for the detail chip: a rule, the LLM, or why
-    nothing did (duplicate, unparsed, queued)."""
+    nothing did (duplicate, unparsed, queued). A parsed SMS whose rule was
+    deleted says so."""
     # A matched rule links straight to its editor.
     if rule is not None:
         return {
@@ -370,24 +391,31 @@ def parsed_by(session: Session, message: Message, rule: Optional[Rule]) -> dict:
             "url": rule_url(rule),
         }
 
+    # A parsed SMS without its rule: the rule was deleted after the parse.
+    if message.status == "parsed":
+        return {"kind": "rule_gone"}
+
     # A duplicate links to the SMS it repeats.
     if message.status == "duplicate":
         return {"kind": "duplicate", "original": find_original(session, message)}
 
-    # The LLM parse names its provider and links to its suggestion, if any.
+    # The LLM parse names its provider and its suggestion; only a pending
+    # suggestion links to the Inbox, a decided one names its outcome.
     llm = llm_parse_info(session, message.id)
     if llm is not None and llm["verdict"]:
         suggestion = (
-            session.query(Suggestion.id)
+            session.query(Suggestion.id, Suggestion.status)
             .join(LlmParse, LlmParse.id == Suggestion.parse_id)
             .filter(LlmParse.message_id == message.id)
             .order_by(Suggestion.id.desc())
             .first()
         )
+        pending = suggestion is not None and suggestion.status == "pending"
         return {
             "kind": "llm",
             "llm": llm,
-            "suggestion_url": "/?item=%s" % suggestion_key(suggestion[0]) if suggestion else None,
+            "suggestion_url": "/?item=%s" % suggestion_key(suggestion.id) if pending else None,
+            "suggestion_status": suggestion.status if suggestion and not pending else None,
         }
 
     # Otherwise it is queued, the LLM is still on it, or nothing parsed it.
@@ -400,8 +428,9 @@ def shared_fields(message: Message, parsed: Optional[ParsedTransaction], rule: O
     """The fields every ledger gets, as (label, value, where it came from).
 
     A rule parse names the group (or rule setting) behind each value, read
-    from the rule's current regex. An LLM parse waiting on its suggestion
-    shows the LLM's own answer.
+    from the rule's current regex. When the rule is gone or its regex no
+    longer matches, the sources are unknown and stay blank. An LLM parse
+    waiting on its suggestion shows the LLM's own answer.
     """
     # A stored parse is what every ledger write sends.
     if parsed is not None:
@@ -416,14 +445,19 @@ def shared_fields(message: Message, parsed: Optional[ParsedTransaction], rule: O
 
         # Each other field names its group, or what stood in for it.
         type_note = "Transfer rule" if rule and rule.is_transfer else "Rule setting"
-        return [
-            ("Date", date_label(parsed.date), date_note if rule else ""),
-            ("Amount", _signed_amount(parsed), "amount group" if rule else ""),
+        fields = [
+            ("Date", date_label(parsed.date), date_note),
+            ("Amount", _signed_amount(parsed), "amount group"),
             ("Currency", parsed.currency or "—", "currency group" if "currency" in groups else "None in the SMS"),
-            ("Type", parsed.type.capitalize(), type_note if rule else ""),
+            ("Type", parsed.type.capitalize(), type_note),
             ("Payee", parsed.payee or "—", "payee group" if "payee" in groups else "No payee group"),
             ("Description", parsed.description, "description group" if "description" in groups else "Copied from payee"),
         ]
+
+        # Without a match the groups behind the values are unknown.
+        if match is None:
+            return [(label, value, "") for label, value, _ in fields]
+        return fields
 
     # An LLM answer with no stored parse yet: every value is the LLM's.
     answer = (llm or {}).get("parsed") or {}
@@ -451,8 +485,11 @@ def category_source(
     shortcut: wrong only when a category was deleted and re-picked in
     between; store the source on the write row if that matters.
     """
-    # Transfers never ask; a missing write has no category yet.
-    if rule is not None and rule.is_transfer:
+    # Transfers never ask: a write knows from its destination, otherwise the
+    # rule decides. A missing write has no category yet.
+    if write is not None and write.to_account_id:
+        return "Transfer"
+    if write is None and rule is not None and rule.is_transfer:
         return "Transfer"
     if write is None:
         return "Picked when written"
@@ -483,24 +520,13 @@ def ledger_fields(
     parsed: Optional[ParsedTransaction],
     rule: Optional[Rule],
 ) -> tuple[list, dict]:
-    """The per-ledger table: account, transfer destination and category in
-    each ledger, marking rows whose values differ, plus each ledger's
-    category source.
+    """The per-ledger table as raw ids: account, transfer destination and
+    category in each ledger, plus each ledger's category source.
+    name_fields turns the ids into names once the session is closed.
 
     A write row shows what was fixed when the write was requested; without
     one the rule's current accounts show what a write would use now.
     """
-    # Each ledger's id -> name lookup; a ledger without a key keeps raw ids.
-    lookup = {}
-    for name in names:
-        if ledger.configured(name):
-            target = ledger.get(name)
-            accounts, _ = target.accounts()
-            categories, _ = target.categories()
-            lookup[name] = {item["id"]: item["name"] for item in accounts + categories}
-        else:
-            lookup[name] = {}
-
     # The raw ids per ledger, from the write row or the rule.
     picks = {}
     for name in names:
@@ -516,16 +542,37 @@ def ledger_fields(
     if (rule is not None and rule.is_transfer) or any(p[1] for p in picks.values()):
         labels.append(("Transfer to", 1))
     labels.append(("Category", 2))
-    rows = []
-    for label, index in labels:
-        values = {
-            name: lookup[name].get(picks[name][index], picks[name][index]) if picks[name][index] else None
-            for name in names
-        }
-        rows.append((label, values, len(set(values.values())) > 1))
+    rows = [(label, {name: picks[name][index] for name in names}) for label, index in labels]
 
+    # Each ledger's category source sits under its column.
     sources = {name: category_source(session, writes.get(name), parsed, rule) for name in names}
     return rows, sources
+
+
+def name_fields(rows: list, names: list[str]) -> list:
+    """The per-ledger rows with ids swapped for names from each ledger's
+    list, marking rows whose values differ.
+
+    Called outside the database session: the lists may call the ledgers.
+    A ledger without a key, or an id that left its list, shows the raw id.
+    """
+    # Each ledger's id -> name lookup, from its cached picker lists.
+    lookup = {}
+    for name in names:
+        if ledger.configured(name):
+            target = ledger.get(name)
+            accounts, _ = target.accounts()
+            categories, _ = target.categories()
+            lookup[name] = {item["id"]: item["name"] for item in accounts + categories}
+        else:
+            lookup[name] = {}
+
+    # Swap ids for names; a row differs when the ledgers show different values.
+    named = []
+    for label, ids in rows:
+        values = {name: lookup[name].get(ids[name], ids[name]) if ids[name] else None for name in names}
+        named.append((label, values, len(set(values.values())) > 1))
+    return named
 
 
 def ledger_card(name: str, state: str, write: Optional[Write], rule: Optional[Rule], message_status: str) -> dict:
@@ -590,15 +637,18 @@ def row_detail(session: Session, message_id: int, names: list[str]) -> Optional[
         .filter(ParsedTransaction.message_id == message_id)
         .one_or_none()
     )
-    rule = matched_rule(session, message, parsed.rule_id if parsed else None)
+    sender_rules = session.query(Rule).filter(Rule.sender == message.sender).all()
+    rules_by_id = {r.id: r for r in sender_rules}
+    if parsed is not None and parsed.rule_id and parsed.rule_id not in rules_by_id:
+        # A rule moved to another sender after the parse still parsed it.
+        moved = session.get(Rule, parsed.rule_id)
+        if moved is not None:
+            rules_by_id[moved.id] = moved
+    rule = parse_rule(message, parsed, rules_by_id, sender_rules)
     writes = {w.ledger: w for w in session.query(Write).filter(Write.message_id == message_id)}
 
     # Column 1: who parsed it and what the rule extracted.
     by = parsed_by(session, message, rule)
-    llm = by.get("llm")
-    if by["kind"] == "llm":
-        row = session.query(LlmParse.parsed).filter(LlmParse.message_id == message_id).one()
-        llm = dict(llm, parsed=row[0])
 
     # Column 2: the shared fields and the per-ledger table (only with a parse).
     fields, sources = ledger_fields(session, names, writes, parsed, rule) if parsed else ([], {})
@@ -625,7 +675,7 @@ def row_detail(session: Session, message_id: int, names: list[str]) -> Optional[
         "legend": regex_legend(rule.regex, message.body) if rule else [],
         "regex_html": highlight_regex(rule.regex) if rule else None,
         "rule_position": rule.position if rule else None,
-        "shared": shared_fields(message, parsed, rule, llm),
+        "shared": shared_fields(message, parsed, rule, by.get("llm")),
         "has_parse": parsed is not None,
         "per_ledger": fields,
         "sources": sources,
@@ -643,6 +693,7 @@ def page_url(params: dict, **changes) -> str:
 
 def _render_page(request: Request, params: dict, selected: Optional[int]):
     with db_session() as session:
+        # The columns, the active ledger and the Sender filter's options.
         names = shown_ledgers(session)
         active = ledger.active_ledger(session)
         senders = sorted({s for (s,) in session.query(Message.sender).distinct()})
@@ -657,6 +708,10 @@ def _render_page(request: Request, params: dict, selected: Optional[int]):
         detail = row_detail(session, selected, names) if selected else None
         if selected and detail is None:
             raise HTTPException(status_code=404)
+
+    # Names come from the ledgers' lists, fetched after the session closes.
+    if detail is not None:
+        detail["per_ledger"] = name_fields(detail["per_ledger"], names)
 
     return templates.TemplateResponse(
         request,
@@ -685,6 +740,8 @@ def _message_id(value: Optional[str]) -> Optional[int]:
     """The ?sms= value as an id; anything but a number is a 404."""
     if value in (None, ""):
         return None
+
+    # A non-numeric id names no SMS.
     try:
         return int(value)
     except ValueError:

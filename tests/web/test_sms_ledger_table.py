@@ -178,7 +178,7 @@ def test_rule_chip_links_directly_to_that_rule(client, db_session):
 
     html = client.get("/sms", params={"sms": m["written"].id}).text
 
-    assert 'class="sl-by" href="/rules?sender=BANK-A&amp;rule=%d"' % rule_id in html
+    assert 'class="sl-by" href="/rules?sender=BANK-A&amp;rule=%d" hx-boost="false"' % rule_id in html
     assert "<b>Rule #1</b><span>BANK-A</span>" in html
     assert '<span class="sl-ty">Outflow</span>' in html
 
@@ -259,7 +259,7 @@ def test_llm_chip_links_to_its_suggestion(client, db_session):
     html = client.get("/sms", params={"sms": message.id}).text
 
     assert "<b>LLM · stub-llm</b><span>new</span>" in html
-    assert 'href="/?item=s%d"' % suggestion.id in html
+    assert 'href="/?item=s%d" hx-boost="false"' % suggestion.id in html
     assert "<small>LLM · stub-llm</small>" in html
     assert _states(html, message.id) == [("mut", "Can't write"), ("mut", "Can't write")]
 
@@ -351,3 +351,135 @@ def test_plain_sure_write_card(client, db_session):
     assert "2 attempts" in card
     assert "2 legs written" not in html
     assert "<td>Bank A Current</td>" in html and "<td>Food</td>" in html
+
+
+def test_deleted_rule_is_never_replaced_by_another(client, db_session):
+    # The stored parse's rule was deleted (rule_id NULL); a current rule that
+    # matches the same text must not take its place in the list or detail.
+    _rule(db_session, "BANK-A")
+    message = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 01/11/26", rule=None)
+    _write(db_session, message, "securo", "succeeded", ledger_transaction_id="SX-7", account_id="acct-1")
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": message.id}).text
+
+    assert _states(html, message.id) == [("ok", "Written"), ("bad", "No account")]
+    assert "<b>Deleted rule</b>" in html
+    assert "<b>Rule #" not in html and "<mark" not in html
+    assert "The rule that parsed it is gone" in html
+    # Without a match the field sources are unknown, so none is claimed.
+    assert "<small>" not in re.search(r'<dl class="sl-kv">(.*?)</dl>', html, re.S).group(1)
+
+
+def test_legacy_row_without_a_stored_parse_recomputes_its_rule(client, db_session):
+    rule = _rule(db_session, "BANK-A", sure=None)
+    message = Message(
+        sender="BANK-A", body="paid 5.00 USD at KIOSK on 02/11/26", status="parsed",
+        received_at=datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc),
+    )
+    db_session.add(message)
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": message.id}).text
+
+    assert _states(html, message.id) == [("mut", "Not written"), ("bad", "No account")]
+    assert 'href="/rules?sender=BANK-A&amp;rule=%d"' % rule.id in html
+    assert '<mark class="m1">5.00</mark>' in html
+
+
+def test_sms_text_and_regex_are_escaped(client, db_session):
+    rule = Rule(sender="BANK-X", position=1, regex=r"<b>(?P<amount>\d+)&", type="outflow", securo_account_id="acct-1")
+    db_session.add(rule)
+    db_session.flush()
+    message = _sms(db_session, "BANK-X", '<script>alert("x")</script> <b>12& done', rule=rule)
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": message.id}).text
+
+    assert '<script>alert("x")</script>' not in html
+    assert "&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;" in html
+    assert '&lt;b&gt;<mark class="m1">12</mark>&amp; done' in html
+    assert '&lt;b&gt;<span class="rg1">(?P&lt;amount&gt;\\d+)</span>&amp;' in html
+
+
+def test_only_ledgers_with_a_key_or_writes_get_a_column(client, db_session, monkeypatch):
+    monkeypatch.delenv("SURE_API_URL")
+    monkeypatch.delenv("SURE_API_KEY")
+    rule = _rule(db_session, "BANK-A")
+    message = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 01/11/26", rule=rule)
+    db_session.commit()
+
+    # Sure has no key and no writes: Securo is the only column.
+    html = client.get("/sms").text
+    assert html.count('<th class="c-led">') == 1
+    assert '<select name="sure"' not in html
+
+    # A Sure write row brings the column back, even without a key.
+    _write(db_session, message, "sure", "dead", last_error="Sure 503")
+    db_session.commit()
+    html = client.get("/sms", params={"sms": message.id}).text
+    assert html.count('<th class="c-led">') == 2
+    assert _states(html, message.id) == [("mut", "Not written"), ("bad", "Failed")]
+
+
+def test_both_header_filters_together(client, db_session):
+    m = _seed_states(db_session)
+
+    html = client.get("/sms", params={"securo": "failed", "sure": "no_account"}).text
+
+    assert {int(i) for i in re.findall(r'data-id="(\d+)"', html)} == {m["failed"].id}
+    assert '<option value="failed" selected>Failed (1)</option>' in _select(html, "securo")
+
+
+def test_header_count_says_how_many_are_shown(client, db_session, monkeypatch):
+    import app.web.sms_browser as browser
+
+    _seed_states(db_session)
+    monkeypatch.setattr(browser, "LIST_LIMIT", 2)
+
+    html = client.get("/sms").text
+
+    assert '<span class="count">2 of 5</span>' in html
+    assert len(re.findall(r'data-id="(\d+)"', html)) == 2
+
+
+def test_discarded_write_shows_whether_it_can_be_written_now(client, db_session):
+    rule = _rule(db_session, "BANK-A", sure=None)
+    message = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 01/11/26", rule=rule)
+    _write(db_session, message, "sure", "discarded")
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": message.id}).text
+
+    assert _states(html, message.id) == [("mut", "Not written"), ("bad", "No account")]
+    assert "Discarded from the Inbox" in html
+
+
+def test_category_source_reads_the_write_for_transfers(client, db_session):
+    # The rule lost its transfer flag after the write; the write still knows.
+    rule = _rule(db_session, "BANK-A", sure=None)
+    message = _sms(db_session, "BANK-A", "paid 120.00 USD at SAVINGS on 01/11/26", rule=rule, payee="SAVINGS")
+    _write(db_session, message, "securo", "succeeded", account_id="acct-1", to_account_id="acct-2", category_id="cat-1")
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": message.id}).text
+
+    assert "<td>Transfer</td>" in re.search(r'<th scope="row">Category source</th>(.*?)</tr>', html, re.S).group(1)
+
+
+def test_queued_and_rejected_chips(client, db_session):
+    queued = _sms(db_session, "BANK-Q", "synthetic queued text", status="accepted")
+    rejected = _sms(db_session, "BANK-Q", "synthetic rejected text", status="rejected", day=2)
+    parse = LlmParse(message_id=rejected.id, provider="stub-llm", verdict="new")
+    db_session.add(parse)
+    db_session.flush()
+    db_session.add(Suggestion(parse_id=parse.id, proposed_regex="x", suggested_type="outflow", status="rejected"))
+    db_session.commit()
+
+    html = client.get("/sms", params={"sms": queued.id}).text
+    assert "<b>Queued</b>" in html and "No transaction yet" in html
+
+    # A decided suggestion is named, not linked: the Inbox no longer holds it.
+    html = client.get("/sms", params={"sms": rejected.id}).text
+    assert "<span>Suggestion rejected</span>" in html
+    assert "/?item=s" not in html
