@@ -3,7 +3,8 @@ detail panes, and the row actions.
 
 Server-rendered HTMX over the approval service (app.pipeline.approval) and the job
 helpers (app.pipeline.jobs). Deep links: ?item=s|w|p|u{id}, or an auth
-episode key: ?item=token (Securo) or ?item=auth-sure (#39).
+episode key: ?item=token (Securo) or ?item=auth-sure (#39), or a rule's
+no-account row: ?item=noacct-sure-12 (#40).
 """
 
 from pathlib import Path
@@ -25,9 +26,10 @@ from app.web.inbox.panes import (
     done_context,
     review_context,
     auth_detail_context,
+    no_account_detail_context,
     unparsed_context,
 )
-from app.web.inbox.queue import auth_conditions, items
+from app.web.inbox.queue import items, pinned
 import app.config as config
 from app.models import LlmParse, Message, Rule, Suggestion, Write
 from app.pipeline import llm
@@ -74,6 +76,13 @@ def _detail_for(session, key: str):
             # The episode lifted while the pane was open.
             return "gone", {"outcome": _gone_outcome(session)}
         return "auth", ctx
+    refusal = keys.no_account_target(key)
+    if refusal is not None:
+        ctx = no_account_detail_context(session, *refusal)
+        if ctx is None:
+            # Every SMS of the rule was written or discarded meanwhile.
+            return "gone", {"outcome": _gone_outcome(session)}
+        return "no_account", ctx
     prefix, item_id = key[0], int(key[1:])
     if prefix == "s":
         return "suggestion", review_context(session, item_id)
@@ -149,11 +158,12 @@ def _settle(request, session, outcome: dict, removed_key: Optional[str]):
 
 
 def _queue_context(session) -> dict:
-    """The left pane's data: the waiting items, the pinned auth episode
-    rows (one per ledger whose episode stands), and the count of both."""
+    """The left pane's data: the waiting items, the pinned rows (one per
+    ledger whose auth episode stands, then one per rule with no-account
+    refusals), and the count of both."""
     # Every route that redraws the left pane passes these three together.
     queue = items(session)
-    episodes = auth_conditions(session)
+    episodes = pinned(session)
     return {"queue": queue, "episodes": episodes, "queue_count": len(queue) + len(episodes)}
 
 
@@ -274,6 +284,7 @@ _PARTIALS = {
     "parse": "inbox/_detail_dead_letter.html",
     "unparsed": "inbox/_detail_unparsed.html",
     "auth": "inbox/_detail_auth.html",
+    "no_account": "inbox/_detail_no_account.html",
     "gone": "inbox/_outcome.html",
 }
 
@@ -739,3 +750,80 @@ def _retry_all(request: Request, ledger_name: str):
         else:
             jobs.enqueue_parse(message_id)
     return response
+
+def _no_account_key(ledger_name: str, rule_id: int) -> str:
+    """The key of one rule's refusal row; an unknown ledger is a bad link."""
+    if ledger_name not in ledger.LEDGERS:
+        raise HTTPException(status_code=404)
+    return keys.no_account_key(ledger_name, rule_id)
+
+
+@router.get("/no-account/{ledger_name}/{rule_id}")
+def no_account_detail(request: Request, ledger_name: str, rule_id: int):
+    # One rule's no-account pane (#40), or the full page on a direct load.
+    key = _no_account_key(ledger_name, rule_id)
+    if (redirect := _fragment_redirect(request, key)) is not None:
+        return redirect
+    with db_session() as session:
+        return _render_partial(request, session, key)
+
+
+@router.post("/no-account/{ledger_name}/{rule_id}/retry-all")
+def no_account_retry_all_route(request: Request, ledger_name: str, rule_id: int):
+    """Write every SMS one rule's no-account row holds, with the rule as it is now."""
+    key = _no_account_key(ledger_name, rule_id)
+    label = ledger.get(ledger_name).label
+    with db_session() as session:
+        # Jobs owns the retry: each write takes the rule's current account.
+        queued = jobs.retry_no_account(session, ledger_name, rule_id)
+        rule = session.get(Rule, rule_id)
+        if not queued:
+            # Written or discarded in another tab meanwhile.
+            outcome = _gone_outcome(session, removed_key=key)
+        else:
+            has_account = rule is not None and rule.accounts_for(ledger_name)[0] is not None
+            outcome = _outcome(
+                session,
+                tone="ok",
+                icon="#i-retry",
+                headline=f"Retry queued · {len(queued)} SMS to {label} for rule #{rule_id}",
+                story=(
+                    f"Each SMS goes to {label} with the rule's {label} account and "
+                    "the category from payee memory."
+                    if has_account
+                    else f"The rule still has no {label} account, so each SMS is "
+                    "refused again and comes back to this row."
+                ),
+                removed_key=key,
+            )
+        response = _settle(request, session, outcome, key)
+
+    # The writes go on the queue only after the resets committed.
+    for message_id in queued:
+        jobs.enqueue_write(message_id, ledger_name)
+    return response
+
+
+@router.post("/no-account/{ledger_name}/{rule_id}/discard-all")
+def no_account_discard_all_route(request: Request, ledger_name: str, rule_id: int):
+    """Discard every SMS one rule's no-account row holds."""
+    key = _no_account_key(ledger_name, rule_id)
+    label = ledger.get(ledger_name).label
+    with db_session() as session:
+        discarded = jobs.discard_no_account(session, ledger_name, rule_id)
+        if not discarded:
+            # Written or discarded in another tab meanwhile.
+            outcome = _gone_outcome(session, removed_key=key)
+        else:
+            outcome = _outcome(
+                session,
+                tone="bad",
+                icon="#i-trash",
+                headline=f"Discarded · {discarded} SMS · nothing went to {label}",
+                story=(
+                    "The row has left this list. The SMS stay stored and still "
+                    "show in the SMS list."
+                ),
+                removed_key=key,
+            )
+        return _settle(request, session, outcome, key)

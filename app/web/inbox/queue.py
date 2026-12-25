@@ -14,6 +14,7 @@ from sqlalchemy import or_
 from app import ledger
 from app.pipeline import auth_episode
 from app.pipeline import jobs
+from app.pipeline import no_account
 from app.pipeline import notify
 from app.web.inbox import keys
 from app.pipeline.llm import rule_type_for
@@ -105,10 +106,14 @@ def items(session) -> list[dict]:
         else {}
     )
 
+    # A no-account refusal of a living rule waits in its rule's pinned row
+    # (#40), not as a row of its own.
+    grouped = no_account.grouped_write_ids(session)
+
     items = []
     for write in writes:
         message = messages.get(write.message_id)
-        if message is None:
+        if message is None or write.id in grouped:
             continue
         # Every write row names its ledger (#39), e.g. "Sure write · …".
         job = f"{ledger_label(write.ledger)} write"
@@ -270,9 +275,44 @@ def auth_conditions(session) -> list[dict]:
                     f"{waiters} dead letter{'s' if plural else ''} wait{'' if plural else 's'} on it"
                 ),
                 "waiters": waiters,
+                "icon": "#i-key",
             }
         )
     return rows
+
+
+def no_account_conditions(session) -> list[dict]:
+    """One pinned row per rule whose SMS a ledger refused for lack of an
+    account (#40), e.g. "Rule #12 · BANKX has no Sure account · 7 SMS
+    waiting". The row stays while any of its SMS waits."""
+    rows = []
+    for group in no_account.groups(session):
+        rule, name, writes = group["rule"], group["ledger"], group["writes"]
+
+        # The row's age is the wait of its oldest SMS.
+        first = session.get(Message, writes[0].message_id)
+        count = len(writes)
+        rows.append(
+            {
+                "key": keys.no_account_key(name, rule.id),
+                "ledger": name,
+                "rule_id": rule.id,
+                "route": keys.no_account_route(name, rule.id),
+                "title": f"Rule #{rule.id} · {rule.sender}",
+                "kind": "NO ACCOUNT",
+                "reason": f"has no {ledger_label(name)} account",
+                "age": _age(first.received_at) if first else "",
+                "summary": f"{count} SMS waiting",
+                "waiters": count,
+                "icon": "#i-ban",
+            }
+        )
+    return rows
+
+
+def pinned(session) -> list[dict]:
+    """Every pinned row: the auth episodes first, then the no-account rows."""
+    return auth_conditions(session) + no_account_conditions(session)
 
 
 def token_condition(session) -> Optional[dict]:

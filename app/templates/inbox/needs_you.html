@@ -13,6 +13,8 @@
 {% include "inbox/_detail_unparsed.html" %}
 {% elif detail_kind == "auth" %}
 {% include "inbox/_detail_auth.html" %}
+{% elif detail_kind == "no_account" %}
+{% include "inbox/_detail_no_account.html" %}
 {% else %}
 {% include "inbox/_outcome.html" %}
 {% endif %}

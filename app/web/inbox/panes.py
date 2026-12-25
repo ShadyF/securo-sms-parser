@@ -14,7 +14,7 @@ from markupsafe import escape
 
 from app.pipeline import jobs
 from app import ledger
-from app.pipeline import auth_episode, notify
+from app.pipeline import auth_episode, no_account, notify
 from app.web.sms_browser import (
     date_label,
     display_status,
@@ -548,4 +548,52 @@ def auth_detail_context(session, ledger_name: str) -> Optional[dict]:
         "retry_all_url": (
             "/token/retry-all" if ledger_name == ledger.SECURO else f"/auth/{ledger_name}/retry-all"
         ),
+    }
+
+def no_account_detail_context(session, ledger_name: str, rule_id: int) -> Optional[dict]:
+    """One rule's no-account refusal pane (#40): the SMS that wait on the
+    rule, whether the rule has an account for the ledger now, and the
+    Retry all and Discard all routes. None once no SMS waits on it."""
+    rule = session.get(Rule, rule_id)
+    writes = no_account.waiting(session, ledger_name, rule_id) if rule else []
+    if not writes:
+        return None
+
+    # One line per waiting SMS, newest first, each linked to the SMS list.
+    sms = []
+    for write in writes:
+        message = session.get(Message, write.message_id)
+        if message is None:
+            continue
+        txn = jobs.stored_transaction(write)
+        sms.append(
+            {
+                "time": message.received_at.strftime("%d %b %H:%M"),
+                "label": (
+                    f"{message.sender} · {money(txn, txn.type == 'inflow')}"
+                    if txn
+                    else message.sender
+                ),
+                "url": f"/sms?sms={message.id}",
+                "sort": (message.received_at, write.id),
+            }
+        )
+    sms.sort(key=lambda line: line["sort"], reverse=True)
+    oldest = sms[-1]["time"] if sms else ""
+    for line in sms:
+        del line["sort"]
+
+    # The routes and words of the pane belong to the rule and the ledger.
+    route = keys.no_account_route(ledger_name, rule_id)
+    return {
+        "ledger": ledger_name,
+        "label": ledger.get(ledger_name).label,
+        "rule_id": rule_id,
+        "sender": rule.sender,
+        "has_account": rule.accounts_for(ledger_name)[0] is not None,
+        "first_refused": oldest,
+        "sms": sms,
+        "count": len(writes),
+        "retry_all_url": f"{route}/retry-all",
+        "discard_all_url": f"{route}/discard-all",
     }

@@ -9,8 +9,10 @@ a list is unavailable the row shows a disabled select instead of failing the pag
 
 from pathlib import Path
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 
@@ -18,6 +20,7 @@ from app import ledger
 from app.web.sms_browser import highlight_regex
 from app.db import db_session
 from app.models import Rule
+from app.pipeline import jobs, no_account
 from app.rules.admin import RuleError, create_rule, edit_rule, move_rule
 from app.rules.validation import MAX_CAPTURE_GROUPS, MAX_PATTERN_LENGTH
 
@@ -417,7 +420,62 @@ def save_edit_rule(
 
         # Rebuild the list for the (possibly moved) sender.
         ctx["rules"] = _rules_for(session, rule.sender, ctx["ledgers"])
+
+        # A rule that now has an account for a ledger whose refusals wait
+        # on it offers to write them (#40); declining leaves the Inbox row.
+        ctx["offers"] = _write_offers(session, rule)
     return templates.TemplateResponse(request, "rules/_list_response.html", ctx)
+
+
+def _write_offers(session, rule: Rule) -> list[dict]:
+    """One offer per ledger with refused SMS that the saved rule can now write."""
+    offers = []
+    for name in ledger.LEDGERS:
+        # Only a ledger the rule has an account for can take the SMS now.
+        if rule.accounts_for(name)[0] is None:
+            continue
+        count = len(no_account.waiting(session, name, rule.id))
+        if count:
+            offers.append(
+                {
+                    "ledger": name,
+                    "label": LABELS[name],
+                    "count": count,
+                    "url": f"/rules/{rule.id}/write-waiting/{name}",
+                }
+            )
+    return offers
+
+
+@router.post("/rules/{rule_id}/write-waiting/{ledger_name}")
+def write_waiting_route(request: Request, rule_id: int, ledger_name: str):
+    """Accept the save offer: write the rule's refused SMS to one ledger (#40)."""
+    if ledger_name not in ledger.LEDGERS:
+        raise HTTPException(status_code=404)
+    with db_session() as session:
+        rule = session.get(Rule, rule_id)
+        if rule is None:
+            raise HTTPException(status_code=404)
+        sender = rule.sender
+
+        # The same reset as the Inbox row's Retry all: each SMS takes the
+        # rule's account as it is now and the category from payee memory.
+        queued = jobs.retry_no_account(session, ledger_name, rule_id)
+
+    # The writes go on the queue only after the resets committed.
+    for message_id in queued:
+        jobs.enqueue_write(message_id, ledger_name)
+
+    # HTMX swaps the offer for its result; a plain post returns to the rule.
+    if not request.headers.get("hx-request"):
+        return RedirectResponse(
+            f"/rules?sender={quote(sender)}&rule={rule_id}", status_code=303
+        )
+    return templates.TemplateResponse(
+        request,
+        "rules/_offer_result.html",
+        {"request": request, "label": LABELS[ledger_name], "count": len(queued)},
+    )
 
 
 @router.post("/rules/{rule_id}/move")

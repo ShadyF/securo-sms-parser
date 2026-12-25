@@ -1,5 +1,6 @@
 {# Left pane (#19): every waiting kind in one list, newest first, with the
-   auth episode rows (one per ledger) pinned on top while they stand. A decision or row action
+   auth episode rows (one per ledger) and the no-account rows (one per
+   rule and ledger, #40) pinned on top while they stand. A decision or row action
    re-swaps it out of band, so the acted row leaves and the counts update in
    the same hit. #}
 {% from "inbox/_macros.html" import amount_span %}
@@ -12,7 +13,7 @@
          hx-get="{{ episode.route }}" hx-target=".pane-det" hx-swap="outerHTML" hx-push-url="/?item={{ episode.key }}"
          {% if selected == episode.key %}aria-current="true"{% endif %}>
         <span class="s bad"></span>
-        <span class="nm"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>{{ episode.title }}</span>
+        <span class="nm"><svg class="i" aria-hidden="true"><use href="{{ episode.icon }}"/></svg>{{ episode.title }}</span>
         <span class="when"><span class="kind bad">{{ episode.kind }}</span> · {{ episode.age }}</span>
         <span class="sum">{{ episode.reason }} · {{ episode.summary }}</span>
       </a>

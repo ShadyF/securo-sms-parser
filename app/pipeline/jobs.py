@@ -17,7 +17,7 @@ from rq import Queue, Retry, get_current_job
 
 import app.config as config
 from app import ledger
-from app.pipeline import auth_episode, categorize, llm, notify
+from app.pipeline import auth_episode, categorize, llm, no_account, notify
 from app.db import db_session
 from app.web.inbox import keys
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
@@ -261,6 +261,29 @@ def retry_all(session, ledger_name: str = ledger.SECURO) -> list:
         if reset_parse_for_retry(session, parse.message_id):
             enqueued.append(("parse", parse.message_id))
     return enqueued
+
+
+def retry_no_account(session, ledger_name: str, rule_id: int) -> list[int]:
+    """Reset every SMS one rule's no-account row holds, for one more write (#40).
+
+    Each reset takes the ledger fields again from the rule as it is now, so
+    a rule saved with an account writes them; a rule still without one
+    refuses them again at once. Returns the message ids for the caller to
+    enqueue on ``ledger_name`` after the resets committed.
+    """
+    return [
+        write.message_id
+        for write in no_account.waiting(session, ledger_name, rule_id)
+        if reset_write_for_retry(session, write.message_id, ledger_name)
+    ]
+
+
+def discard_no_account(session, ledger_name: str, rule_id: int) -> int:
+    """Discard every SMS one rule's no-account row holds; returns the count."""
+    return sum(
+        discard_write(session, write.message_id, ledger_name)
+        for write in no_account.waiting(session, ledger_name, rule_id)
+    )
 
 
 def discard_write(session, message_id: int, ledger_name: str = ledger.SECURO) -> bool:
@@ -604,12 +627,19 @@ def write_message(message_id: int, ledger_name: str = ledger.SECURO) -> None:
     if transaction.account_id is None:
         # The rule has no account for this ledger (or a transfer lacks its
         # destination): a no-account refusal dead-letters at once, since a
-        # retry of the same data cannot fix it (ADR 0001).
-        # shortcut: no notification or per-rule Inbox grouping yet; #40 adds both.
+        # retry of the same data cannot fix it (ADR 0001). It joins its
+        # rule's pinned Inbox row (#40).
         _record_failure(
             message_id, ledger_name, f"rule has no {target.label} account", dead=True,
             kind="no_account",
         )
+
+        # Only an automatic write may notify, and only the SMS that opens
+        # the rule's row: a retry (it keeps its prior error) stays silent,
+        # since the owner started it (#27: manual writes send no pushes).
+        if attempts == 1 and not prior_error:
+            with db_session() as session:
+                no_account.notify_refused(session, write_id, sender, target.label)
         return
 
     try:

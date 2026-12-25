@@ -1,6 +1,18 @@
 {# The ordered rule list. Editing replaces that row in place; a new rule opens
    at the end. Only one row is open at a time. #}
 <ol class="rl" id="rl">
+  {# The save offer (#40): the saved rule now has an account for a ledger
+     whose refused SMS wait on it. Declining leaves them in the Inbox. #}
+  {% for offer in offers or [] %}
+  <li class="offer">
+    <div class="note" role="status"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><strong>{{ offer.count }} SMS wait for this rule's {{ offer.label }} account.</strong>
+      <p>{{ offer.label }} refused them while the rule had no {{ offer.label }} account.</p>
+      <form action="{{ offer.url }}" method="post" hx-post="{{ offer.url }}" hx-target="closest li" hx-swap="outerHTML">
+        <button class="btn pri" type="submit"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg>Write the {{ offer.count }} waiting SMS to {{ offer.label }}</button>
+      </form>
+    </div>
+  </li>
+  {% endfor %}
   {% for rule in rules %}
     {% set pos = loop.index %}
     {% if not is_new and open_id and rule.id == open_id %}

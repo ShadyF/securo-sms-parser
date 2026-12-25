@@ -3,7 +3,8 @@
 A key names one waiting item: s suggestion, w write job, p parse job, u
 unparsed message — each plus its row id. The pinned auth episode rows
 (#39) are "token" for Securo (its key since #19, so old links still open)
-and "auth-<ledger>" for any other ledger. The queue builds the keys, the worker and notifier build them for
+and "auth-<ledger>" for any other ledger. A no-account refusal row (#40) is
+"noacct-<ledger>-<rule id>". The queue builds the keys, the worker and notifier build them for
 event links, and the routes parse them; one definition keeps them in step.
 """
 
@@ -21,6 +22,10 @@ AUTH_LEDGERS = ("securo", "sure")
 
 # The prefix of every item key: s suggestion, w write, p parse, u unparsed.
 ITEM_PREFIXES = "swpu"
+
+# The prefix of a pinned no-account refusal row (#40): one per rule and
+# ledger, e.g. "noacct-sure-12".
+NO_ACCOUNT_PREFIX = "noacct-"
 
 
 def suggestion_key(suggestion_id: int) -> str:
@@ -59,16 +64,36 @@ def auth_ledger(key: str) -> Optional[str]:
     return next((name for name in AUTH_LEDGERS if auth_key(name) == key), None)
 
 
+def no_account_key(ledger_name: str, rule_id: int) -> str:
+    """The deep-link key of one rule's no-account refusal row on one ledger."""
+    return f"{NO_ACCOUNT_PREFIX}{ledger_name}-{rule_id}"
+
+
+def no_account_route(ledger_name: str, rule_id: int) -> str:
+    """The detail route of one rule's no-account refusal row."""
+    return f"/no-account/{ledger_name}/{rule_id}"
+
+
+def no_account_target(key: str) -> Optional[tuple[str, int]]:
+    """(ledger, rule id) behind a no-account refusal key, or None for any other key."""
+    if not key.startswith(NO_ACCOUNT_PREFIX):
+        return None
+    ledger_name, _, rule_id = key[len(NO_ACCOUNT_PREFIX):].partition("-")
+    if ledger_name not in AUTH_LEDGERS or not rule_id.isdigit():
+        return None
+    return ledger_name, int(rule_id)
+
+
 def valid(key: str) -> bool:
-    """True for an auth episode key or a prefix plus a digit id; bad keys fail."""
-    if auth_ledger(key) is not None:
+    """True for a pinned row key or a prefix plus a digit id; bad keys fail."""
+    if auth_ledger(key) is not None or no_account_target(key) is not None:
         return True
     return len(key) > 1 and key[0] in ITEM_PREFIXES and key[1:].isdigit()
 
 
 def item_id(key: str) -> Optional[int]:
-    """The row id behind a key, or None for auth episode keys and bad keys."""
-    if auth_ledger(key) is not None:
+    """The row id behind a key, or None for pinned row keys and bad keys."""
+    if auth_ledger(key) is not None or no_account_target(key) is not None:
         return None
     try:
         return int(key[1:])

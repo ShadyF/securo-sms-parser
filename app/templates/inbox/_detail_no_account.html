@@ -1,0 +1,43 @@
+{# Detail pane (#40): one rule's no-account refusals on one ledger — the SMS
+   that wait, the fix (give the rule an account), Retry all and Discard all.
+   The row stays until every waiting SMS is written or discarded. #}
+<section class="pane-det" id="pane-det" aria-label="Rule #{{ d.rule_id }} has no {{ d.label }} account">
+  <header class="dh">
+    <h2>Rule #{{ d.rule_id }} · {{ d.sender }} has no {{ d.label }} account <small class="rcv">first refused {{ d.first_refused }}</small></h2>
+    <div class="meta">
+      <span class="badge bad"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg>No account</span>
+      {% if d.has_account %}
+      <span class="why">The rule has a {{ d.label }} account now. <b>Retry all</b> writes the {{ d.count }} waiting SMS with it.</span>
+      {% else %}
+      <span class="why">This rule has no {{ d.label }} account, so each SMS was refused at once. Nothing went to {{ d.label }}.</span>
+      {% endif %}
+    </div>
+  </header>
+  <div class="db">
+    <div class="sec"><h3>{{ d.count }} SMS waiting</h3><span>Refused at once; a retry with no account refuses again</span></div>
+    <ol class="ht jobs">
+      {% for line in d.sms %}
+      <li><span class="when">{{ line.time }}</span><span>{{ d.label }} write</span><span class="nm"><a href="{{ line.url }}">{{ line.label }}</a></span><span class="now">no account</span></li>
+      {% endfor %}
+    </ol>
+
+    <div class="sec"><h3>Fix the rule</h3></div>
+    <ol class="steps">
+      <li><span><a href="/rules?sender={{ d.sender | urlencode }}&amp;rule={{ d.rule_id }}">Open rule #{{ d.rule_id }}</a> and pick a {{ d.label }} account in its {{ d.label }} row.</span></li>
+      <li><span>Save the rule. The save offers to write the waiting SMS to {{ d.label }}.</span></li>
+      <li><span>Or use <b>Retry all</b> below. <b>Discard all</b> drops them; the SMS stay stored.</span></li>
+    </ol>
+  </div>
+  <footer class="bar">
+    <p>{% if d.has_account %}Retry all writes the {{ d.count }} SMS with the rule's {{ d.label }} account and the category from payee memory.{% else %}The rule still has no {{ d.label }} account, so Retry all refuses them again.{% endif %}</p>
+    <form action="{{ d.discard_all_url }}" method="post"
+          hx-post="{{ d.discard_all_url }}" hx-target=".pane-det" hx-swap="outerHTML">
+      <button class="btn" type="submit"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Discard all {{ d.count }}</button>
+    </form>
+    <form action="{{ d.retry_all_url }}" method="post"
+          hx-post="{{ d.retry_all_url }}" hx-target=".pane-det" hx-swap="outerHTML">
+      <button class="btn{{ ' pri' if d.has_account else '' }}" type="submit"><svg class="i" aria-hidden="true"><use href="#i-retry"/></svg>Retry all {{ d.count }}</button>
+    </form>
+  </footer>
+</section>
+{% if queue_oob %}{% include "inbox/_suggestion_queue.html" %}{% endif %}

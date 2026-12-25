@@ -1,4 +1,4 @@
-"""Notifications (#19): the five events fire through apprise to APPRISE_URLS
+"""Notifications (#19, #40): the events fire through apprise to APPRISE_URLS
 (the ntfy topic). Payload rules per the approved design: sender, event, short
 reason, deep link — never SMS bodies, amounts, payees, or account names. The
 short reason is a fixed class (reason_class), never the raw provider error:
@@ -208,6 +208,20 @@ def event_dead_letter(
     if note:
         body = f"{body} {note}"
     _send(f"Dead letter · {sender}", body, HIGH, _link(item_key))
+
+
+def event_no_account(sender: str, rule_id: int, label: str, item_key: str) -> None:
+    """A rule has no account for a ledger, so its SMS wait (design: normal
+    priority). One per refusal row: the caller fires it only for the SMS
+    that opens the row. The text names the rule number, the sender and the
+    ledger, never an SMS, an amount, a payee or an account name."""
+    _send(
+        f"No {label} account · {sender}",
+        f"Rule #{rule_id} has no {label} account. Its SMS wait in the Inbox "
+        "until you add one and write them.",
+        NORMAL,
+        _link(item_key),
+    )
 
 
 # Sure's auth episode text per refused status (#39): what Sure said, and
