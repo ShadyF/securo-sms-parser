@@ -1,3 +1,40 @@
+# [1.9.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.8.0...v1.9.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **inbox:** review fixes for no-account rows ([#40](https://github.com/ShadyF/securo-sms-parser/issues/40)) ([022cff6](https://github.com/ShadyF/securo-sms-parser/commit/022cff6c8e724a0bdc4978afcd1d2eaa4584a60f0b7b30b4d8fcd86512736d4f))
+* **ledger:** review fixes for the per-ledger data model ([be2c242](https://github.com/ShadyF/securo-sms-parser/commit/be2c242749d4b6e1714b516732f70793b977f7cdf21c49f2c9f6f53bf8314600)), closes [#34](https://github.com/ShadyF/securo-sms-parser/issues/34)
+* **llm:** playground save refuses an unreadable account list ([#43](https://github.com/ShadyF/securo-sms-parser/issues/43)) ([1e0af29](https://github.com/ShadyF/securo-sms-parser/commit/1e0af291500590ed11bd197bea8c6005c1ad14cf8536b825a2320c52ebb54829))
+* **llm:** review fixes for active-ledger suggestions ([#43](https://github.com/ShadyF/securo-sms-parser/issues/43)) ([c7a8aa9](https://github.com/ShadyF/securo-sms-parser/commit/c7a8aa9fb21eb3c78bdae14fac62e025a5af32d016edccd1834a0760eeb9000b))
+* **rules:** review fixes for the ledger grid ([#36](https://github.com/ShadyF/securo-sms-parser/issues/36)) ([8311b4d](https://github.com/ShadyF/securo-sms-parser/commit/8311b4de0a334ef3aa1ca552558e6d66f71710a0dcc850bb9ac09411a5c37141))
+* **sms:** label Sure transfer legs on the ledger card; cover the plain Sure card ([#41](https://github.com/ShadyF/securo-sms-parser/issues/41)) ([87f4858](https://github.com/ShadyF/securo-sms-parser/commit/87f48581e429db63d29fbcfa683cdbcbddae47ec15392fdb2fd73379de5fd49e))
+* **sms:** review fixes for manual and bulk writes ([#42](https://github.com/ShadyF/securo-sms-parser/issues/42)) ([3492617](https://github.com/ShadyF/securo-sms-parser/commit/3492617fe45a7b28bd6a0cbf64dc33e6530c5f921eadbda0be03b1c3a09d0239))
+* **sms:** review fixes for the ledger table ([#41](https://github.com/ShadyF/securo-sms-parser/issues/41)) ([f8d6129](https://github.com/ShadyF/securo-sms-parser/commit/f8d6129a8da0a99d0c07f2e46b2eb9499cc10e18f0fa731b0b55aae5d95101d3))
+* **sms:** review fixes for the stored category source ([#44](https://github.com/ShadyF/securo-sms-parser/issues/44)) ([1b01838](https://github.com/ShadyF/securo-sms-parser/commit/1b018383a09155f207ac99d12b267a34389cc3ae760bd22794aa1eb92a04d8cf))
+* **sure:** keep a stored leg's account on retry; atomic episode mark ([#39](https://github.com/ShadyF/securo-sms-parser/issues/39)) ([6df307d](https://github.com/ShadyF/securo-sms-parser/commit/6df307df7b8daddc7b5bed47b4397692c3c3560368fec9c3ca2b712d452ec866))
+* **sure:** review fixes for Sure failures and the auth episode ([#39](https://github.com/ShadyF/securo-sms-parser/issues/39)) ([5187451](https://github.com/ShadyF/securo-sms-parser/commit/51874510c5b33f00687c1c202f9e7f7cb2a3c12e147db4307bce284062b21d7a))
+* **sure:** review fixes for the active ledger switch and Sure auto-write ([1059eea](https://github.com/ShadyF/securo-sms-parser/commit/1059eeaa8f19affd0379467d16061b275043216858e93bf4ed81da13ced2bde8)), closes [#38](https://github.com/ShadyF/securo-sms-parser/issues/38) [#37](https://github.com/ShadyF/securo-sms-parser/issues/37)
+* **sure:** review fixes for the Sure client, lists and Ledgers table ([8f84955](https://github.com/ShadyF/securo-sms-parser/commit/8f849556b69e57a3fb6baa39c85747039caf1b42cfbd73f04c4835367691b68b)), closes [#35](https://github.com/ShadyF/securo-sms-parser/issues/35)
+* **sure:** review fixes for the transfer legs ([#38](https://github.com/ShadyF/securo-sms-parser/issues/38)) ([7707151](https://github.com/ShadyF/securo-sms-parser/commit/7707151472c8e71ca03c81edb9816169bc350366ca9b700bc809904b5be3896e))
+
+
+### Features
+
+* **inbox:** per-rule no-account rows, one notification, save offer ([#40](https://github.com/ShadyF/securo-sms-parser/issues/40)) ([17c4b6c](https://github.com/ShadyF/securo-sms-parser/commit/17c4b6cb6e1f654d45ac4178ef71b4e1fbbb75530aec5bed835b1ef11a82409a))
+* **ledger:** per-ledger data model and migration 0012 ([0a8e027](https://github.com/ShadyF/securo-sms-parser/commit/0a8e027543214f700cb8e2a65a167d908fb1d5a6a5b28214fc347d9728428a6e)), closes [#34](https://github.com/ShadyF/securo-sms-parser/issues/34)
+* **llm:** a refused list fetch joins the active ledger's auth episode ([#43](https://github.com/ShadyF/securo-sms-parser/issues/43)) ([64b9d4a](https://github.com/ShadyF/securo-sms-parser/commit/64b9d4ab70cdc0eafe54efd435468377305e3aff18ddb3504e9c27cb3fd630ad))
+* **llm:** suggestions and approval follow the active ledger ([#43](https://github.com/ShadyF/securo-sms-parser/issues/43)) ([85b55c6](https://github.com/ShadyF/securo-sms-parser/commit/85b55c6fb9b8518b300ea2939395c27a45386b28b631a9fb672740948ca44ccc))
+* **rules:** ledger grid in the rule editor with per-ledger accounts ([#36](https://github.com/ShadyF/securo-sms-parser/issues/36)) ([561b4ff](https://github.com/ShadyF/securo-sms-parser/commit/561b4ff8d1d045087cc78e8a1017c9aabc496a793530e0dddd4711bd4b7b7345))
+* **settings:** Ledgers table with keys, list sizes and a read-only Sure key flag ([cebb90a](https://github.com/ShadyF/securo-sms-parser/commit/cebb90afe07be5ece354b62a6fbfe206603f3dc21cfcfd28e8078aad242a531f)), closes [#35](https://github.com/ShadyF/securo-sms-parser/issues/35)
+* **sms:** ledger table with per-ledger status filters and inline row detail ([#41](https://github.com/ShadyF/securo-sms-parser/issues/41)) ([b2351af](https://github.com/ShadyF/securo-sms-parser/commit/b2351af079918a33046067d8401648dca1d98205d601e352251c23455d7f25df))
+* **sms:** manual and bulk writes from the SMS list ([#42](https://github.com/ShadyF/securo-sms-parser/issues/42)) ([b115813](https://github.com/ShadyF/securo-sms-parser/commit/b115813317040e9280a4a25b7b34d4096a635b1c0bb8c4dd5c6d87d9236e6a13)), closes [#27](https://github.com/ShadyF/securo-sms-parser/issues/27)
+* **sms:** store the category source on each write ([#44](https://github.com/ShadyF/securo-sms-parser/issues/44)) ([1351a59](https://github.com/ShadyF/securo-sms-parser/commit/1351a59aedfa2ca13a93a988e3b53128c3dd804254cf75f6759ea1a3d6c6da3c))
+* **sure:** active ledger switch in Settings and Sure auto-write ([69b70f8](https://github.com/ShadyF/securo-sms-parser/commit/69b70f8a10f7eda292e58235248bbe15569a76e3ef4f032580c092f99f2f92e2)), closes [#37](https://github.com/ShadyF/securo-sms-parser/issues/37)
+* **sure:** per-ledger auth episode and Sure error classes ([#39](https://github.com/ShadyF/securo-sms-parser/issues/39)) ([ec5033b](https://github.com/ShadyF/securo-sms-parser/commit/ec5033b1390d64e3b0bb70a3578ef05c0efb39f29d8c868ca7981e42ed426c0b))
+* **sure:** Sure client with paginated, cached lists behind the ledger seam ([0a5d49b](https://github.com/ShadyF/securo-sms-parser/commit/0a5d49b0d942abc7891ab29a400feb6591645dca02d2216a1ad946c2cb5306bb)), closes [#35](https://github.com/ShadyF/securo-sms-parser/issues/35)
+* **sure:** transfer rules write two mirrored Sure legs ([#38](https://github.com/ShadyF/securo-sms-parser/issues/38)) ([c88b4d8](https://github.com/ShadyF/securo-sms-parser/commit/c88b4d86e370b4843b0509b3f379fc7a11364762bd3c13abbffed1e0e2bee0b0))
+
 # [1.8.0](https://github.com/ShadyF/securo-sms-parser/compare/v1.7.0...v1.8.0) (2026-12-23)
 
 
