@@ -328,6 +328,8 @@ def test_confirm_takes_the_ledger_fields_again_at_the_click(client, db_session, 
         write = db_session.query(Write).filter_by(message_id=m[key].id, ledger="sure").one()
         assert (write.status, write.attempts, write.error_kind) == ("pending", 0, None)
         assert (write.account_id, write.category_id) == ("sure-acct-2", "sure-cat-1")
+        # The category came from the payee memory, and the row says so (#44).
+        assert write.category_source == "memory"
 
     # The write that failed with HTTP 5xx may be in Sure already: it keeps
     # its snapshot, so the adopt check looks where the copy would be, and

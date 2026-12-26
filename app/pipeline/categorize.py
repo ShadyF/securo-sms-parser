@@ -33,6 +33,23 @@ from app.securo import lists as securo_lists  # noqa: F401
 # The app_settings key of the categorization switch; on by default.
 LLM_SWITCH = "llm_categorize"
 
+# Where a write's category came from (#44), stored on the write row: one
+# LLM pick, the payee memory, the ledger's transfer rule, or no category.
+SOURCE_LLM = "llm"
+SOURCE_MEMORY = "memory"
+SOURCE_TRANSFER = "transfer"
+SOURCE_NONE = "none"
+
+
+def unpicked_source(txn: Transaction) -> Optional[str]:
+    """The source of a transaction the category step never saw: a transfer,
+    or no category. None when it carries a category from elsewhere."""
+    if txn.to_account_id:
+        return SOURCE_TRANSFER
+    if txn.category_id is None:
+        return SOURCE_NONE
+    return None
+
 
 def categorization_enabled(session: Session) -> bool:
     """True unless the owner turned categorization off."""
@@ -110,8 +127,9 @@ def _ask_llm(message, txn: Transaction, categories: list, ledger_label: str) -> 
 
 def remembered_category(
     session: Session, txn: Transaction, ledger_name: str
-) -> Optional[str]:
-    """The category a write takes again on an Inbox retry (#39), or None.
+) -> tuple[Optional[str], str]:
+    """The category a write takes again on an Inbox retry (#39), or None,
+    with its source (#44).
 
     The same order as assign_category, without the LLM pick: the retry runs
     from an owner click, not the worker. A remembered category that left
@@ -121,25 +139,28 @@ def remembered_category(
     # A transfer takes the ledger's transfer category, as at parse time.
     target = ledger.get(ledger_name)
     if txn.to_account_id:
-        return target.transfer_category_id(target.categories()[0])
+        return target.transfer_category_id(target.categories()[0]), SOURCE_TRANSFER
 
     # The switch off sets no categories at all.
     if not categorization_enabled(session):
-        return None
+        return None, SOURCE_NONE
     categories, available = target.categories()
 
     # The payee memory answers, checked against the live list when it reads.
     category_id = remembered(session, txn, target.name)
     if available and category_id not in {c["id"] for c in categories}:
-        return None
-    return category_id
+        return None, SOURCE_NONE
+    return category_id, SOURCE_MEMORY if category_id else SOURCE_NONE
 
 
 def assign_category(
     session: Session, message, txn: Transaction, ledger_name: str = ledger.SECURO
 ) -> None:
     """Fill txn.category_id for one parsed SMS in one ledger; it stays None
-    when nothing fits."""
+    when nothing fits. txn.category_source records which step answered."""
+    # Until a step answers, the source is no category.
+    txn.category_source = SOURCE_NONE
+
     # The ledger the write goes to answers with its own category list.
     target = ledger.get(ledger_name)
     categories, available = target.categories()
@@ -148,6 +169,7 @@ def assign_category(
     # the ledger's transfer category (Securo's "Transfers"; Sure has none).
     if txn.to_account_id:
         txn.category_id = target.transfer_category_id(categories)
+        txn.category_source = SOURCE_TRANSFER
         return
 
     # The switch off sets no categories at all: no payee memory, no LLM.
@@ -162,10 +184,13 @@ def assign_category(
     # That ledger's payee memory answers first; a category deleted in the
     # ledger is ignored. Then one LLM pick from that ledger's list.
     category_id = remembered(session, txn, target.name)
+    source = SOURCE_MEMORY
     if category_id not in live:
         category_id = _ask_llm(message, txn, categories, target.label)
         if category_id is None:
             return
         remember(session, txn, category_id, target.name)
+        source = SOURCE_LLM
 
     txn.category_id = category_id
+    txn.category_source = source

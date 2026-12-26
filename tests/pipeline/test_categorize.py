@@ -237,3 +237,76 @@ def test_switch_defaults_on_and_turns_back_on(db_session):
     assert categorize.categorization_enabled(db_session) is False
     categorize.set_categorization_enabled(db_session, True)
     assert categorize.categorization_enabled(db_session) is True
+
+
+# --- the stored category source (#44) ---
+
+
+def test_each_step_records_its_source(db_session, env):
+    # A transfer, the LLM's pick, then the payee memory for the same payee.
+    transfer = txn(to_account_id="acct-2")
+    categorize.assign_category(db_session, message(), transfer)
+    picked = txn()
+    env["answers"] = [json.dumps({"category": "Dining"})]
+    categorize.assign_category(db_session, message(), picked)
+    again = txn()
+    categorize.assign_category(db_session, message(), again)
+
+    # No fit from the LLM leaves no category.
+    unknown = txn(payee="KIOSK", description="KIOSK")
+    env["answers"] = [json.dumps({"category": None})]
+    categorize.assign_category(db_session, message(), unknown)
+
+    assert [(t.category_id, t.category_source) for t in (transfer, picked, again, unknown)] == [
+        ("cat-2", "transfer"), ("cat-1", "llm"), ("cat-1", "memory"), (None, "none"),
+    ]
+
+
+def test_switch_off_records_no_category(db_session, env):
+    categorize.set_categorization_enabled(db_session, False)
+    db_session.commit()
+    t = txn()
+
+    categorize.assign_category(db_session, message(), t)
+
+    assert (t.category_id, t.category_source) == (None, "none")
+
+
+@pytest.mark.parametrize("remembered, answers, expected", [
+    (None, [json.dumps({"category": "Dining"})], ("cat-1", "llm")),
+    ("cat-1", [], ("cat-1", "memory")),
+    (None, [json.dumps({"category": None})], (None, "none")),
+])
+def test_parse_job_stores_the_source_on_the_write(db_session, env, monkeypatch, remembered, answers, expected):
+    monkeypatch.setattr(jobs, "enqueue_write", lambda *a, **k: None)
+    env["answers"] = answers
+    if remembered:
+        db_session.add(PayeeCategory(ledger="securo", payee_key="cafe nile", category_id=remembered))
+    db_session.add(
+        Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow", securo_account_id="acct-1")
+    )
+    msg = Message(sender="ALERTS-BANK", body=BODY, status="accepted")
+    db_session.add(msg)
+    db_session.commit()
+
+    jobs.parse_message(msg.id)
+
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert (write.category_id, write.category_source) == expected
+
+
+def test_a_rule_without_an_account_stores_no_category(db_session, env, monkeypatch):
+    # The category step never runs for a write that will be refused.
+    monkeypatch.setattr(jobs, "enqueue_write", lambda *a, **k: None)
+    db_session.add(Rule(sender="ALERTS-BANK", position=1, regex=REGEX, type="outflow"))
+    msg = Message(sender="ALERTS-BANK", body=BODY, status="accepted")
+    db_session.add(msg)
+    db_session.commit()
+
+    jobs.parse_message(msg.id)
+
+    db_session.expire_all()
+    write = db_session.query(Write).one()
+    assert (write.category_id, write.category_source) == (None, "none")
+    assert env["calls"] == 0

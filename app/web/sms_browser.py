@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.db import db_session
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
 from app.pipeline import manual_write
+from app.pipeline import categorize
 from app.pipeline.categorize import payee_key
 from app.rules.engine import evaluate
 from app import ledger
@@ -490,18 +491,32 @@ def shared_fields(message: Message, parsed: Optional[ParsedTransaction], rule: O
     ]
 
 
+# The row detail's label for each stored category source (#44).
+SOURCE_LABELS = {
+    categorize.SOURCE_LLM: "LLM pick",
+    categorize.SOURCE_MEMORY: "Payee memory",
+    categorize.SOURCE_TRANSFER: "Transfer",
+    categorize.SOURCE_NONE: "None",
+}
+
+
 def category_source(
     session: Session, write: Optional[Write], parsed: Optional[ParsedTransaction], rule: Optional[Rule]
 ) -> str:
     """Where one ledger write's category came from (GLOSSARY: Payee memory).
 
-    The source is not stored, so it is read back from the data: the LLM is
-    asked only when the payee memory has no live pick, and every LLM pick
-    is remembered. The earliest write in this ledger with the same payee
-    and category is therefore the LLM pick; later ones came from memory.
-    shortcut: wrong only when a category was deleted and re-picked in
-    between; store the source on the write row if that matters.
+    The write job stores the source when it sets the category (#44). Rows
+    written before that have none, so it is read back from the data: the
+    LLM is asked only when the payee memory has no live pick, and every LLM
+    pick is remembered. The earliest write in this ledger with the same
+    payee and category is therefore the LLM pick; later ones came from
+    memory. That reading is wrong when a category was deleted and picked
+    again in between, which only the stored source avoids.
     """
+    # A stored source answers; only rows from before #44 read the data.
+    if write is not None and write.category_source in SOURCE_LABELS:
+        return SOURCE_LABELS[write.category_source]
+
     # Transfers never ask: a write knows from its destination, otherwise the
     # rule decides. A missing write has no category yet.
     if write is not None and write.to_account_id:

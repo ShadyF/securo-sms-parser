@@ -16,6 +16,9 @@ from fastapi.testclient import TestClient
 import app.securo.lists
 import app.sure.lists
 import app.main as main_module
+import app.pipeline.categorize as categorize
+import app.pipeline.jobs as jobs
+from app.rules.engine import Transaction
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
 
 SECURO_ACCOUNTS = [{"id": "acct-1", "name": "Everyday Card"}, {"id": "acct-2", "name": "Savings"}]
@@ -242,6 +245,74 @@ def test_category_source_payee_memory_transfer_and_none(client, db_session):
     transfer_html = client.get("/sms", params={"sms": move.id}).text
     assert "<td>Transfer</td>" in transfer_html
     assert 'Transfer to' in transfer_html and "<td>Savings</td>" in transfer_html
+
+
+def _source_cell(client, message):
+    """The Category source row of one SMS's detail."""
+    html = client.get("/sms", params={"sms": message.id}).text
+    return re.search(r'<th scope="row">Category source</th>(.*?)</tr>', html, re.S).group(1)
+
+
+def test_category_deleted_and_picked_again_keeps_the_llm_label(client, db_session, monkeypatch):
+    # Securo's live category list and the LLM's picks, scripted per SMS.
+    live = {"ids": ["cat-1"]}
+    monkeypatch.setattr(
+        app.securo.lists, "categories",
+        lambda: ([c for c in [{"id": "cat-1", "name": "Groceries"}, {"id": "cat-2", "name": "Dining"}] if c["id"] in live["ids"]], True),
+    )
+    picks = []
+    monkeypatch.setattr(categorize, "_ask_llm", lambda message, txn, categories, label: picks.pop(0))
+    rule = _rule(db_session, "BANK-A", sure=None)
+
+    def parse(day, pick=None):
+        """One SMS from the same payee through the category step and the
+        write row, as the parse job runs them."""
+        message = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on %02d/11/26" % day, rule=rule, day=day)
+        picks.extend([pick] if pick else [])
+        txn = Transaction(
+            account_id="acct-1", type="outflow", date="2026-11-%02d" % day, amount=Decimal("120.00"),
+            currency="USD", description="CORNER SHOP", payee="CORNER SHOP", rule_id=rule.id,
+        )
+        categorize.assign_category(db_session, message, txn, "securo")
+        jobs.store_parsed_transaction(db_session, message.id, rule.id, txn, "securo")
+        db_session.commit()
+        return message
+
+    # The LLM picks cat-1, then the payee memory repeats it.
+    first = parse(1, pick="cat-1")
+    second = parse(2)
+    # cat-1 leaves the list: the LLM picks cat-2 for the payee instead.
+    live["ids"] = ["cat-2"]
+    third = parse(3, pick="cat-2")
+    # cat-1 is back and cat-2 is gone: the LLM picks cat-1 again. An earlier
+    # write with this payee and cat-1 exists, so the old derivation would
+    # call this one Payee memory.
+    live["ids"] = ["cat-1"]
+    fourth = parse(4, pick="cat-1")
+
+    assert [db_session.get(Write, w.id).category_id for w in db_session.query(Write).order_by(Write.id)] == [
+        "cat-1", "cat-1", "cat-2", "cat-1",
+    ]
+    assert "<td>LLM pick</td>" in _source_cell(client, first)
+    assert "<td>Payee memory</td>" in _source_cell(client, second)
+    assert "<td>LLM pick</td>" in _source_cell(client, third)
+    assert "<td>LLM pick</td>" in _source_cell(client, fourth)
+    assert picks == []
+
+
+def test_a_stored_source_wins_over_the_derivation(client, db_session):
+    # Same payee and category as an earlier write, but the stored source
+    # says the LLM picked it: the stored value is shown.
+    rule = _rule(db_session, "BANK-A", sure=None)
+    first = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 01/11/26", rule=rule, day=1)
+    _write(db_session, first, "securo", "succeeded", account_id="acct-1", category_id="cat-1")
+    second = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 02/11/26", rule=rule, day=2)
+    _write(db_session, second, "securo", "succeeded", account_id="acct-1", category_id="cat-1", category_source="llm")
+    db_session.commit()
+
+    # The old row has no stored source and falls back to the derivation.
+    assert "<td>LLM pick</td>" in _source_cell(client, first)
+    assert "<td>LLM pick</td>" in _source_cell(client, second)
 
 
 def test_llm_chip_links_to_its_suggestion(client, db_session):

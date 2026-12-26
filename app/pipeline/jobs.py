@@ -136,6 +136,10 @@ def _store_ledger_fields(write: Write, txn: Transaction) -> None:
     write.to_account_id = txn.to_account_id
     write.category_id = txn.category_id
 
+    # The category's source (#44): the category step's answer, or what a
+    # transaction it never saw implies (no account, a legacy recompute).
+    write.category_source = txn.category_source or categorize.unpicked_source(txn)
+
 
 def store_parsed_transaction(
     session,
@@ -281,12 +285,13 @@ def _retake_ledger_fields(session, write: Write) -> None:
     if write.last_error and LEG_NOTE_MARK in write.last_error and stored_account:
         write.account_id = stored_account
 
-    # Then the category, for a write that has an account to go to.
+    # Then the category and its source (#44), for a write that has an
+    # account to go to; without one it goes out with no category.
     transaction = stored_transaction(write)
-    write.category_id = (
+    write.category_id, write.category_source = (
         categorize.remembered_category(session, transaction, write.ledger)
         if transaction is not None and transaction.account_id is not None
-        else None
+        else (None, categorize.SOURCE_NONE)
     )
 
 
@@ -819,7 +824,10 @@ def _pick_missing_category(session, message: Message, write: Write) -> None:
             categorize.assign_category(session, message, transaction, write.ledger)
     except Exception:
         return
+
+    # Keep the pick with its source (#44): the LLM's pick, or no category.
     write.category_id = transaction.category_id
+    write.category_source = transaction.category_source
 
 
 # The fixed words of the leg warning; a rejected retry looks for them.

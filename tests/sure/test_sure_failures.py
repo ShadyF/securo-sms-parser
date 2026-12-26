@@ -442,7 +442,23 @@ def test_retry_drops_a_remembered_category_that_left_sure(sure, db_session):
 
     assert jobs.reset_write_for_retry(db_session, message_id, SURE)
     db_session.commit()
-    assert _write(db_session, message_id).category_id is None
+    write = _write(db_session, message_id)
+    assert (write.category_id, write.category_source) == (None, "none")
+
+
+def test_retry_stores_the_remembered_category_as_payee_memory(sure, db_session):
+    # The write was the LLM's pick; the retry takes the category again (#39)
+    # from the payee memory, and its source follows (#44).
+    message_id = _sure_write(
+        db_session, status="dead", error_kind="rejected", last_error="x", category_source="llm"
+    )
+    db_session.add(PayeeCategory(ledger=SURE, payee_key="cafe nile", category_id=GROCERIES))
+    db_session.commit()
+
+    assert jobs.reset_write_for_retry(db_session, message_id, SURE)
+    db_session.commit()
+    write = _write(db_session, message_id)
+    assert (write.category_id, write.category_source) == (GROCERIES, "memory")
 
 
 @pytest.mark.parametrize("kind", ["other", "timeout", "auth"])
@@ -669,7 +685,7 @@ def test_a_bulk_write_lets_the_llm_pick_a_category_once_before_its_first_attempt
 
     # One LLM pick from Sure's list, sent with the write and remembered.
     write = _write(db_session, message_id)
-    assert (write.status, write.category_id) == ("succeeded", GROCERIES)
+    assert (write.status, write.category_id, write.category_source) == ("succeeded", GROCERIES, "llm")
     assert asked == ["Sure"]
     assert sure.posts[0]["transaction"]["category_id"] == GROCERIES
     memory = db_session.query(PayeeCategory).filter_by(ledger=SURE, payee_key="cafe nile").one()
@@ -691,4 +707,5 @@ def test_a_retried_bulk_write_never_asks_the_llm_again(sure, db_session, pushed,
             jobs.write_message(message_id, SURE, pick_category=True)
 
     assert asked == ["Sure"]
-    assert _write(db_session, message_id).category_id is None
+    write = _write(db_session, message_id)
+    assert (write.category_id, write.category_source) == (None, "none")

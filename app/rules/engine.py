@@ -35,6 +35,8 @@ class Transaction:
     # This SMS's category in that ledger (#21); the category step fills it
     # after the match, so the engine always leaves it empty.
     category_id: Optional[str] = None
+    # Where the category step found it (#44); None until that step runs.
+    category_source: Optional[str] = None
     # A transfer rule's destination account (#21); None for a plain rule.
     to_account_id: Optional[str] = None
     # The id of the rule that produced it; None for transient preview rules.

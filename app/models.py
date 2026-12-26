@@ -147,6 +147,9 @@ class Write(Base):
     # This SMS's category in this ledger (#21): from that ledger's payee
     # memory or the LLM. Null when nothing fits.
     category_id: Mapped[Optional[str]] = mapped_column(Text)
+    # Where that category came from (#44): llm | memory | transfer | none
+    # (app.pipeline.categorize). Null on rows written before it was stored.
+    category_source: Mapped[Optional[str]] = mapped_column(Text)
     # The ledger's id for the transaction, and for a transfer's second leg.
     ledger_transaction_id: Mapped[Optional[str]] = mapped_column(Text)
     ledger_transfer_leg_id: Mapped[Optional[str]] = mapped_column(Text)
