@@ -256,9 +256,9 @@ def _source_cell(client, message):
 def test_category_deleted_and_picked_again_keeps_the_llm_label(client, db_session, monkeypatch):
     # Securo's live category list and the LLM's picks, scripted per SMS.
     live = {"ids": ["cat-1"]}
+    every = [{"id": "cat-1", "name": "Groceries"}, {"id": "cat-2", "name": "Dining"}]
     monkeypatch.setattr(
-        app.securo.lists, "categories",
-        lambda: ([c for c in [{"id": "cat-1", "name": "Groceries"}, {"id": "cat-2", "name": "Dining"}] if c["id"] in live["ids"]], True),
+        app.securo.lists, "categories", lambda: ([c for c in every if c["id"] in live["ids"]], True)
     )
     picks = []
     monkeypatch.setattr(categorize, "_ask_llm", lambda message, txn, categories, label: picks.pop(0))
@@ -267,11 +267,13 @@ def test_category_deleted_and_picked_again_keeps_the_llm_label(client, db_sessio
     def parse(day, pick=None):
         """One SMS from the same payee through the category step and the
         write row, as the parse job runs them."""
-        message = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on %02d/11/26" % day, rule=rule, day=day)
+        body = "paid 120.00 USD at CORNER SHOP on %02d/11/26" % day
+        message = _sms(db_session, "BANK-A", body, rule=rule, day=day)
         picks.extend([pick] if pick else [])
         txn = Transaction(
-            account_id="acct-1", type="outflow", date="2026-11-%02d" % day, amount=Decimal("120.00"),
-            currency="USD", description="CORNER SHOP", payee="CORNER SHOP", rule_id=rule.id,
+            account_id="acct-1", type="outflow", date="2026-11-%02d" % day,
+            amount=Decimal("120.00"), currency="USD", description="CORNER SHOP",
+            payee="CORNER SHOP", rule_id=rule.id,
         )
         categorize.assign_category(db_session, message, txn, "securo")
         jobs.store_parsed_transaction(db_session, message.id, rule.id, txn, "securo")
@@ -290,9 +292,9 @@ def test_category_deleted_and_picked_again_keeps_the_llm_label(client, db_sessio
     live["ids"] = ["cat-1"]
     fourth = parse(4, pick="cat-1")
 
-    assert [db_session.get(Write, w.id).category_id for w in db_session.query(Write).order_by(Write.id)] == [
-        "cat-1", "cat-1", "cat-2", "cat-1",
-    ]
+    # The ids alone cannot tell the first and fourth writes apart.
+    stored = [w.category_id for w in db_session.query(Write).order_by(Write.id)]
+    assert stored == ["cat-1", "cat-1", "cat-2", "cat-1"]
     assert "<td>LLM pick</td>" in _source_cell(client, first)
     assert "<td>Payee memory</td>" in _source_cell(client, second)
     assert "<td>LLM pick</td>" in _source_cell(client, third)
@@ -307,7 +309,10 @@ def test_a_stored_source_wins_over_the_derivation(client, db_session):
     first = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 01/11/26", rule=rule, day=1)
     _write(db_session, first, "securo", "succeeded", account_id="acct-1", category_id="cat-1")
     second = _sms(db_session, "BANK-A", "paid 120.00 USD at CORNER SHOP on 02/11/26", rule=rule, day=2)
-    _write(db_session, second, "securo", "succeeded", account_id="acct-1", category_id="cat-1", category_source="llm")
+    _write(
+        db_session, second, "securo", "succeeded",
+        account_id="acct-1", category_id="cat-1", category_source="llm",
+    )
     db_session.commit()
 
     # The old row has no stored source and falls back to the derivation.

@@ -22,9 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.db import db_session
 from app.models import LlmParse, Message, ParsedTransaction, Rule, Suggestion, Write
-from app.pipeline import manual_write
-from app.pipeline import categorize
-from app.pipeline.categorize import payee_key
+from app.pipeline import categorize, manual_write
 from app.rules.engine import evaluate
 from app import ledger
 from app.web.inbox.keys import suggestion_key
@@ -530,7 +528,7 @@ def category_source(
 
     # An earlier write row in this ledger with this payee and category means
     # the payee memory answered; otherwise this SMS was the LLM's pick.
-    key = payee_key(parsed)
+    key = categorize.payee_key(parsed)
     earlier = (
         session.query(ParsedTransaction.payee, ParsedTransaction.description)
         .join(Write, Write.message_id == ParsedTransaction.message_id)
@@ -540,7 +538,7 @@ def category_source(
             Write.id < write.id,
         )
     )
-    if any(payee_key(row) == key for row in earlier):
+    if any(categorize.payee_key(row) == key for row in earlier):
         return "Payee memory"
     return "LLM pick"
 

@@ -340,6 +340,20 @@ def test_confirm_takes_the_ledger_fields_again_at_the_click(client, db_session, 
     assert dead.last_error == "Sure HTTP 503"
 
 
+def test_a_new_write_with_no_remembered_category_stores_no_category(client, db_session, enqueued):
+    # A parsed SMS with no Sure write yet, and nothing in Sure's payee memory.
+    rule = _rule(db_session, "BANK-A", sure="sure-acct-2")
+    message = _sms(db_session, "BANK-A", rule=rule)
+    db_session.commit()
+
+    _post(client, [message.id])
+
+    # The new row has no category yet; the job's one LLM pick may fill it.
+    db_session.expire_all()
+    write = db_session.query(Write).filter_by(message_id=message.id, ledger="sure").one()
+    assert (write.category_id, write.category_source) == (None, "none")
+
+
 @pytest.mark.parametrize("kind", ["rejected", "no_account"])
 def test_a_rejected_or_refused_write_takes_the_fields_again(client, db_session, enqueued, kind):
     rule = _rule(db_session, "BANK-A", sure="sure-acct-2")

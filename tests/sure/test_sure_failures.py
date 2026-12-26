@@ -461,6 +461,40 @@ def test_retry_stores_the_remembered_category_as_payee_memory(sure, db_session):
     assert (write.category_id, write.category_source) == (GROCERIES, "memory")
 
 
+def test_retry_of_a_sure_transfer_stores_transfer_with_no_category(sure, db_session):
+    # Sure has no transfer category: the retake leaves none, sourced as a transfer.
+    message_id = _sure_write(db_session, status="dead", error_kind="rejected", last_error="x")
+    db_session.query(Rule).update(
+        {Rule.is_transfer: True, Rule.sure_to_account_id: SURE_ACCOUNT_NEW}
+    )
+    db_session.commit()
+
+    assert jobs.reset_write_for_retry(db_session, message_id, SURE)
+    db_session.commit()
+
+    # The destination came from the rule, and the source names the transfer.
+    write = _write(db_session, message_id)
+    assert write.to_account_id == SURE_ACCOUNT_NEW
+    assert (write.category_id, write.category_source) == (None, "transfer")
+
+
+def test_retry_with_categorization_off_stores_no_category(sure, db_session):
+    # The payee memory knows a category, but the switch is off.
+    message_id = _sure_write(
+        db_session, status="dead", error_kind="rejected", last_error="x", category_source="llm"
+    )
+    db_session.add(PayeeCategory(ledger=SURE, payee_key="cafe nile", category_id=GROCERIES))
+    jobs.categorize.set_categorization_enabled(db_session, False)
+    db_session.commit()
+
+    assert jobs.reset_write_for_retry(db_session, message_id, SURE)
+    db_session.commit()
+
+    # The old LLM source goes with the old category.
+    write = _write(db_session, message_id)
+    assert (write.category_id, write.category_source) == (None, "none")
+
+
 @pytest.mark.parametrize("kind", ["other", "timeout", "auth"])
 def test_other_retries_resend_the_snapshot(sure, db_session, kind):
     message_id = _sure_write(db_session, status="dead", error_kind=kind, last_error="x")
@@ -690,6 +724,23 @@ def test_a_bulk_write_lets_the_llm_pick_a_category_once_before_its_first_attempt
     assert sure.posts[0]["transaction"]["category_id"] == GROCERIES
     memory = db_session.query(PayeeCategory).filter_by(ledger=SURE, payee_key="cafe nile").one()
     assert memory.category_id == GROCERIES
+
+
+def test_a_failed_bulk_pick_keeps_no_category_and_its_source(sure, db_session, pushed, monkeypatch):
+    # The click found no category in the payee memory; the pick then crashes.
+    message_id = _sure_write(db_session, category_id=None, category_source="none")
+
+    def crash(message, txn, categories, label):
+        raise RuntimeError("synthetic LLM crash")
+
+    monkeypatch.setattr(jobs.categorize, "_ask_llm", crash)
+
+    jobs.write_message(message_id, SURE, pick_category=True)
+
+    # The write still goes out, with no category and the source unchanged.
+    write = _write(db_session, message_id)
+    assert (write.status, write.category_id, write.category_source) == ("succeeded", None, "none")
+    assert sure.posts[0]["transaction"].get("category_id") is None
 
 
 def test_a_retried_bulk_write_never_asks_the_llm_again(sure, db_session, pushed, monkeypatch):

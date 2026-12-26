@@ -265,7 +265,8 @@ def test_each_step_records_its_source(db_session, env):
 def test_switch_off_records_no_category(db_session, env):
     categorize.set_categorization_enabled(db_session, False)
     db_session.commit()
-    t = txn()
+    # A category the transaction carried in is dropped, not left beside "none".
+    t = txn(category_id="cat-1")
 
     categorize.assign_category(db_session, message(), t)
 
@@ -278,6 +279,7 @@ def test_switch_off_records_no_category(db_session, env):
     (None, [json.dumps({"category": None})], (None, "none")),
 ])
 def test_parse_job_stores_the_source_on_the_write(db_session, env, monkeypatch, remembered, answers, expected):
+    # One SMS from a known or new payee through the real parse job.
     monkeypatch.setattr(jobs, "enqueue_write", lambda *a, **k: None)
     env["answers"] = answers
     if remembered:
@@ -291,6 +293,7 @@ def test_parse_job_stores_the_source_on_the_write(db_session, env, monkeypatch, 
 
     jobs.parse_message(msg.id)
 
+    # The write row keeps the category with the step that found it.
     db_session.expire_all()
     write = db_session.query(Write).one()
     assert (write.category_id, write.category_source) == expected

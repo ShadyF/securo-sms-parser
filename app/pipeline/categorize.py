@@ -44,6 +44,8 @@ SOURCE_NONE = "none"
 def unpicked_source(txn: Transaction) -> Optional[str]:
     """The source of a transaction the category step never saw: a transfer,
     or no category. None when it carries a category from elsewhere."""
+    # A destination makes it a transfer; otherwise only an empty category
+    # has a known source.
     if txn.to_account_id:
         return SOURCE_TRANSFER
     if txn.category_id is None:
@@ -158,7 +160,8 @@ def assign_category(
 ) -> None:
     """Fill txn.category_id for one parsed SMS in one ledger; it stays None
     when nothing fits. txn.category_source records which step answered."""
-    # Until a step answers, the source is no category.
+    # Until a step answers, there is no category and no source.
+    txn.category_id = None
     txn.category_source = SOURCE_NONE
 
     # The ledger the write goes to answers with its own category list.
